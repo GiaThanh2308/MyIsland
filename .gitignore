@@ -1,0 +1,9 @@
+bin/
+obj/
+dist/
+logs/
+*.user
+.vs/
+brag-output/
+.claude/worktrees/
+.claude/settings.local.json
