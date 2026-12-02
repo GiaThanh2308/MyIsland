@@ -1,0 +1,229 @@
+<UserControl x:Class="MyIsland.Modules.FileTray.FileTrayView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:theme="clr-namespace:MyIsland.Theme"
+             AllowDrop="True" DragEnter="OnDrag" DragOver="OnDrag" DragLeave="OnDragLeave" Drop="OnDragLeave">
+    <!-- DataContext: FileTrayState. 712 x 322 body. Drag events are not marked handled: the shell still runs its own file-drop logic. -->
+    <UserControl.Resources>
+        <Style x:Key="TileAction" TargetType="Button" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Width" Value="26"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Margin" Value="1,0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMissing}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="HeaderButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="6,0,0,0"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+    </UserControl.Resources>
+
+    <!-- The tray, its drop zones and phone sharing fill the tab, so they sit in the panel's corners (PanelMetrics); the header and tiles keep the text inset. -->
+    <Grid Background="Transparent" Margin="{x:Static theme:PanelMetrics.Page}">
+        <Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+
+        <!-- Header -->
+        <DockPanel VerticalAlignment="Center" Margin="{x:Static theme:PanelMetrics.Caption}">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding Share.IsOpen, Converter={StaticResource BoolToVis}}">
+                <Button Style="{StaticResource HeaderButton}" Click="OnShareStop" ToolTip="Stop sharing: the link stops working"
+                        Visibility="{Binding Share.IsActive, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE71A;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Stop sharing" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource HeaderButton}" Click="OnShareBack" ToolTip="Back to the file tray (sharing keeps running)">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE72B;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Back to tray" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Share.IsOpen}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <Button Click="OnShare" ToolTip="Send tray files to your phone, or receive files from it, over Wi-Fi">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource HeaderButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Share.IsActive}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8EA;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Share with phone" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Click="OnShare" ToolTip="Phone sharing is on: show the code and transfers" Margin="6,0,0,0" Padding="10,5" FontSize="12"
+                        Style="{StaticResource AccentButton}" Visibility="{Binding Share.IsActive, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8EA;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource OnAccentBrush}"/>
+                        <TextBlock Text="Sharing" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource HeaderButton}" Click="OnAdd" ToolTip="Choose files to add">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Add files" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource HeaderButton}" Click="OnExportAll" ToolTip="Copy every file in the tray to a folder" Visibility="{Binding HasItems, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xEDE1;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Export all" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource HeaderButton}" Click="OnClear" ToolTip="Remove every reference (your files are not touched)" Visibility="{Binding HasItems, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Clear" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding Share.IsOpen, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="Share with phone" Style="{StaticResource Title}"/>
+                <TextBlock Text="over Wi-Fi, no app needed" Style="{StaticResource Muted}" FontSize="12" Margin="8,2,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Share.IsOpen}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <TextBlock Text="File tray" Style="{StaticResource Title}"/>
+                <TextBlock Text="{Binding CountText}" Style="{StaticResource Muted}" FontSize="12" Margin="8,2,0,0" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding MissingText}" FontSize="12" Margin="8,2,0,0" VerticalAlignment="Center" Foreground="{DynamicResource WarningBrush}"/>
+                <TextBlock Text="{Binding Status}" Style="{StaticResource Caption}" Margin="14,2,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="230"/>
+            </StackPanel>
+        </DockPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Share.IsOpen}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+
+        <!-- Items -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="{x:Static theme:PanelMetrics.Caption}"
+                      Visibility="{Binding HasItems, Converter={StaticResource BoolToVis}}">
+            <ItemsControl ItemsSource="{Binding Items}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border x:Name="Tile" Width="104" Height="118" Margin="0,0,8,8" CornerRadius="10" BorderThickness="1"
+                                Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                                ToolTip="{Binding Path}" ToolTipService.InitialShowDelay="600"
+                                PreviewMouseLeftButtonDown="OnTileDown" MouseMove="OnTileMove" MouseLeave="OnTileLeave">
+                            <Border.ContextMenu>
+                                <ContextMenu Opened="OnMenuOpened" Closed="OnMenuClosed">
+                                    <MenuItem Header="Open" Click="OnOpen"/>
+                                    <MenuItem Header="Show in folder" Click="OnReveal"/>
+                                    <MenuItem Header="Export to folder..." Click="OnExport"/>
+                                    <MenuItem Header="Share with phone..." Click="OnShareOne">
+                                        <MenuItem.Style>
+                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                <Style.Triggers>
+                                                    <!-- Only single files travel to the phone. -->
+                                                    <DataTrigger Binding="{Binding IsFolder}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsMissing}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </MenuItem.Style>
+                                    </MenuItem>
+                                    <MenuItem Header="Copy path" Click="OnCopyPath"/>
+                                    <Separator/>
+                                    <MenuItem Header="Remove from tray" Click="OnRemove"/>
+                                </ContextMenu>
+                            </Border.ContextMenu>
+                            <Grid Margin="8,8,8,6">
+                                <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition Height="*"/><RowDefinition Height="24"/></Grid.RowDefinitions>
+                                <Grid x:Name="Thumb" HorizontalAlignment="Center" Width="56">
+                                    <TextBlock x:Name="Fallback" Text="{Binding FallbackGlyph}" Style="{StaticResource Glyph}" FontSize="30"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform" Width="52" Height="52" RenderOptions.BitmapScalingMode="Fant"/>
+                                </Grid>
+                                <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           TextWrapping="Wrap" MaxHeight="32" VerticalAlignment="Center" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="Size" Grid.Row="2" Text="{Binding SizeText}" Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <StackPanel x:Name="Actions" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Visibility="Collapsed">
+                                    <Button Style="{StaticResource TileAction}" Content="&#xE8E5;" Click="OnOpen" ToolTip="Open"/>
+                                    <Button Style="{StaticResource TileAction}" Content="&#xE838;" Click="OnReveal" ToolTip="Show in folder"/>
+                                    <Button Style="{StaticResource TileAction}" Content="&#xEDE1;" Click="OnExport" ToolTip="Export to folder"/>
+                                </StackPanel>
+                                <Button Grid.RowSpan="3" Style="{StaticResource IconButton}" Content="&#xE711;" Click="OnRemove" ToolTip="Remove from tray"
+                                        x:Name="RemoveBtn" Width="22" Height="22" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-4,0" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+                        <DataTemplate.Triggers>
+                            <Trigger SourceName="Tile" Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tile" Property="Background" Value="{DynamicResource CardHoverBrush}"/>
+                                <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource StrokeStrongBrush}"/>
+                                <Setter TargetName="Size" Property="Visibility" Value="Collapsed"/>
+                                <Setter TargetName="Actions" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="RemoveBtn" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <!-- Stale: dimmed, warning glyph and text, only Remove stays active. -->
+                            <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                <Setter TargetName="Thumb" Property="Opacity" Value="0.6"/>
+                                <Setter TargetName="Fallback" Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+                                <Setter TargetName="Size" Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+                                <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource WarningBrush}"/>
+                                <Setter TargetName="Tile" Property="Opacity" Value="0.75"/>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!-- Empty state -->
+        <Grid>
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers><DataTrigger Binding="{Binding IsEmpty}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Rectangle RadiusX="{x:Static theme:PanelMetrics.CardRadius}" RadiusY="{x:Static theme:PanelMetrics.CardRadius}" StrokeThickness="1.5" StrokeDashArray="4 4" Stroke="{DynamicResource StrokeStrongBrush}" Fill="Transparent"/>
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="&#xE8B7;" Style="{StaticResource Glyph}" FontSize="28" HorizontalAlignment="Center" Foreground="{DynamicResource TextTertiaryBrush}"/>
+                <TextBlock Text="Drop files here" Style="{StaticResource Title}" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+                <TextBlock Text="The tray keeps a reference only: your files never move. Drag them out again to share." Style="{StaticResource Muted}"
+                           TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320" Margin="0,4,0,0"/>
+                <Button Style="{StaticResource HeaderButton}" Margin="0,14,0,0" HorizontalAlignment="Center" Click="OnShare"
+                        ToolTip="Get photos and files from your phone over Wi-Fi">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8EA;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Receive from your phone" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+        </Grid>
+
+        <!-- Phone sharing, built on first use -->
+        <Border x:Name="ShareHost" Grid.Row="1" Visibility="{Binding Share.IsOpen, Converter={StaticResource BoolToVis}}"/>
+
+        <!-- Drop target, shown while files are dragged over the panel -->
+        <Grid x:Name="DropOverlay" Grid.Row="1" Visibility="Collapsed" IsHitTestVisible="False">
+            <Rectangle RadiusX="{x:Static theme:PanelMetrics.CardRadius}" RadiusY="{x:Static theme:PanelMetrics.CardRadius}" StrokeThickness="1.5" StrokeDashArray="4 3" Stroke="{DynamicResource AccentBrush}" Fill="{DynamicResource AccentSoftBrush}"/>
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="&#xE896;" Style="{StaticResource Glyph}" FontSize="26" HorizontalAlignment="Center" Foreground="{DynamicResource AccentBrush}"/>
+                <TextBlock Text="Drop to add to the tray" Style="{StaticResource Title}" Margin="0,8,0,0" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

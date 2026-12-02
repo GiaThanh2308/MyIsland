@@ -9,7 +9,7 @@ import { releasePolicy, repository } from './release-policy.mjs';
 // release assets, names or the latest endpoint; they only point at what the guarded publisher verified.
 export const wingetId = 'MyIsland.MyIsland';
 export const scoopName = 'myisland';
-export const scoopBucket = 'myisland/scoop-bucket';
+export const scoopBucket = 'giathanh2308/scoop-bucket';
 export const chocolateyId = 'myisland';
 const asset = 'MyIsland-self-contained.zip';
 const manifestVersion = '1.10.0';
@@ -59,7 +59,7 @@ export function wingetManifests({ tag, version, url, sha256, releaseDate }) {
       ...id,
       InstallerType: 'zip',
       NestedInstallerType: 'portable',
-      NestedInstallerFiles: [{ RelativeFilePath: 'QNotch.exe', PortableCommandAlias: 'qnotch' }],
+      NestedInstallerFiles: [{ RelativeFilePath: 'MyIsland.exe', PortableCommandAlias: 'myisland' }],
       // Windows 10 2004, the oldest version the app supports.
       MinimumOSVersion: '10.0.19041.0',
       ReleaseDate: releaseDate,
@@ -122,7 +122,7 @@ export function chocolateyPackage({ tag, version, url, sha256, commit }) {
     owners: 'MyIsland',
     copyright: 'Copyright (c) 2026 MyIsland',
     projectUrl: `https://github.com/${repository}`,
-    iconUrl: `https://cdn.jsdelivr.net/gh/${repository}@${commit}/src/QNotch/Assets/AppIcon.svg`,
+    iconUrl: `https://cdn.jsdelivr.net/gh/${repository}@${commit}/src/MyIsland/Assets/AppIcon.svg`,
     licenseUrl: `https://github.com/${repository}/blob/main/LICENSE`,
     requireLicenseAcceptance: 'false',
     projectSourceUrl: `https://github.com/${repository}`,
@@ -178,8 +178,8 @@ if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut -Forc
   };
 }
 
-// winget: <out>/winget/*.yaml, ready for `wingetcreate submit`. Scoop: <out>/scoop/bucket/qnotch.json.
-// Chocolatey: <out>/chocolatey/qnotch.nuspec and its tools, ready for `choco pack`.
+// winget: <out>/winget/*.yaml, ready for `wingetcreate submit`. Scoop: <out>/scoop/bucket/myisland.json.
+// Chocolatey: <out>/chocolatey/myisland.nuspec and its tools, ready for `choco pack`.
 export function writeManifests(source, out) {
   const winget = join(out, 'winget');
   mkdirSync(winget, { recursive: true });

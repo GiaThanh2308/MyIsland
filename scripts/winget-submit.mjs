@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { wingetId } from './package-managers.mjs';
 import { releasePolicy } from './release-policy.mjs';
 
-// Keeps one open winget-pkgs pull request for QNotch at a time. Until the first one merges, every release opens
+// Keeps one open winget-pkgs pull request for MyIsland at a time. Until the first one merges, every release opens
 // another "new package" PR, and a rerun of the package-managers job would open a duplicate of its own version.
 const upstream = 'microsoft/winget-pkgs';
 const titleVersion = new RegExp(`\\b${wingetId.replace('.', '\\.')} (?:version |v)(\\d+\\.\\d+\\.\\d+)\\b`);

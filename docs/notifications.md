@@ -1,23 +1,23 @@
 # Notifications reference
 
-This reference describes QNotch for Windows.
+This reference describes MyIsland for Windows.
 
-Any app, script or agent can post a notification to QNotch. It shows as a toast under the pill, adds to the unread count, and stays in the Notifications tab. Settings, Notifications has the toast time, how long history is kept, quiet during calls, per-app mute and the HTTP token.
+Any app, script or agent can post a notification to MyIsland. It shows as a toast under the pill, adds to the unread count, and stays in the Notifications tab. Settings, Notifications has the toast time, how long history is kept, quiet during calls, per-app mute and the HTTP token.
 
 While an app uses the microphone (a call, a recording), notifications stay quiet: no toast, and an error does not open the panel. They still land in the history and count as unread. A notification that waits for an answer still shows, because someone is waiting on it. Turn it off in Settings, Notifications, Quiet during calls.
 
 ## Command line
 
 ```powershell
-QNotch.exe notify "Build finished" "142 tests passed" --app Build --level success --url https://example.com/report
-QNotch.exe notify "Claude needs you" --app "Claude Code" --icon chat --focus       # button back to the calling terminal
-QNotch.exe notify "Run the tests?" --action approve=Approve --action deny=Deny     # waits, prints the clicked id
-QNotch.exe notify --help
+MyIsland.exe notify "Build finished" "142 tests passed" --app Build --level success --url https://example.com/report
+MyIsland.exe notify "Claude needs you" --app "Claude Code" --icon chat --focus       # button back to the calling terminal
+MyIsland.exe notify "Run the tests?" --action approve=Approve --action deny=Deny     # waits, prints the clicked id
+MyIsland.exe notify --help
 ```
 
-Exit codes: 0 sent or answered, 1 dismissed, 2 timed out, 3 QNotch not running, 4 error.
+Exit codes: 0 sent or answered, 1 dismissed, 2 timed out, 3 MyIsland not running, 4 error.
 
-`QNotch.exe` is a GUI program, so an interactive shell does not wait for it. Capture the output when you need the answer: `$answer = QNotch.exe notify ...`. Scripts and hooks that capture output wait as usual.
+`MyIsland.exe` is a GUI program, so an interactive shell does not wait for it. Capture the output when you need the answer: `$answer = MyIsland.exe notify ...`. Scripts and hooks that capture output wait as usual.
 
 ## Three ways in
 
@@ -25,8 +25,8 @@ All three take the same JSON payload.
 
 | Way | How | Who can use it |
 | --- | --- | --- |
-| Command line | `QNotch.exe notify`, or `--json` / `--stdin` for a raw payload | anything that can start a program |
-| Named pipe | `\\.\pipe\QNotch.Notify`: write one line of JSON, read one line back | programs running as your Windows user |
+| Command line | `MyIsland.exe notify`, or `--json` / `--stdin` for a raw payload | anything that can start a program |
+| Named pipe | `\\.\pipe\MyIsland.Notify`: write one line of JSON, read one line back | programs running as your Windows user |
 | HTTP | `POST http://127.0.0.1:47821/notify` (`?wait=1` to wait), `DELETE /notify/{id}` | this computer, with `Authorization: Bearer <token>` |
 
 ```bash
@@ -79,7 +79,7 @@ To see every session live instead, connect Claude Code in Settings, Agents. For 
 {
   "hooks": {
     "Notification": [
-      { "hooks": [{ "type": "command", "command": "C:\\path\\to\\QNotch.exe notify \"Claude needs you\" --app \"Claude Code\" --icon chat --focus" }] }
+      { "hooks": [{ "type": "command", "command": "C:\\path\\to\\MyIsland.exe notify \"Claude needs you\" --app \"Claude Code\" --icon chat --focus" }] }
     ]
   }
 }

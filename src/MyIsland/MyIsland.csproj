@@ -1,0 +1,79 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Multi-size icon for Explorer, the taskbar and Alt-Tab; regenerate with Assets/Build-AppIcon.ps1 from Assets/AppIcon.svg. -->
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
+    <!-- Program.Main handles command line verbs before WPF starts; App.xaml still generates its own Main. -->
+    <StartupObject>MyIsland.Program</StartupObject>
+    <RootNamespace>MyIsland</RootNamespace>
+    <AssemblyName>MyIsland</AssemblyName>
+    <Product>MyIsland</Product>
+    <Title>MyIsland</Title>
+    <!-- Baseline for local builds. -->
+    <Version>0.4.0</Version>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <!-- No tiered JIT: at a 5 s idle cadence methods take minutes to reach the tier-up threshold, so the background JIT kept
+         re-compiling (about 50 ms CPU per tick, 10x the app's own work) and doubled the code in memory. Full JIT up front costs
+         about 65 ms of startup; R2R framework code is used as is. -->
+    <TieredCompilation>false</TieredCompilation>
+    <!-- ObservableObject raises only PropertyChanged (nothing here listens to PropertyChanging). -->
+    <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;MVVMTK0045</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
+    <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <PackageReference Include="SkiaSharp" Version="3.119.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Modules/Weather/Icons/*.png" />
+    <InternalsVisibleTo Include="MyIsland.PhoneShareTests" />
+    <InternalsVisibleTo Include="MyIsland.OnboardingTests" />
+    <InternalsVisibleTo Include="MyIsland.WindowsTests" />
+  </ItemGroup>
+  <Target Name="UpdateBuildMetadata" BeforeTargets="GetAssemblyAttributes">
+    <ItemGroup>
+      <AssemblyMetadata Include="MyIslandSelfContained" Value="$(SelfContained)" />
+    </ItemGroup>
+  </Target>
+  <!-- What was built, for performance.json (the measure mode): the commit and whether tracked files had changes. Left out without git. -->
+  <Target Name="SourceRevisionMetadata" BeforeTargets="GetAssemblyAttributes">
+    <Exec Command="git rev-parse HEAD" WorkingDirectory="$(MSBuildProjectDirectory)" ConsoleToMSBuild="true" IgnoreExitCode="true" EchoOff="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="MyIslandRevision" />
+      <Output TaskParameter="ExitCode" PropertyName="MyIslandRevisionExit" />
+    </Exec>
+    <Exec Command="git status --porcelain --untracked-files=no" Condition="'$(MyIslandRevisionExit)' == '0'" WorkingDirectory="$(MSBuildProjectDirectory)" ConsoleToMSBuild="true"
+          IgnoreExitCode="true" EchoOff="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="MyIslandStatus" />
+    </Exec>
+    <ItemGroup Condition="'$(MyIslandRevisionExit)' == '0'">
+      <AssemblyMetadata Include="MyIslandSourceRevision" Value="$(MyIslandRevision)" />
+      <AssemblyMetadata Include="MyIslandSourceDirty" Value="true" Condition="'$(MyIslandStatus)' != ''" />
+      <AssemblyMetadata Include="MyIslandSourceDirty" Value="false" Condition="'$(MyIslandStatus)' == ''" />
+    </ItemGroup>
+  </Target>
+
+</Project>

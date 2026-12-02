@@ -1,38 +1,28 @@
-# QNotch for Windows
+# MyIsland for Windows
 
-A notch for Windows 11. A slim pill at the top of your screen shows what is playing, system stats and the time. Hover it and it opens into a panel with everything else. If it pops open while you reach for browser tabs, set Settings, General, **Open on** to **Click**: then only a click on the pill opens it, and a click outside, Esc or the hotkey closes it.
+A notch for Windows 10/11. A slim pill at the top of your screen shows what is playing, system stats and the time. Hover it and it expands to show system and weather details, or click to open the full panel. If it pops open while you reach for browser tabs, set Settings, General, **Open on** to **Click**: then only a click on the pill opens it, and a click outside, Esc or the hotkey closes it.
 
-![The QNotch panel](../images/home.png)
-
-![The collapsed pill](../images/pill.png)
-
-## What it does
+## What it does (15 modules)
 
 - **System stats:** CPU, GPU, RAM, network and battery.
-- **Now playing:** track, artwork and controls for anything that plays media.
-- **Clipboard history:** text, code, links and images you copied, with pins.
+- **Now playing (`Media`):** track, artwork, source picker, synced `LyricsBarMode`, and playback controls for Windows SMTC apps.
+- **Smart Clipboard:** DPAPI-encrypted clipboard history for text, code, links and images, with pins, filters and Quick Paste (mouse-hold paste that suppresses password fields).
 - **Weather:** the [yr.no](https://www.yr.no/en) forecast for a place you pick: now and the next days on a Home card, and the temperature in the pill and the game bar.
-- **Mic and camera:** a glyph in the pill and the game bar while an app uses your microphone or camera.
-- **Notifications:** any app or script can post one, with buttons. See [docs/notifications.md](../notifications.md).
-- **Search** across clipboard, files, notes, notifications and settings.
-- **Agents:** every Claude Code and Codex session in the pill and the Agents tab (by the title Claude Code, the Codex app or T3 Code gives it): working, needs you or done, with the tokens each Claude Code session used today and what that would cost at API list prices, plus the dev servers and test runners it started (memory, CPU, ports) and any it left running after its session ended, each with a Stop button. Its Show button brings up the terminal or app it runs in, and in the Claude app or the Codex app opens that session. When one needs you or finishes, the pill widens for a moment with its name and plays a soft sound (never in Game mode or during a call). One click in Settings, Agents (or the welcome tour) connects Claude Code or Codex. Claude Code's hooks start `QNotch.exe` directly (its exec form, so Git Bash is not needed; a connection made by an older build is rewritten the next time QNotch starts). Adding the hooks is not enough: each row stays orange ("Hooks added") until the first event of that agent arrives, then says "Connected. Receiving events." Claude Code needs a new session, and Codex runs the hooks only once you trust them (`/hooks` in the CLI, or Settings, Hooks in the Codex app). Until then the Agents tab says "Waiting for the first event". That is saved per agent in `agents.json` and is not part of a setup code.
-- **AI apps:** launch them with Alt+1 to Alt+6 and see your Claude Code and Codex usage limits.
-- **Note, GitHub contribution graph, file tray, volume, timer, color picker** and your **scheduled tasks**.
-- **Taildrop** (off by default; turn it on in Settings, Features): your devices on [Tailscale](https://tailscale.com) in the Taildrop tab and on a Home card. Drag files onto the notch and drop them on a device, or click a device to choose files, to send them, with progress and Cancel. Files waiting in the Tailscale inbox can be saved to Downloads. It talks to the local Tailscale service only while the panel is open or a transfer runs; without Tailscale installed, running or signed in, it says so.
-- **Drop screen:** drag files onto the notch and it opens on a screen listing every place they can go: the file tray and each Taildrop device. Drop them on the one you want.
-- **Make it yours:** the pencil in the header turns on Edit mode: drag the Home cards and the tabs into the order you like.
-- **Move it aside:** drag the pill (or the open panel's header) sideways and fling it out of the way of your tabs, or carry it onto another display. It springs into place, snaps to the center or an edge, and remembers the spot for each app. Double-click it to center it again.
+- **Capture & Screen Recording:** region/window/fullscreen screenshots with annotation, Mosaic blur, and pin-to-screen; H.264/AAC `.mp4` screen recording (DXGI + Media Foundation + WASAPI) with live pill indicator, plus mic and camera active indicators.
+- **Notifications & Chat Pop-ups:** Zalo PC and Messenger (Chrome) pop-ups with auto-suppression of duplicate native banners, manual mute, plus CLI (`MyIsland.exe notify`), named pipe (`MyIsland.Notify`) and local HTTP with action buttons. See [docs/notifications.md](../notifications.md).
+- **Search:** across clipboard, files, Office tools, notes, notifications, tabs and settings.
+- **Agents:** live Claude Code, Codex and Antigravity sessions in the pill and the Agents tab: working, needs you (with 2-way approval over `MyIsland.Agents`) or done, with Claude Code token usage and estimated API cost, plus dev servers and test runners with a Stop button.
+- **AI apps & Quota:** launch AI apps with `Alt+1` to `Alt+6` and see Claude Code, Codex and Antigravity quota limits.
+- **Notes & Bookmarks:** unlimited quick notes with embedded images and reminder pop-ups; folder-organized bookmarks with local favicon cache.
+- **File tray & Transfer (LAN & 4G):** drag files onto the notch to keep them in the tray or share two-way with your phone via embedded mobile web UI (1-tap QR scan, unlimited streaming, 6-digit PIN lock, and automatic 4G fallback via Cloudflare Tunnel / `lhr.life`).
+- **Office offline (14 tools):** format conversion (`To PDF`, `Images to PDF`, `PDF to Images`, `PDF to Word`), interactive PDF Workspace (`Viewer`, `Organize`, `Annotate`), `Merge`/`Split`/`Compress` PDF, batch image convert/compress, and Word/Excel merge.
+- **Volume & Pomodoro Timer:** system volume/mute card and countdown timer with Pomodoro presets on Home, pill and game bar.
+- **Drop screen:** drag files onto the notch and drop them into File tray/Transfer or directly onto matching Office tools.
+- **Make it yours:** the pencil in the header turns on Edit mode: drag the Home cards (`Small` / `Medium`) and the tabs into the order you like.
+- **Move it aside:** drag the pill (or the open panel's header) sideways and fling it out of the way of your tabs, or carry it onto another display.
 - **Game mode:** when a game or fullscreen video is running, the notch shrinks to a one-line status bar.
 
 Turn off anything you don't use in Settings, Features. A feature that is off is never loaded and costs nothing.
-
-| | |
-| --- | --- |
-| ![Notifications](../images/notifications.png) | ![Clipboard history](../images/clipboard.png) |
-
-![Agents tab](../images/agents.png)
-
-![Game mode status bar](../images/gamebar.png)
 
 ## Install
 
@@ -42,7 +32,7 @@ Quit from the tray icon.
 
 ## First start
 
-The first time MyIsland starts on a PC, a short welcome tour opens before anything else loads. It shows how to open the notch (hover it, or press your shortcut, which you can try and change right there), lets you pick your features, connects GitHub, Weather and your coding agents if you use them, and asks about Start with Windows. Every step is optional: **Skip setup**, Esc or closing the window keeps what you chose so far and turns everything else on. Features you switch off are never loaded. Open the tour any time from Settings, About, **Show welcome tour**.
+The first time MyIsland starts on a PC, a short welcome tour opens before anything else loads. It shows how to open the notch (hover it, or press your shortcut, which you can try and change right there), lets you pick your features, connects Weather and your coding agents if you use them, and asks about Start with Windows. Every step is optional: **Skip setup**, Esc or closing the window keeps what you chose so far and turns everything else on. Features you switch off are never loaded. Open the tour any time from Settings, About, **Show welcome tour**.
 
 ## Hotkeys
 
@@ -52,6 +42,8 @@ The first time MyIsland starts on a PC, a short welcome tour opens before anythi
 | Ctrl+Alt+F | Search |
 | Ctrl+Alt+G | Cycle Game mode: Auto, On, Off |
 | Alt+1 to Alt+6 | Launch the AI app in that slot |
+| Ctrl+Shift+S | Capture region screenshot & annotate |
+| Ctrl+Shift+R | Start / stop screen recording |
 | Esc | Close the panel |
 
 Change them in Settings, Hotkeys.
@@ -62,21 +54,21 @@ Agent alerts, the timer and (when you turn it on in Settings, Notifications) new
 
 ## Privacy and data
 
-MyIsland runs 100% locally with no telemetry or auto-updater. Settings, notes and logs live in `%LocalAppData%\MyIsland\`. Tokens (GitHub, notifications) are kept in Windows Credential Manager, never in a file. Clipboard history stays in memory unless you choose to keep it.
+MyIsland runs 100% locally with no telemetry. Settings, notes, bookmarks and logs live in `%LocalAppData%\MyIsland\`. Clipboard history is encrypted with Windows DPAPI, and external file sharing is protected with a 6-digit PIN.
 
 Settings, General, Share your setup copies your look, features, card layout, hotkeys and Game mode as one line of text, to paste on another PC. The code leaves out your name and picture, monitor, the Game mode app lists, history, app paths and tokens. Before a code is applied you see what it changes, including any feature it turns back on.
 
 MyIsland only goes online for these optional features, all visible in Settings:
 
-- **GitHub:** your contribution graph, once you sign in or add a token. **Sign in with GitHub** (in the welcome tour and Settings, GitHub) uses GitHub's device flow: it asks `github.com/login/device/code` for a code, opens GitHub in your browser where you approve MyIsland, and polls `github.com/login/oauth/access_token` until you do. Only then, and only the `read:user` scope; the token goes to Windows Credential Manager. Paste a classic token with `repo` instead if you want private activity counted.
 - **Claude Code usage:** it sends your local Claude Code sign-in to Anthropic's usage endpoint. That endpoint is undocumented, so it may break. Turn it off in Settings, AI.
 - **Weather:** once you pick a place, it fetches that place's forecast from MET Norway (the source behind yr.no) about every 30 minutes. Searching for a place sends what you type to yr.no.
+- **4G Phone Share tunnel:** when enabled in File tray & Transfer, creates a temporary tunnel via `cloudflared` / `lhr.life` protected by a 6-digit PIN.
 
-Codex usage is read from Codex's local files. Agents changes only Claude Code's `settings.json` or Codex's `hooks.json` (with a backup) when you click Connect, plus MyIsland's own older hooks, which it rewrites in place at start, and its hook talks to MyIsland over a local pipe. Token counts come from the transcripts Claude Code already keeps on your PC.
+Codex usage is read from Codex's local files. Agents changes only Claude Code's `settings.json`, Codex's `hooks.json`, or Antigravity's `hooks.json` (with a backup) when you click Connect, and its hook talks to MyIsland over a local pipe. Token counts come from the transcripts Claude Code already keeps on your PC.
 
 ## Performance
 
-QNotch is built to stay out of the way. Measured on Windows 11, collapsed and idle:
+MyIsland is built to stay out of the way. Measured on Windows 11, collapsed and idle:
 
 | | Measured | Target |
 | --- | --- | --- |
@@ -84,29 +76,29 @@ QNotch is built to stay out of the way. Measured on Windows 11, collapsed and id
 | Memory | about 42 MB | under 80 MB |
 | Start to visible pill | about 500 ms | 300 ms |
 
-Startup still misses its target, and copying a 4K screenshot briefly pushes memory to about 185 MB.
-
 ## Build
 
 Requires the .NET 10 SDK.
 
 ```powershell
-dotnet build -c Release
-dotnet publish src/QNotch/QNotch.csproj -p:PublishProfile=win-x64                  # into dist\
-dotnet publish src/QNotch/QNotch.csproj -p:PublishProfile=win-x64-self-contained   # into dist\self-contained\
+dotnet build MyIsland.sln -c Release -warnaserror
+dotnet publish src/MyIsland/MyIsland.csproj -p:PublishProfile=win-x64                  # into dist\
+dotnet publish src/MyIsland/MyIsland.csproj -p:PublishProfile=win-x64-self-contained   # into dist\self-contained\
 ```
 
-`MyIsland.exe --snapshot <dir>` renders the pill in each state, every tab, Home card, settings page and welcome tour step to PNG with demo data, which is how the screenshots above were made. See [Windows development](development.md#snapshots) for the options and file names.
+`MyIsland.exe --snapshot <dir>` renders the pill in each state, every tab, Home card, settings page and welcome tour step to PNG with demo data. See [Windows development](development.md#snapshots) for the options and file names.
 
-Run the welcome tour checks (when it shows, feature choices, the GitHub device flow against canned responses) on Windows:
+Run the test suites on Windows:
 
 ```powershell
-dotnet run --project tests/QNotch.OnboardingTests -c Release
+dotnet run --project tests/MyIsland.WindowsTests -c Release
+dotnet run --project tests/MyIsland.PhoneShareTests -c Release
+dotnet run --project tests/MyIsland.OnboardingTests -c Release
 ```
 
 ## Contributing
 
-Bug reports, fixes and new extensions are welcome. Each feature is a self-contained folder in `src/QNotch/Modules/`. Start with [CONTRIBUTING.md](../../CONTRIBUTING.md) and [ARCHITECTURE.md](../../ARCHITECTURE.md). [SPEC.md](../../SPEC.md) has the full specification.
+Bug reports, fixes and new extensions are welcome. Each feature is a self-contained folder in `src/MyIsland/Modules/`. Start with [CONTRIBUTING.md](../../CONTRIBUTING.md) and [ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ## License
 

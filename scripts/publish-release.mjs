@@ -83,7 +83,7 @@ export async function publishRelease({ tag, platform, paths }, run = gh) {
   } else {
     const args = ['release', 'create', tag, ...assets.map(asset => asset.path), '--repo', repository,
       '--draft', '--latest=false', `--prerelease=${policy.prerelease}`, '--verify-tag', '--generate-notes',
-      '--title', `QNotch ${platform === 'macos' ? 'macOS ' : ''}${policy.version}`];
+      '--title', `MyIsland ${platform === 'macos' ? 'macOS ' : ''}${policy.version}`];
     if (platform === 'windows' && latest) args.push('--notes-start-tag', latest.tag_name);
     run(args);
   }

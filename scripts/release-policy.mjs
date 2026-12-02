@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
-export const repository = 'myisland/myisland';
+export const repository = 'giathanh2308/myisland';
 export const windowsAssets = ['MyIsland.exe', 'MyIsland-self-contained.zip'];
 export const maxWindowsAssetSize = 256 * 1024 * 1024;
 

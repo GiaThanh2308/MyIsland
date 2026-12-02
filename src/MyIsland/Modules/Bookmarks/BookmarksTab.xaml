@@ -1,0 +1,271 @@
+<UserControl x:Class="MyIsland.Modules.Bookmarks.BookmarksTab"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:MyIsland.Modules.Bookmarks">
+    <UserControl.Resources>
+        <Style x:Key="RowBorder" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource ControlBrush}"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource ControlHoverBrush}"/></Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="RowActions" TargetType="StackPanel">
+            <Setter Property="Orientation" Value="Horizontal"/>
+            <Setter Property="Visibility" Value="Hidden"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, ElementName=Row}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="CopyBtn" TargetType="Button" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Content" Value="&#xE8C8;"/>
+            <Setter Property="ToolTip" Value="Sao chép URL"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding JustCopied}" Value="True">
+                    <Setter Property="Content" Value="&#xE73E;"/>
+                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="19,2,19,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Search + Quick Add + New Folder -->
+        <DockPanel Margin="0,0,0,6">
+            <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Content="+ Thêm" Padding="10,4" FontSize="12"
+                    ToolTip="Thêm bookmark mới (tự điền URL từ Clipboard)" AutomationProperties.Name="Thêm bookmark mới"
+                    Click="OnOpenAddBookmark"/>
+            <Button DockPanel.Dock="Right" Content="+ Thư mục" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"
+                    ToolTip="Tạo thư mục mới" AutomationProperties.Name="Tạo thư mục mới"
+                    Click="OnOpenAddFolder"/>
+            <Grid Margin="0,0,8,0">
+                <TextBox x:Name="SearchBox" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                         FontSize="12" Padding="26,4,8,4" MaxLength="120" AutomationProperties.Name="Tìm kiếm bookmark"/>
+                <TextBlock Text="&#xE721;" Style="{StaticResource Glyph}" FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}"
+                           Margin="9,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <TextBlock Text="Tìm bookmark theo tên hoặc URL..." FontSize="11.5"
+                           Margin="28,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+        </DockPanel>
+
+        <!-- Folder filter strip + folder management controls -->
+        <DockPanel Grid.Row="1" Margin="0,0,0,6">
+            <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CanManageSelectedFolder}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <Button Style="{StaticResource IconButton}" Width="24" Height="24" Content="&#xE70F;"
+                        ToolTip="Đổi tên thư mục đang chọn" AutomationProperties.Name="Đổi tên thư mục" Click="OnRenameSelectedFolder"/>
+                <Button Style="{StaticResource IconButton}" Width="24" Height="24" Content="&#xE74D;"
+                        ToolTip="Xóa thư mục đang chọn" AutomationProperties.Name="Xóa thư mục" Click="OnPromptDeleteSelectedFolder"/>
+            </StackPanel>
+
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Folders}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type local:BookmarkFolder}">
+                            <RadioButton Style="{StaticResource SegmentButton}" GroupName="bookmarkfolder"
+                                         Content="{Binding Name}" Tag="{Binding Id}" FontSize="11.5" Padding="10,4"
+                                         Checked="OnFolderChecked" Loaded="OnFolderChipLoaded" ToolTip="{Binding Name}"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+
+        <!-- Inline Editors (Add/Edit Bookmark, Add/Rename Folder, Delete Folder Confirm) -->
+        <StackPanel Grid.Row="2">
+            <!-- Add / Edit Bookmark bar -->
+            <Border x:Name="BookmarkEditorBar" CornerRadius="8" Padding="9,7" Margin="0,0,0,6"
+                    Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" Visibility="Collapsed">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="6"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="170"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="BmTitleBox" FontSize="11.5" Padding="7,4" ToolTip="Tên bookmark" AutomationProperties.Name="Tên bookmark"/>
+                        <TextBlock Text="Tên hiển thị" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=BmTitleBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBox x:Name="BmUrlBox" Grid.Column="2" FontSize="11.5" Padding="7,4" ToolTip="Địa chỉ URL (https://...)" AutomationProperties.Name="Địa chỉ URL"/>
+                        <TextBlock Grid.Column="2" Text="https://..." FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=BmUrlBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                    <DockPanel Grid.Row="2" LastChildFill="False">
+                        <ComboBox x:Name="BmFolderCombo" Width="150" Height="28" FontSize="11.5" DisplayMemberPath="Name"
+                                  AutomationProperties.Name="Thư mục của bookmark"/>
+                        <TextBlock x:Name="BmErrorText" Foreground="{DynamicResource DangerBrush}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        <Button DockPanel.Dock="Right" Content="Hủy" Padding="10,4" FontSize="11.5" Click="OnCancelBookmarkEdit"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Content="Lưu" Padding="12,4" FontSize="11.5"
+                                Margin="0,0,6,0" Click="OnSaveBookmark"/>
+                    </DockPanel>
+                </Grid>
+            </Border>
+
+            <!-- Add / Rename Folder bar -->
+            <Border x:Name="FolderEditorBar" CornerRadius="8" Padding="9,7" Margin="0,0,0,6"
+                    Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" Visibility="Collapsed">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Hủy" Padding="10,4" FontSize="11.5" Click="OnCancelFolderEdit"/>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Content="Lưu thư mục" Padding="10,4" FontSize="11.5"
+                            Margin="6,0,6,0" Click="OnSaveFolder"/>
+                    <Grid>
+                        <TextBox x:Name="FolderNameBox" FontSize="11.5" Padding="8,4" MaxLength="40" AutomationProperties.Name="Tên thư mục"/>
+                        <TextBlock Text="Nhập tên thư mục (ví dụ: Công việc, Tài liệu, AI)..." FontSize="11"
+                                   Margin="9,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=FolderNameBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- Confirm Delete Folder bar -->
+            <Border x:Name="DeleteFolderBar" CornerRadius="8" Padding="9,7" Margin="0,0,0,6"
+                    Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1" Visibility="Collapsed">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="Chuyển về Mặc định" Padding="9,4" FontSize="11" Click="OnDeleteFolderMoveChildren"/>
+                        <Button Content="Xóa cả bookmark" Padding="9,4" FontSize="11" Foreground="{DynamicResource DangerBrush}" Margin="6,0,0,0" Click="OnDeleteFolderWithChildren"/>
+                        <Button Content="Hủy" Padding="8,4" FontSize="11" Margin="6,0,0,0" Click="OnCancelDeleteFolder"/>
+                    </StackPanel>
+                    <TextBlock x:Name="DeleteFolderPrompt" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- Bookmarks List -->
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer.Style>
+                <Style TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
+                    <Setter Property="Visibility" Value="Visible"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsEmpty}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ScrollViewer.Style>
+            <ItemsControl ItemsSource="{Binding View}" Margin="0,0,0,8">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type local:BookmarkItem}">
+                        <Border x:Name="Row" Style="{StaticResource RowBorder}" MouseLeftButtonUp="OnRowClick" Loaded="OnRowLoaded" ToolTip="{Binding Url}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="28" Height="28" CornerRadius="7" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center">
+                                    <Grid>
+                                        <TextBlock Text="&#xE774;" FontSize="14" Foreground="{DynamicResource AccentBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                    <Style.Triggers><DataTrigger Binding="{Binding HasFavicon}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <Image Source="{Binding Favicon}" Width="18" Height="18" Stretch="Uniform"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Image.Style>
+                                                <Style TargetType="Image">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers><DataTrigger Binding="{Binding HasFavicon}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                                </Style>
+                                            </Image.Style>
+                                        </Image>
+                                    </Grid>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="360"/>
+                                        <Border CornerRadius="4" Padding="5,1" Margin="6,0,0,0" Background="{DynamicResource ControlHoverBrush}" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding FolderName}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Url}" Style="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Style="{StaticResource RowActions}" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource CopyBtn}" Width="26" Height="26" Click="OnCopyUrl"/>
+                                    <Button Style="{StaticResource IconButton}" Content="&#xE70F;" ToolTip="Chỉnh sửa bookmark" Width="26" Height="26" Click="OnEditBookmark"/>
+                                    <Button Style="{StaticResource IconButton}" Content="&#xE74D;" ToolTip="Xóa bookmark" Width="26" Height="26" Click="OnDeleteBookmark"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!-- Empty state -->
+        <StackPanel Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,20">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsEmpty}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock Text="&#xE71B;" Style="{StaticResource Glyph}" FontSize="22" Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center"/>
+            <TextBlock Text="Chưa có bookmark nào" Style="{StaticResource Title}" Margin="0,8,0,0" HorizontalAlignment="Center"/>
+            <TextBlock Text="Nhấn '+ Thêm' để lưu liên kết (tự động nhận URL từ Clipboard)." Style="{StaticResource Muted}"
+                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320" Margin="0,4,0,0"/>
+        </StackPanel>
+    </Grid>
+</UserControl>
