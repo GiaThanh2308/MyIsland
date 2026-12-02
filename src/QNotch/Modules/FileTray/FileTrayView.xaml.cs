@@ -36,9 +36,9 @@ public partial class FileTrayView : UserControl
         EnsureShareView();
     }
 
-    void EnsureShareView() => ShareHost.Child ??= new PhoneShareView(_share, _state.Share);
+    void EnsureShareView() => ShareHost.Child ??= new PhoneShareView(_share, _state.Share, _shell);
 
-    void OnShare(object sender, RoutedEventArgs e) => _share.Open();
+    void OnShare(object sender, RoutedEventArgs e) => _shell.SelectTab(FileTrayModule.TransferTabId);
     void OnShareBack(object sender, RoutedEventArgs e) => _share.Close();
     void OnShareStop(object sender, RoutedEventArgs e) => _share.Stop();
 
@@ -94,7 +94,14 @@ public partial class FileTrayView : UserControl
     void OnOpen(object sender, RoutedEventArgs e) { if (Item(sender) is { IsMissing: false } it) _svc.Open(it); }
     void OnReveal(object sender, RoutedEventArgs e) { if (Item(sender) is { IsMissing: false } it) _svc.Reveal(it); }
     void OnExport(object sender, RoutedEventArgs e) { if (Item(sender) is { IsMissing: false } it) ExportTo([it]); }
-    void OnShareOne(object sender, RoutedEventArgs e) { if (Item(sender) is { IsMissing: false, IsFolder: false } it) _share.OpenWith(it); }
+    void OnShareOne(object sender, RoutedEventArgs e)
+    {
+        if (Item(sender) is { IsMissing: false, IsFolder: false } it)
+        {
+            _share.OpenWith(it);
+            _shell.SelectTab(FileTrayModule.TransferTabId);
+        }
+    }
     void OnRemove(object sender, RoutedEventArgs e) { if (Item(sender) is { } it) _svc.Remove(it); }
 
     void OnCopyPath(object sender, RoutedEventArgs e)

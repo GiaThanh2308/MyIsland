@@ -37,12 +37,13 @@ public sealed record CardDescriptor(string Id, string Title, int DefaultOrder, F
 /// <summary>Where a segment is hosted: the pill (left or right cluster), the compact Dynamic Island pill, the glance strip under the collapsed pill, or the game bar.</summary>
 public enum SegmentSlot { PillLeft, PillRight, CompactLeft, CompactRight, Glance, GameBar }
 
-/// <summary>Display priority for Glance strip content: Game mode &gt; Agent/Priority &gt; Note Reminder &gt; Capture Toast &gt; Chat Message Popup &gt; Default Glance.</summary>
+/// <summary>Display priority for Glance strip content: Game mode &gt; Agent/Priority &gt; Note Reminder &gt; Transfer Toast &gt; Capture Toast &gt; Chat Message Popup &gt; Default Glance.</summary>
 public enum GlancePriority
 {
     Default = 0,
     ChatPopup = 10,
     CaptureToast = 12,
+    TransferToast = 13,
     NoteReminder = 15,
     AgentPriority = 20,
     GameMode = 30,

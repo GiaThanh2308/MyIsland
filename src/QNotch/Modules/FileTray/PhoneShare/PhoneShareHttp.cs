@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -125,12 +126,47 @@ public static class PhoneShareHttp
         static string Trim(string s) => s.Trim(' ').TrimEnd('.', ' ');
     }
 
-    /// <summary>Constant-time comparison, so response timing reveals nothing about how much of a guessed token was right.</summary>
+    /// <summary>Constant-time comparison, so response timing reveals nothing about how much of a guessed token or PIN was right.</summary>
     public static bool TokenMatches(string expected, string given)
     {
-        var a = Encoding.ASCII.GetBytes(expected);
-        var b = Encoding.ASCII.GetBytes(given);
+        var a = Encoding.UTF8.GetBytes(expected);
+        var b = Encoding.UTF8.GetBytes(given);
         return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+    }
+
+    public static bool IsValidPinFormat(string? pin) =>
+        pin is { Length: 6 } && pin.All(char.IsAsciiDigit);
+
+    public static string? CookieValue(string? cookieHeader, string name)
+    {
+        if (string.IsNullOrWhiteSpace(cookieHeader)) return null;
+        foreach (var part in cookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            if (string.Equals(part[..eq].Trim(), name, StringComparison.Ordinal))
+                return part[(eq + 1)..].Trim();
+        }
+        return null;
+    }
+
+    /// <summary>Extracts the real remote IP when requests arrive locally through cloudflared, otherwise returns the socket IP.</summary>
+    public static IPAddress ResolveClientIp(HttpHead req, IPAddress remote)
+    {
+        if (IPAddress.IsLoopback(remote))
+        {
+            var cfIp = req.Header("CF-Connecting-IP");
+            if (!string.IsNullOrWhiteSpace(cfIp) && IPAddress.TryParse(cfIp.Trim(), out var parsed))
+                return parsed;
+            var xff = req.Header("X-Forwarded-For");
+            if (!string.IsNullOrWhiteSpace(xff))
+            {
+                var first = xff.Split(',')[0].Trim();
+                if (IPAddress.TryParse(first, out var xffIp))
+                    return xffIp;
+            }
+        }
+        return remote;
     }
 
     /// <summary>Attachment header with an ASCII fallback and the exact UTF-8 name (RFC 6266 and RFC 5987).</summary>
@@ -180,15 +216,21 @@ public static class PhoneShareHttp
         100 => "Continue",
         200 => "OK",
         201 => "Created",
+        204 => "No Content",
         206 => "Partial Content",
         301 => "Moved Permanently",
+        302 => "Found",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
         405 => "Method Not Allowed",
         408 => "Request Timeout",
+        409 => "Conflict",
         410 => "Gone",
         411 => "Length Required",
+        413 => "Payload Too Large",
         416 => "Range Not Satisfiable",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
