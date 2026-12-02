@@ -17,6 +17,15 @@
                 <TransformGroup><ScaleTransform x:Name="SurfaceSquash"/><TranslateTransform x:Name="SurfaceShift"/></TransformGroup>
             </Border.RenderTransform>
             <Grid>
+                <!-- Glass custom background (3 layers: pre-baked image, contrast scrim, 1px specular top rim) -->
+                <Grid x:Name="BgHost" IsHitTestVisible="False">
+                    <Canvas x:Name="BgCanvas" ClipToBounds="True" Visibility="Collapsed">
+                        <Image x:Name="BgImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Canvas>
+                    <Border x:Name="BgScrim" Visibility="Collapsed"/>
+                    <Border x:Name="SpecularRim" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SpecularRimBrush}"/>
+                </Grid>
+
                 <!-- Collapsed pill content -->
                 <Grid x:Name="PillLayer" Height="38" MinWidth="96" HorizontalAlignment="Stretch" VerticalAlignment="Top">
                     <!-- Full pill segments (Notch mode or Dynamic Island HoverExpanded) -->

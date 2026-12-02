@@ -23,6 +23,76 @@ var tests = new List<(string Name, Action Run)>
     ("Phase 4: Capture geometry/DPI, Mosaic/Undo, Recording state machine, Library, and Live Activity priority", CaptureChecks.Run),
     ("Phase 5: PhoneShare settings, LAN adapters, Job Object cleanup, TransferGlance priority and Dark/Light views", PhoneShareChecks.Run),
     ("Phase 6: 14 offline Office tools, async batch/cancel, atomic unique outputs, Dynamic Island Live Activity & OfficeGlance", OfficeChecks.Run),
+    ("Phase 7: 6 Visual Presets, HEX/Album accent, pre-baked Glass blur, 6 Music Visualizer styles & PhoneShare mobile UI", () =>
+    {
+        Require(MyIsland.Theme.ThemeManager.TryParseHex("#10B981", out var hexCol) && hexCol.R == 0x10 && hexCol.G == 0xB9 && hexCol.B == 0x81);
+        Require(!MyIsland.Theme.ThemeManager.TryParseHex("not-hex", out _));
+
+        // 1. All 6 Visual Presets in Dark & Light modes
+        WpfTestApp.Run(app =>
+        {
+            var gs = new GeneralSettings();
+            foreach (var preset in Enum.GetValues<VisualPreset>())
+            {
+                foreach (var theme in new[] { ThemeChoice.Dark, ThemeChoice.Light })
+                {
+                    gs.VisualPreset = preset;
+                    gs.Theme = theme;
+                    MyIsland.Theme.ThemeManager.Apply(gs);
+                    Require(Application.Current.Resources["SurfaceBrush"] is System.Windows.Media.SolidColorBrush);
+                    Require(Application.Current.Resources["SpecularRimBrush"] is System.Windows.Media.SolidColorBrush);
+                    Require(Application.Current.Resources["AccentBrush"] is System.Windows.Media.SolidColorBrush);
+                    Require(Application.Current.Resources["OnAccentBrush"] is System.Windows.Media.SolidColorBrush);
+                }
+            }
+
+            // 2. All 6 Music Visualizer styles + 3 color modes
+            var ms = new MediaState(new MediaModule()) { HasSession = true, IsPlaying = true, Title = "Test" };
+            foreach (var style in Enum.GetValues<MusicVisualizerStyle>())
+            {
+                gs.VisualizerStyle = style;
+                foreach (var cm in Enum.GetValues<VisualizerColorMode>())
+                {
+                    gs.VisualizerColorMode = cm;
+                    var vis = MusicVisualizer.Create(ms, gs);
+                    var preview = MusicVisualizer.CreatePreview(gs);
+                    Require(vis is not null && preview is not null);
+                }
+            }
+        });
+
+        // 3. Album accent extraction + pre-baked frozen BackgroundBlur
+        var px = new byte[16 * 16 * 4];
+        for (int i = 0; i < px.Length; i += 4) { px[i] = 0xE0; px[i + 1] = 0x70; px[i + 2] = 0x20; px[i + 3] = 0xFF; }
+        var bmp = System.Windows.Media.Imaging.BitmapSource.Create(16, 16, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, px, 16 * 4);
+        bmp.Freeze();
+        var albumAccent = MyIsland.Theme.ThemeManager.ExtractAlbumAccent(bmp);
+        Require(albumAccent is not null);
+
+        var tmpImg = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"myisland_p7_{Guid.NewGuid():N}.png");
+        try
+        {
+            using (var fs = System.IO.File.Create(tmpImg))
+            {
+                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                enc.Save(fs);
+            }
+            var baked = MyIsland.Theme.BackgroundBlur.BakeAsync(tmpImg, 12).GetAwaiter().GetResult();
+            Require(baked is not null && baked.IsFrozen);
+        }
+        finally { try { System.IO.File.Delete(tmpImg); } catch { } }
+
+        // 4. PhoneSharePage Native Mobile Utility (offline, synced accent, 6-box PIN, 100dvh, safe-area)
+        var pinHtml = MyIsland.Modules.FileTray.PhoneSharePage.PinGateHtml("TEST-PC", false, "#10B981");
+        Require(pinHtml.Contains("#10B981") && pinHtml.Contains("100dvh") && pinHtml.Contains("safe-area-inset") && pinHtml.Contains("@media (hover:hover)"));
+        Require(pinHtml.Split("class=\"pin-box\"").Length - 1 == 6);
+        Require(!pinHtml.Contains("https://") && !pinHtml.Contains("http://"));
+
+        var mainHtml = MyIsland.Modules.FileTray.PhoneSharePage.MainHtml("#10B981");
+        Require(mainHtml.Contains("#10B981") && mainHtml.Contains("100dvh") && mainHtml.Contains("tabular-nums"));
+        Require(!mainHtml.Contains("https://") && !mainHtml.Contains("http://"));
+    }),
     ("Home sizes preserve defaults, reject unsupported choices and survive reload", () =>
     {
         var cards = new Registry<CardDescriptor>();
@@ -147,7 +217,7 @@ static void IslandStyleAndDynamicIslandChecks()
     {
         var w = new NotchWindow();
         var mediaState = new MediaState(new MediaModule()) { HasSession = true, IsPlaying = true, Title = "Midnight City", Artist = "M83" };
-        var compactMedia = MediaSegments.Compact(mediaState);
+        var compactMedia = MediaSegments.Compact(mediaState, new GeneralSettings());
         var compactClock = StatsSegments.CompactClock(new StatsState { Clock = "21:30" });
         w.CompactLeftHost.Children.Add(compactMedia);
         w.CompactFallbackLeft.Visibility = Visibility.Collapsed;

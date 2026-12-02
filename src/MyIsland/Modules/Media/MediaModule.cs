@@ -45,8 +45,9 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         ctx.Tabs.Register(new TabDescriptor("media", "Media", Glyphs.Music, 10, () => new MediaTab(_m, ctx.Shell), () => !_m.HasSession));
         ctx.Cards.Register(new CardDescriptor("media", "Now playing", 20, () => new MediaCard(_m, ctx.Shell), DefaultSize: CardSize.Medium));
         ctx.SettingsSections.Register(new SettingsSectionDescriptor("media", "Now playing", Glyphs.Music, 25, () => MediaSettingsSection.Create(this, _cfg)));
+        var gs = ctx.Settings.Get<GeneralSettings>("general");
         ctx.Segments.Register(new SegmentDescriptor("media.pill", SegmentSlot.PillLeft, 10, () => MediaSegments.Pill(_m)));
-        ctx.Segments.Register(new SegmentDescriptor("media.compact", SegmentSlot.CompactLeft, 10, () => MediaSegments.Compact(_m)));
+        ctx.Segments.Register(new SegmentDescriptor("media.compact", SegmentSlot.CompactLeft, 10, () => MediaSegments.Compact(_m, gs)));
         ctx.Segments.Register(new SegmentDescriptor("media.glance", SegmentSlot.Glance, 10, () => MediaSegments.Glance(_m)));
         ctx.Segments.Register(new SegmentDescriptor("media.game", SegmentSlot.GameBar, 10, () => MediaSegments.Game(_m),
             "Now playing", "Title and artist, only while something plays."));
@@ -166,6 +167,7 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.Album = e.Album;
         _m.AppName = e.App;
         _m.Artwork = e.Artwork;
+        UpdateAlbumAccent(e.Artwork as System.Windows.Media.Imaging.BitmapSource);
         _hasRealTitle = e.HasRealTitle;
         RequestLyrics();
     }
@@ -235,6 +237,7 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.Title = _m.Artist = _m.Album = _m.AppName = "";
         _hasRealTitle = false;
         _m.Artwork = null;
+        UpdateAlbumAccent(null);
         _m.Position = _m.Duration = TimeSpan.Zero;
         _m.HasTimeline = _m.CanSeek = false;
         _canSeekCap = false;
@@ -381,6 +384,24 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         if (want == _ticker.IsEnabled) return;
         if (want) { RefreshProgress(); _ticker.Start(); }
         else _ticker.Stop();
+    }
+
+    void UpdateAlbumAccent(System.Windows.Media.Imaging.BitmapSource? artwork)
+    {
+        var color = ThemeManager.ExtractAlbumAccent(artwork);
+        ThemeManager.SetAlbumAccent(color);
+        if (color is { } c)
+        {
+            var b = new System.Windows.Media.SolidColorBrush(c);
+            b.Freeze();
+            _m.AlbumAccentBrush = b;
+        }
+        else
+        {
+            _m.AlbumAccentBrush = null;
+        }
+        var gs = _ctx.Settings.Get<GeneralSettings>("general");
+        if (gs.AdaptiveAlbumAccent) ThemeManager.Apply(gs);
     }
 
     static string Fmt(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";

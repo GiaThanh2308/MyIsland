@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MyIsland.Core;
 using MyIsland.Interop;
@@ -21,7 +22,7 @@ public partial class NotchWindow : Window
 {
     public const double WinW = 760, WinH = 430, PanelW = 720, PanelH = 380, PillH = 38, PillR = 16, PanelR = Theme.PanelMetrics.Radius;
     public const double DynamicIslandTopGap = 8, DynamicIslandPillR = 22, DynamicIslandPanelR = 26, CompactMinW = 220, CompactMaxW = 320;
-    const double OpenMs = 240, CloseMs = 180;
+    const double OpenMs = 220, CloseMs = 160;
     internal const double TabW = 40, TabGap = 2;
 
     nint _hwnd, _prevForeground;
@@ -55,8 +56,9 @@ public partial class NotchWindow : Window
             if ((bool)e.NewValue && Motion.Enabled)
                 Glance.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { FillBehavior = FillBehavior.Stop });
         };
-        Surface.SizeChanged += (_, _) => ClampShift();
+        Surface.SizeChanged += (_, _) => { ClampShift(); UpdateBackgroundClipAndLayout(); };
         Glance.SizeChanged += (_, _) => ClampShift();
+        BgHost.Clip = _bgClip;
         // OLE drag: mouse events are suspended during a drag, so the drag events stand in for hover. The preview (tunneling) events
         // reach the surface even when a child (a drop screen tile) handles the drag, so hover keeping never depends on who takes it.
         Surface.PreviewDragEnter += (_, e) => OnDragAlive(e, enter: true);
@@ -565,13 +567,13 @@ public partial class NotchWindow : Window
         _lastFrame = rt;
         var t = (Stopwatch.GetTimestamp() - _t0) * 1000.0 / Stopwatch.Frequency;
         var p = Math.Clamp(t / _durMs, 0, 1);
-        var eased = _to > _from ? EaseOutBack(p) : EaseOutCubic(p);
+        var eased = _to > _from ? EaseOutQuint(p) : EaseOutCubic(p);
         Apply(_from + (_to - _from) * eased);
         if (p >= 1) { StopAnimation(); Apply(_to); Finish(); }
     }
 
-    // Gentle spring on open (about 3% overshoot), quick settle on close.
-    static double EaseOutBack(double p) { const double c1 = 0.7, c3 = c1 + 1; var q = p - 1; return 1 + c3 * q * q * q + c1 * q * q; }
+    // Crisp ease-out quintic on open (instant initial response, no bouncy overshoot); quick cubic settle on close.
+    static double EaseOutQuint(double p) { var q = 1 - p; return 1 - q * q * q * q * q; }
     static double EaseOutCubic(double p) { var q = 1 - p; return 1 - q * q * q; }
     static double Lerp(double a, double b, double t) => a + (b - a) * t;
     static double Clamp01(double v) => Math.Clamp(v, 0, 1);
@@ -597,6 +599,79 @@ public partial class NotchWindow : Window
         PanelLayer.Opacity = po;
         PanelShift.Y = (1 - po) * -8;
         ClampShift();
+        UpdateBackgroundClipAndLayout();
+    }
+
+    // ---------- Glass custom background ----------
+
+    readonly RectangleGeometry _bgClip = new();
+    BitmapSource? _bgBitmap;
+    BackgroundScope _bgScope = BackgroundScope.PillAndPanel;
+    int _bgFocalX = 50, _bgFocalY = 50, _bgScrimOpacity = 55;
+
+    internal void SetBackground(BitmapSource? bitmap, BackgroundScope scope, int focalX, int focalY, int scrimOpacity)
+    {
+        _bgBitmap = bitmap;
+        _bgScope = scope;
+        _bgFocalX = Math.Clamp(focalX, 0, 100);
+        _bgFocalY = Math.Clamp(focalY, 0, 100);
+        _bgScrimOpacity = Math.Clamp(scrimOpacity, 25, 85);
+
+        BgImage.Source = bitmap;
+        var hasImg = bitmap is not null;
+        BgCanvas.Visibility = hasImg ? Visibility.Visible : Visibility.Collapsed;
+        BgScrim.Visibility = hasImg ? Visibility.Visible : Visibility.Collapsed;
+        RefreshBackgroundTheme();
+        UpdateBackgroundClipAndLayout();
+    }
+
+    internal void RefreshBackgroundTheme()
+    {
+        if (_bgBitmap is null) return;
+        byte alpha = (byte)Math.Round(_bgScrimOpacity / 100.0 * 255);
+        var tint = Theme.ThemeManager.IsDark ? Color.FromArgb(alpha, 0x0B, 0x0B, 0x0D) : Color.FromArgb(alpha, 0xF7, 0xF7, 0xFA);
+        var b = new SolidColorBrush(tint);
+        b.Freeze();
+        BgScrim.Background = b;
+    }
+
+    void UpdateBackgroundClipAndLayout()
+    {
+        double w = Surface.ActualWidth, h = Surface.ActualHeight;
+        if (w <= 0 || h <= 0) return;
+
+        double r = _islandStyle == IslandStyle.DynamicIsland
+            ? Math.Max(0, Lerp(DynamicIslandPillR, DynamicIslandPanelR, Clamp01(_open)))
+            : Math.Max(0, Lerp(PillR, PanelR, Clamp01(_open)));
+
+        if (_islandStyle == IslandStyle.DynamicIsland)
+        {
+            _bgClip.Rect = new Rect(0, 0, w, h);
+            _bgClip.RadiusX = r;
+            _bgClip.RadiusY = r;
+        }
+        else
+        {
+            _bgClip.Rect = new Rect(0, -r, w, h + r);
+            _bgClip.RadiusX = r;
+            _bgClip.RadiusY = r;
+        }
+
+        if (_bgBitmap is null) return;
+
+        double bgAlpha = _bgScope == BackgroundScope.PillOnly ? 1 - Clamp01(_open / 0.45) : 1;
+        BgCanvas.Opacity = bgAlpha;
+        BgScrim.Opacity = bgAlpha;
+
+        double iw = _bgBitmap.PixelWidth, ih = _bgBitmap.PixelHeight;
+        if (iw <= 0 || ih <= 0) return;
+
+        double scale = Math.Max(w / iw, h / ih);
+        double sw = iw * scale, sh = ih * scale;
+        BgImage.Width = sw;
+        BgImage.Height = sh;
+        Canvas.SetLeft(BgImage, -(sw - w) * (_bgFocalX / 100.0));
+        Canvas.SetTop(BgImage, -(sh - h) * (_bgFocalY / 100.0));
     }
 
     void Finish()

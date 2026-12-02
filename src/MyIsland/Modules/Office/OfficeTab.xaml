@@ -115,7 +115,7 @@
 
                 <!-- Left: Queue / Results switcher + list -->
                 <Border Grid.Column="0" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}"
-                        BorderThickness="1" CornerRadius="12" Padding="10">
+                        BorderThickness="1" CornerRadius="14" Padding="12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -145,7 +145,7 @@
                         <!-- Queue empty drop prompt + items -->
                         <Grid x:Name="QueuePanel" Grid.Row="1">
                             <Border x:Name="DropEmptyHint" BorderBrush="{DynamicResource StrokeStrongBrush}"
-                                    BorderThickness="1" CornerRadius="10" Background="{DynamicResource ControlBrush}"
+                                    BorderThickness="1" CornerRadius="8" Background="{DynamicResource ControlBrush}"
                                     Padding="16" Cursor="Hand" MouseLeftButtonUp="OnAddFilesClick">
                                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                                     <TextBlock Text="&#xE898;" Style="{StaticResource Glyph}" FontSize="22"
@@ -175,7 +175,7 @@
 
                 <!-- Right: Options + Run / Progress / Cancel -->
                 <Border Grid.Column="2" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}"
-                        BorderThickness="1" CornerRadius="12" Padding="12">
+                        BorderThickness="1" CornerRadius="14" Padding="12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*"/>
@@ -197,7 +197,8 @@
                                 </Grid.RowDefinitions>
                                 <ProgressBar x:Name="JobProgressBar" Height="6" Minimum="0" Maximum="100" Value="0"
                                              AutomationProperties.Name="Tiến độ xử lý Office"/>
-                                <TextBlock x:Name="ProgressLabel" Grid.Row="1" Style="{StaticResource Caption}" FontSize="10.5"
+                                <TextBlock x:Name="ProgressLabel" Grid.Row="1" Style="{StaticResource Caption}" FontSize="11"
+                                           Typography.NumeralAlignment="Tabular"
                                            Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                             </Grid>
 

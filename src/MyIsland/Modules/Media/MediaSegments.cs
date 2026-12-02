@@ -51,36 +51,10 @@ internal static class MediaSegments
         return UiKit.BindVisible(p, m, nameof(MediaState.HasSession));
     }
 
-    /// <summary>Compact Dynamic Island pill (left): animated 4-bar equalizer when playing + truncated song title only.</summary>
-    public static FrameworkElement Compact(MediaState m)
+    /// <summary>Compact Dynamic Island pill (left): configurable music visualizer when playing + truncated song title only.</summary>
+    public static FrameworkElement Compact(MediaState m, GeneralSettings? gs = null)
     {
-        var barSpecs = new (double IdleScale, double Min, double Max, int Ms)[]
-        {
-            (0.32, 0.24, 0.92, 340),
-            (0.55, 0.30, 1.00, 440),
-            (0.42, 0.22, 0.88, 290),
-            (0.28, 0.20, 0.80, 390),
-        };
-        var bars = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Height = 14, Margin = new Thickness(0, 0, 8, 0) };
-        var scales = new List<(ScaleTransform Transform, (double IdleScale, double Min, double Max, int Ms) Spec)>(barSpecs.Length);
-        for (var i = 0; i < barSpecs.Length; i++)
-        {
-            var spec = barSpecs[i];
-            var tf = new ScaleTransform(1, spec.IdleScale);
-            var bar = new Border
-            {
-                Width = 2.5,
-                Height = 13,
-                CornerRadius = new CornerRadius(1.25),
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0),
-                RenderTransformOrigin = new Point(0.5, 1.0),
-                RenderTransform = tf,
-            };
-            bar.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
-            bars.Children.Add(bar);
-            scales.Add((tf, spec));
-        }
+        var vis = MusicVisualizer.Create(m, gs ?? new GeneralSettings());
 
         var title = new TextBlock
         {
@@ -94,53 +68,8 @@ internal static class MediaSegments
         UiKit.Bind(title, TextBlock.TextProperty, m, nameof(MediaState.Title));
 
         var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        p.Children.Add(bars);
+        p.Children.Add(vis);
         p.Children.Add(title);
-
-        var animating = false;
-        void SyncEq()
-        {
-            var wantAnim = m.HasSession && m.IsPlaying && p.IsVisible && Motion.Enabled;
-            if (wantAnim == animating)
-            {
-                if (!wantAnim)
-                {
-                    foreach (var (tf, spec) in scales) tf.ScaleY = m.IsPlaying ? 0.65 : spec.IdleScale;
-                }
-                return;
-            }
-            animating = wantAnim;
-            if (wantAnim)
-            {
-                var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-                foreach (var (tf, spec) in scales)
-                {
-                    var anim = new DoubleAnimation(spec.Min, spec.Max, TimeSpan.FromMilliseconds(spec.Ms))
-                    {
-                        AutoReverse = true,
-                        RepeatBehavior = RepeatBehavior.Forever,
-                        EasingFunction = ease,
-                    };
-                    tf.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
-                }
-            }
-            else
-            {
-                foreach (var (tf, spec) in scales)
-                {
-                    tf.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                    tf.ScaleY = m.IsPlaying ? 0.65 : spec.IdleScale;
-                }
-            }
-        }
-
-        m.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(MediaState.HasSession) or nameof(MediaState.IsPlaying)) SyncEq();
-        };
-        p.IsVisibleChanged += (_, _) => SyncEq();
-        Motion.Changed += SyncEq;
-        SyncEq();
         return UiKit.BindVisible(p, m, nameof(MediaState.HasSession));
     }
 

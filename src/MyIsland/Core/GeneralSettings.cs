@@ -5,6 +5,18 @@ namespace MyIsland.Core;
 
 public enum ThemeChoice { System, Dark, Light }
 
+/// <summary>6 curated visual presets for MyIsland surfaces, borders, and typography contrast.</summary>
+public enum VisualPreset { Obsidian, FrostedGlass, LinearSlate, WarmPaper, FluentMica, MonochromeInk }
+
+/// <summary>Where a custom Glass background image is displayed.</summary>
+public enum BackgroundScope { PillOnly, PillAndPanel }
+
+/// <summary>Music visualizer style in the collapsed Dynamic Island pill.</summary>
+public enum MusicVisualizerStyle { ClassicBars, MirrorWave, PulseRing, EqualizerDots, SpectrumLine, None }
+
+/// <summary>Color source for the Music Visualizer.</summary>
+public enum VisualizerColorMode { Accent, Artwork, Neutral }
+
 /// <summary>Floating bar style: detached rounded Dynamic Island (default) or top-attached Notch.</summary>
 public enum IslandStyle { DynamicIsland, Notch }
 
@@ -29,6 +41,17 @@ public sealed partial class GeneralSettings : ObservableObject
     [ObservableProperty] string _gameModeHotkey = "Ctrl+Alt+G";
     [ObservableProperty] string _accentColor = "#5B9DFF";
     [ObservableProperty] ThemeChoice _theme = ThemeChoice.System;
+    [ObservableProperty] VisualPreset _visualPreset = VisualPreset.Obsidian;
+    [ObservableProperty] bool _useWindowsAccent;
+    [ObservableProperty] bool _adaptiveAlbumAccent;
+    [ObservableProperty] string _backgroundImagePath = "";
+    [ObservableProperty] BackgroundScope _backgroundScope = BackgroundScope.PillAndPanel;
+    [ObservableProperty] int _backgroundBlur = 12;
+    [ObservableProperty] int _backgroundFocalX = 50;
+    [ObservableProperty] int _backgroundFocalY = 50;
+    [ObservableProperty] int _backgroundScrimOpacity = 55;
+    [ObservableProperty] MusicVisualizerStyle _visualizerStyle = MusicVisualizerStyle.ClassicBars;
+    [ObservableProperty] VisualizerColorMode _visualizerColorMode = VisualizerColorMode.Accent;
     [ObservableProperty] IslandStyle _islandStyle = IslandStyle.DynamicIsland;
     [ObservableProperty] bool _reduceMotion;
     [ObservableProperty] string _profileName = Environment.UserName;

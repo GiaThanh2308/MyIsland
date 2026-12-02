@@ -135,3 +135,23 @@ Mọi đợt thay đổi giao diện chỉ được báo hoàn tất khi vượt
 - [ ] Bộ hiệu ứng nháy nhạc đổi được kiểu, chạy `<= 30 fps` khi phát và dừng hoàn toàn khi tạm dừng/ẩn.
 - [ ] Trang web `PhoneSharePage.cs` chạy 100% offline, đồng bộ Accent từ PC, mượt ở `320px` và `390px`, 6 ô PIN sắc nét.
 - [ ] Đạt 100% build Release `-warnaserror`, unit tests và snapshot Dark/Light (`check-snapshots.mjs` trả về `ok`).
+## 5. Luật khóa cứng chống lỗi thực tế (Bắt buộc áp dụng khi Redesign)
+
+1. **Khung Dynamic Island không bao giờ bị cắt mép:**
+   - Cửa sổ `NotchWindow` và vùng cắt `RectangleGeometry` phải tính theo kích thước thực cộng thêm lề an toàn (`>= 8 DIPs` mỗi bên, `>= 4 DIPs` đáy) để bo góc trọn vẹn ở cả `Compact` và `HoverExpanded`.
+   - `HoverExpanded` giới hạn bề rộng tối đa gọn trong khung hiển thị: ẩn `GPU` khi giá trị là `n/a`, giới hạn chiều rộng tên bài hát + tên nghệ sĩ bằng `TextTrimming="CharacterEllipsis"` rõ ràng, và dùng nhãn chỉ số sáng tối thiểu 78% độ đục trên nền ảnh.
+2. **Ảnh nền sắc nét, không phá chữ:**
+   - Mặc định `BlurRadius = 0` hoặc rất nhẹ (`0–4`) để ảnh tải lên không bị nhòe bệt (trừ khi người dùng chủ động kéo thanh làm mờ); giải mã bitmap đúng kích thước khung với `BitmapScalingMode="HighQuality"`.
+   - Khi có ảnh nền trên Panel, áp dụng lớp `Scrim` tối/sáng đồng đều đủ sâu (`>= 62%` cho Dark) **và** nâng độ đục nền thẻ (`CardBrush` `>= 82%` alpha) để họa tiết sáng từ ảnh nền không bao giờ đâm xuyên làm chìm chữ hay badge. Mọi tab (kể cả `Media`) phải đặt vùng văn bản trong bề mặt có lớp bảo vệ tương phản `>= 4.5:1`.
+3. **Chặn màu Accent xám/bùn:**
+   - Bộ trích xuất màu `Adaptive album accent` bắt buộc bỏ qua pixel có độ bão hòa thấp (`Saturation < 0.25`) hoặc tự nâng bão hòa lên mức tối thiểu (`>= 0.45`) để nút chính và thanh tiến độ luôn sắc nét, có sức sống; nếu ảnh bìa đơn sắc hoàn toàn thì giữ nguyên Accent người dùng chọn.
+4. **Thanh điều hướng (Header Tab Strip) dễ nhận diện:**
+   - Tách rõ nhóm tab chính và tăng kích thước/tương phản nút đang chọn (có nhãn chữ nhỏ của tab đang mở ngay cạnh icon hoặc tooltip tức thì, tăng độ sáng icon đang chọn + vạch/nền nhấn rõ ràng), tránh dải 13 icon mảnh đồng màu dính sát nhau.
+5. **Chuẩn hóa thẻ Thông báo Chat (Messenger, Zalo, Discord):**
+   - Nhúng sẵn vector logo màu chuẩn cho **Messenger** và **Zalo** (dùng làm icon chính hoặc huy hiệu góc dưới ảnh đại diện người gửi), tuyệt đối không hiện icon chuông xám vô hồn cho ứng dụng chat.
+   - Bắt buộc cấu trúc 3 tầng tập trung vào nội dung (không lặp tên app 2 lần):
+     - **Hàng 1 (To, SemiBold 13px, `TextPrimaryBrush`):** Tên người gửi hoặc tên nhóm chat (tách từ tiền tố `Tên: Nội dung` của Messenger/Zalo).
+     - **Hàng 2 (Sáng rõ, Regular 12.5px, tối thiểu 88% trắng ở Dark Mode, tối đa 2 dòng):** Nội dung tin nhắn thực tế.
+     - **Góc phải trên (Nhỏ, 11px, `TextSecondaryBrush`):** Tên ứng dụng + giờ (`Messenger · 17:23` hoặc `Zalo · 17:23`) — chỉ xuất hiện đúng 1 lần.
+6. **Chống lồng khung thừa (Max 1 lớp thẻ):**
+   - Không đặt hộp bo góc bọc trong hộp bo góc (như thẻ `Apps` ở tab AI). Các biểu tượng ứng dụng cắt theo cùng 1 kích thước và bo góc đồng đều (`CornerRadius="10"`), không tạo 3 kiểu nền khác màu nhau.

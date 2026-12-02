@@ -19,6 +19,7 @@ public sealed partial class MediaState : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText), nameof(PillTitleText), nameof(GlanceBarText))] string _title = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText), nameof(ShowPillArtist), nameof(GlanceBarText))] string _artist = "";
     [ObservableProperty] ImageSource? _artwork;
+    [ObservableProperty] Brush? _albumAccentBrush;
     [ObservableProperty] bool _isPlaying;
     [ObservableProperty] TimeSpan _position;
     [ObservableProperty] TimeSpan _duration;

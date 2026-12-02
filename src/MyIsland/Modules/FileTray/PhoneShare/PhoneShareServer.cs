@@ -118,7 +118,7 @@ sealed class PhoneShareServer(PhoneShareSession session, IPhoneShareEvents event
             {
                 if (!session.IsLive) { await Send(s, 410, "Phiên chia sẻ đã kết thúc"); return; }
                 session.Idle.Touch();
-                await Send(s, 200, PhoneSharePage.PinGateHtml(Environment.MachineName, session.Mode == TransferMode.Tunnel),
+                await Send(s, 200, PhoneSharePage.PinGateHtml(Environment.MachineName, session.Mode == TransferMode.Tunnel, Theme.ThemeManager.CurrentAccentHex),
                     "text/html; charset=utf-8", req.Method == "HEAD", PhoneSharePage.Policy);
                 return;
             }
@@ -164,7 +164,7 @@ sealed class PhoneShareServer(PhoneShareSession session, IPhoneShareEvents event
                 var extra = PhoneSharePage.Policy;
                 if (session.RequirePin && req.QueryValue("k") is { Length: > 0 })
                     extra += BuildAuthCookieHeader(req);
-                await Send(s, 200, PhoneSharePage.Html, "text/html; charset=utf-8", req.Method == "HEAD", extra);
+                await Send(s, 200, PhoneSharePage.MainHtml(Theme.ThemeManager.CurrentAccentHex), "text/html; charset=utf-8", req.Method == "HEAD", extra);
                 return;
             }
             case "/api/files" when req.Method == "GET":

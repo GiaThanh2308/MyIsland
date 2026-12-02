@@ -141,6 +141,7 @@ public sealed class ShellController : IShell
         _w.SetMonitor(_general.MonitorIndex);
         Nudge.Start();
         LoadProfile();
+        _ = RefreshBackgroundAsync();
         _vm.MotionEnabled = Motion.Enabled;
 
         _w.SurfaceHoverEntered += OnSurfaceHoverEnter;
@@ -901,13 +902,46 @@ public sealed class ShellController : IShell
 
     // ---------- settings reactions ----------
 
+    CancellationTokenSource? _bgCts;
+    System.Windows.Media.Imaging.BitmapSource? _bgBitmap;
+
+    async Task RefreshBackgroundAsync()
+    {
+        _bgCts?.Cancel();
+        _bgCts?.Dispose();
+        var cts = _bgCts = new CancellationTokenSource();
+        var path = _general.BackgroundImagePath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            _bgBitmap = null;
+            _w.SetBackground(null, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
+            return;
+        }
+        var bmp = await ThemeManager.BakeBackgroundAsync(path, _general.BackgroundBlur, cts.Token);
+        if (cts.IsCancellationRequested) return;
+        _bgBitmap = bmp;
+        _w.SetBackground(_bgBitmap, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
+    }
+
     void OnSetting(object? s, PropertyChangedEventArgs e)
     {
         _store.Save("general", _general);
         switch (e.PropertyName)
         {
             case nameof(GeneralSettings.MonitorIndex): _w.SetMonitor(_general.MonitorIndex); break;
-            case nameof(GeneralSettings.AccentColor) or nameof(GeneralSettings.Theme): ThemeManager.Apply(_general); break;
+            case nameof(GeneralSettings.AccentColor) or nameof(GeneralSettings.Theme)
+                or nameof(GeneralSettings.VisualPreset) or nameof(GeneralSettings.UseWindowsAccent)
+                or nameof(GeneralSettings.AdaptiveAlbumAccent):
+                ThemeManager.Apply(_general);
+                _w.RefreshBackgroundTheme();
+                break;
+            case nameof(GeneralSettings.BackgroundImagePath) or nameof(GeneralSettings.BackgroundBlur):
+                _ = RefreshBackgroundAsync();
+                break;
+            case nameof(GeneralSettings.BackgroundScope) or nameof(GeneralSettings.BackgroundFocalX)
+                or nameof(GeneralSettings.BackgroundFocalY) or nameof(GeneralSettings.BackgroundScrimOpacity):
+                _w.SetBackground(_bgBitmap, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
+                break;
             case nameof(GeneralSettings.IslandStyle):
                 _dwell?.Stop();
                 _hoverCollapse?.Stop();
@@ -924,13 +958,23 @@ public sealed class ShellController : IShell
         }
     }
 
+    const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
+
     nint SettingsHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
         if (msg == Native.WM_SETTINGCHANGE)
         {
             Motion.Refresh(_general.ReduceMotion);
             if (_general.Theme == ThemeChoice.System && lParam != 0 &&
-                System.Runtime.InteropServices.Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet") ThemeManager.Apply(_general);
+                System.Runtime.InteropServices.Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet")
+            {
+                ThemeManager.Apply(_general);
+                _w.RefreshBackgroundTheme();
+            }
+        }
+        else if (msg == WM_DWMCOLORIZATIONCOLORCHANGED && _general.UseWindowsAccent)
+        {
+            ThemeManager.Apply(_general);
         }
         return 0;
     }

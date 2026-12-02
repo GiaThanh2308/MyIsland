@@ -5,8 +5,9 @@
     <SolidColorBrush x:Key="WindowBrush" Color="#F2F2F6"/>
     <SolidColorBrush x:Key="CardBrush" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="CardHoverBrush" Color="#F0F0F5"/>
-    <SolidColorBrush x:Key="StrokeBrush" Color="#1A000000"/>
-    <SolidColorBrush x:Key="StrokeStrongBrush" Color="#33000000"/>
+    <SolidColorBrush x:Key="StrokeBrush" Color="#14000000"/>
+    <SolidColorBrush x:Key="StrokeStrongBrush" Color="#29000000"/>
+    <SolidColorBrush x:Key="SpecularRimBrush" Color="#00FFFFFF"/>
     <SolidColorBrush x:Key="ControlBrush" Color="#0D000000"/>
     <SolidColorBrush x:Key="ControlHoverBrush" Color="#17000000"/>
     <SolidColorBrush x:Key="ControlPressedBrush" Color="#22000000"/>
