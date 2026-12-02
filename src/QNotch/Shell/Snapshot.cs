@@ -11,7 +11,7 @@ namespace QNotch.Shell;
 
 /// <summary>What a snapshot renders: the live shell and its registries, built by <c>App.Boot</c>. Tour renders every welcome tour step.</summary>
 internal sealed record SnapshotScene(NotchWindow Window, ShellController Shell, Registry<TabDescriptor> Tabs, Registry<SettingsSectionDescriptor> Sections,
-    CardLayout Cards, Registry<DemoState> Demos, Action<Action<FrameworkElement, string>> Tour);
+    CardLayout Cards, Registry<DemoState> Demos, Action<Action<FrameworkElement, string>> Tour, Action<Action<FrameworkElement, string>>? ExtraViews = null);
 
 /// <summary>
 /// Dev tool (spec/diagnostics.md): <c>QNotch.exe --snapshot &lt;dir&gt; [--only &lt;patterns&gt;] [--appearance light|dark]</c> renders the pill in each
@@ -224,6 +224,13 @@ internal static partial class Snapshot
         {
             try { scene.Tour((el, name) => Shot(name, p => Render.Save(el, p))); }
             catch (Exception ex) { Fail("onboarding", Reason(ex)); Log.Warn("Welcome tour snapshot failed", ex); }
+        }
+
+        // Extra module standalone views (e.g. quickpaste-flyout)
+        if (scene.ExtraViews is not null)
+        {
+            try { scene.ExtraViews((el, name) => { if (Wants(name)) Shot(name, p => Render.Save(el, p)); }); }
+            catch (Exception ex) { Fail("extra-views", Reason(ex)); Log.Warn("Extra views snapshot failed", ex); }
         }
 
         return ok;

@@ -21,6 +21,7 @@ var tests = new List<(string Name, Action Run)>
     ("Drop screen targets: File tray and Taildrop tiles, and the reasons a tile is off", DropChecks.Run),
     ("Small and Medium bodies fit live, empty, loading and error states", CardRenderingChecks.Run),
     ("Lyrics parsing, cache lookup, eligibility rules and chat notification matching", LyricsAndChatChecks.Run),
+    ("Phase 3: DPAPI clipboard, Quick Paste hold/security, Notes reminders/images, Bookmarks CRUD", Phase3Checks.Run),
     ("Home sizes preserve defaults, reject unsupported choices and survive reload", () =>
     {
         var cards = new Registry<CardDescriptor>();

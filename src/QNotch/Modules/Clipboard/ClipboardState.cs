@@ -6,32 +6,44 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace QNotch.Modules.Clipboard;
 
-public enum ClipKind { Text, Code, Link, Image }
-public enum ClipFilter { All, Text, Code, Images }
+public enum ClipKind { Text, Code, Link, Path, Image }
+public enum ClipFilter { All, Text, Images, Paths }
+public enum QuickPasteButton { MiddleButton, RightButton }
 
 /// <summary>One clipboard history entry. Content is immutable; only pin, copy feedback and the subtitle change.</summary>
 public sealed partial class ClipEntry : ObservableObject
 {
+    public string Id { get; init; } = Guid.NewGuid().ToString("N")[..12];
     public ClipKind Kind { get; init; }
     /// <summary>Dedupe key: the text itself, or a content hash for images.</summary>
     public string Key { get; init; } = "";
     public string Text { get; init; } = "";
     /// <summary>Short, pre-formatted text for the list (two lines at most).</summary>
     public string Preview { get; init; } = "";
-    /// <summary>Single line for the Home card.</summary>
+    /// <summary>Single line for the Home card and Quick Paste flyout.</summary>
     public string Line { get; init; } = "";
     /// <summary>For example "Code · 14 lines". The age is appended by the module while the tab is visible.</summary>
     public string Meta { get; init; } = "";
     public DateTime Created { get; set; } = DateTime.Now;
     public ImageSource? Thumb { get; init; }
-    /// <summary>PNG bytes of an image entry (used for copy again).</summary>
-    public byte[]? Png { get; init; }
+    /// <summary>Relative filename inside clipboard_images\ when persisted to disk.</summary>
+    public string? ImageFileName { get; set; }
+    /// <summary>PNG bytes of an image entry (in-memory for recent/demo items, or loaded on demand from disk).</summary>
+    public byte[]? Png { get; set; }
 
     public bool IsImage => Kind == ClipKind.Image;
     public bool IsCode => Kind == ClipKind.Code;
     public bool IsLink => Kind == ClipKind.Link;
-    public bool IsPlain => Kind is ClipKind.Text or ClipKind.Link;
-    public string Glyph => Kind switch { ClipKind.Code => "", ClipKind.Link => "", ClipKind.Image => "", _ => "" };
+    public bool IsPath => Kind == ClipKind.Path;
+    public bool IsPlain => Kind is ClipKind.Text or ClipKind.Link or ClipKind.Path;
+    public string Glyph => Kind switch
+    {
+        ClipKind.Code => "\uE943",
+        ClipKind.Link => "\uE71B",
+        ClipKind.Path => "\uE8B7",
+        ClipKind.Image => "\uEB9F",
+        _ => "\uE8A5",
+    };
 
     [ObservableProperty] bool _pinned;
     [ObservableProperty] bool _justCopied;
@@ -45,6 +57,8 @@ public sealed partial class ClipboardState : ObservableObject
     public ICollectionView View { get; }
 
     [ObservableProperty] ClipFilter _filter = ClipFilter.All;
+    [ObservableProperty] string _searchQuery = "";
+    [ObservableProperty] bool _plainTextMode;
     [ObservableProperty] bool _isAvailable = true;
     [ObservableProperty] bool _hasUnpinned;
     [ObservableProperty] string _countText = "";
@@ -63,15 +77,25 @@ public sealed partial class ClipboardState : ObservableObject
         Recount();
     }
 
-    bool Matches(ClipEntry e) => Filter switch
+    bool Matches(ClipEntry e)
     {
-        ClipFilter.Text => e.IsPlain,
-        ClipFilter.Code => e.IsCode,
-        ClipFilter.Images => e.IsImage,
-        _ => true,
-    };
+        var kindOk = Filter switch
+        {
+            ClipFilter.Text => e.Kind is ClipKind.Text or ClipKind.Code,
+            ClipFilter.Images => e.IsImage,
+            ClipFilter.Paths => e.Kind is ClipKind.Path or ClipKind.Link,
+            _ => true,
+        };
+        if (!kindOk) return false;
+        var q = SearchQuery.Trim();
+        if (q.Length == 0) return true;
+        return e.Text.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || e.Preview.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || e.Meta.Contains(q, StringComparison.OrdinalIgnoreCase);
+    }
 
     partial void OnFilterChanged(ClipFilter value) { View.Refresh(); Recount(); }
+    partial void OnSearchQueryChanged(string value) { View.Refresh(); Recount(); }
     partial void OnIsAvailableChanged(bool value) => Recount();
 
     /// <summary>Call after any change to Entries. Every write is set-if-changed.</summary>
@@ -79,21 +103,27 @@ public sealed partial class ClipboardState : ObservableObject
     {
         int n = Entries.Count;
         HasUnpinned = Entries.Any(e => !e.Pinned);
-        CountText = n == 1 ? "1 item" : $"{n} items";
+        CountText = n == 1 ? "1 mục" : $"{n} mục";
         bool empty = n == 0 || View.IsEmpty;
         ShowUnavailable = !IsAvailable;
         ShowEmpty = IsAvailable && empty;
         ShowList = IsAvailable && !empty;
-        if (n == 0) { EmptyTitle = "Nothing copied yet"; EmptyMessage = "Text and images you copy will show up here."; }
+        if (n == 0)
+        {
+            EmptyTitle = "Chưa có mục nào";
+            EmptyMessage = "Văn bản, đường dẫn và hình ảnh bạn sao chép sẽ hiển thị tại đây.";
+        }
         else
         {
-            EmptyTitle = "No matches";
-            EmptyMessage = Filter switch
-            {
-                ClipFilter.Code => "Code snippets you copy will show up here.",
-                ClipFilter.Images => "Images you copy will show up here.",
-                _ => "Text you copy will show up here.",
-            };
+            EmptyTitle = "Không tìm thấy";
+            EmptyMessage = SearchQuery.Trim().Length > 0
+                ? $"Không có mục nào khớp với \"{SearchQuery.Trim()}\"."
+                : Filter switch
+                {
+                    ClipFilter.Images => "Hình ảnh bạn sao chép sẽ hiển thị tại đây.",
+                    ClipFilter.Paths => "Đường dẫn tệp hoặc liên kết URL bạn sao chép sẽ hiển thị tại đây.",
+                    _ => "Văn bản bạn sao chép sẽ hiển thị tại đây.",
+                };
         }
     }
 

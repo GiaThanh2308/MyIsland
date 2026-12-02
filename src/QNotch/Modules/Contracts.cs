@@ -37,11 +37,12 @@ public sealed record CardDescriptor(string Id, string Title, int DefaultOrder, F
 /// <summary>Where a segment is hosted: the pill (left or right cluster), the compact Dynamic Island pill, the glance strip under the collapsed pill, or the game bar.</summary>
 public enum SegmentSlot { PillLeft, PillRight, CompactLeft, CompactRight, Glance, GameBar }
 
-/// <summary>Display priority for Glance strip content: Game mode &gt; Agent/Priority &gt; Chat Message Popup &gt; Default Glance.</summary>
+/// <summary>Display priority for Glance strip content: Game mode &gt; Agent/Priority &gt; Note Reminder &gt; Chat Message Popup &gt; Default Glance.</summary>
 public enum GlancePriority
 {
     Default = 0,
     ChatPopup = 10,
+    NoteReminder = 15,
     AgentPriority = 20,
     GameMode = 30,
 }
@@ -188,6 +189,12 @@ public sealed record QuickActionDescriptor(string Id, int Order, Func<FrameworkE
 /// applies the state and returns the action that undoes it. Register only when <c>Settings.ReadOnly</c>.
 /// </summary>
 public sealed record DemoState(string Id, string State, int Order, Func<Action> Show) : IRegistryItem;
+
+/// <summary>Optional for a module: extra standalone windows/views to render during <c>--snapshot</c> (e.g. Quick Paste flyout).</summary>
+public interface ISnapshotViews
+{
+    void RenderSnapshots(Action<FrameworkElement, string> save);
+}
 
 /// <summary>One search result. Run (UI thread) does the whole action when the user picks it, including SelectTab or ClosePanel.</summary>
 public sealed record SearchHit(string Title, string Subtitle, Action Run)

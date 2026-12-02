@@ -202,7 +202,10 @@ public partial class App : Application
 
         if (snapDir is not null)
         {
-            var scene = new SnapshotScene(window, shell, tabs, sections, layout, demos, save => SnapshotTour(gs, _store, shortcuts, save));
+            var builtList = built;
+            var scene = new SnapshotScene(window, shell, tabs, sections, layout, demos,
+                save => SnapshotTour(gs, _store, shortcuts, save),
+                save => { foreach (var (_, m) in builtList) if (m is ISnapshotViews sv) sv.RenderSnapshots(save); });
             if (diag.Mode == DiagnosticMode.Snapshot) Snapshot.Run(scene, diag, Shutdown);
             else DiagnosticRun.Start(diag, new DiagnosticHost(scene, gs, _store, shortcuts, layout, cards, sections, segments, ctx.Search, built,
                 pipe => DebugChannel.Start(new DebugHost(window, shell, shortcuts, tabs, sections, bootDisabled, _running, () => ShowTour(gs, _store!, shortcuts, shell), () => { }), pipe)), Shutdown);

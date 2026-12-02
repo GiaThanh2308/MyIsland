@@ -1,17 +1,19 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using QNotch.Core;
+using QNotch.Shell;
 
 namespace QNotch.Modules.Notes;
 
 public partial class NoteCard : UserControl
 {
     readonly NoteState _s;
+    readonly IShell? _shell;
 
-    public NoteCard(NoteState state)
+    public NoteCard(NoteState state, IShell? shell = null)
     {
         _s = state;
+        _shell = shell;
         DataContext = state;
         InitializeComponent();
         _s.PropertyChanged += OnChanged;
@@ -26,7 +28,9 @@ public partial class NoteCard : UserControl
 
     void Update()
     {
-        Hint.Visibility = _s.NoteText.Length == 0 && !Box.IsKeyboardFocused ?Visibility.Visible : Visibility.Collapsed;
+        Hint.Visibility = _s.NoteText.Length == 0 && !Box.IsKeyboardFocused ? Visibility.Visible : Visibility.Collapsed;
         Meta.Text = $"{_s.NoteDateText} · {_s.NoteWordsText}";
     }
+
+    void OnOpenNotesTab(object sender, RoutedEventArgs e) => _shell?.SelectTab(NoteModule.TabId);
 }

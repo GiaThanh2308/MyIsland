@@ -1,12 +1,12 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using QNotch.Core;
 
 namespace QNotch.Modules.Clipboard;
 
-/// <summary>Turns raw clipboard content into entries. Runs on the thread pool: classification and image conversion never touch the UI thread.</summary>
+/// <summary>Turns raw clipboard content into entries. Classification and image conversion can run off the UI thread.</summary>
 internal static class ClipProcessor
 {
     public const int MaxImageBytes = 4 << 20;
@@ -22,7 +22,7 @@ internal static class ClipProcessor
 
     // ---------- text ----------
 
-    public static ClipEntry? FromText(string text)
+    public static ClipEntry? FromText(string text, string? id = null)
     {
         var t = text.Trim();
         if (t.Length == 0) return null;
@@ -32,19 +32,75 @@ internal static class ClipProcessor
         {
             case ClipKind.Link:
                 preview = Cut(t, 150);
-                meta = "Link" + (Uri.TryCreate(t.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? "https://" + t : t, UriKind.Absolute, out var u) && u.Host.Length > 0 ? " · " + u.Host : "");
+                meta = "URL" + (Uri.TryCreate(t.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? "https://" + t : t, UriKind.Absolute, out var u) && u.Host.Length > 0 ? " · " + u.Host : "");
+                break;
+            case ClipKind.Path:
+                preview = Cut(Collapse(t), 150);
+                var linesCount = t.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+                meta = linesCount > 1 ? $"Đường dẫn · {linesCount} mục" : "Đường dẫn";
                 break;
             case ClipKind.Code:
                 var lines = t.Split('\n');
                 preview = string.Join('\n', lines.Select(l => l.Trim()).Where(l => l.Length > 1 || !"{}();".Contains(l)).Take(2).Select(l => Cut(l, 80)));
-                meta = $"Code · {lines.Length} {(lines.Length == 1 ? "line" : "lines")}";
+                meta = $"Mã nguồn · {lines.Length} dòng";
                 break;
             default:
                 preview = Cut(Collapse(t), 150);
-                meta = $"Text · {t.Length:N0} chars";
+                meta = $"Văn bản · {t.Length:N0} ký tự";
                 break;
         }
-        return new ClipEntry { Kind = kind, Key = text, Text = text, Preview = preview, Line = Cut(preview.Replace('\n', ' '), 60), Meta = meta };
+        return new ClipEntry
+        {
+            Id = id ?? Guid.NewGuid().ToString("N")[..12],
+            Kind = kind,
+            Key = text,
+            Text = text,
+            Preview = preview,
+            Line = Cut(preview.Replace('\n', ' '), 60),
+            Meta = meta,
+        };
+    }
+
+    public static ClipEntry? FromPaths(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return null;
+        var text = string.Join(Environment.NewLine, paths);
+        var preview = paths.Count == 1 ? Cut(paths[0], 150) : Cut($"{paths[0]} (+{paths.Count - 1})", 150);
+        return new ClipEntry
+        {
+            Kind = ClipKind.Path,
+            Key = text,
+            Text = text,
+            Preview = preview,
+            Line = Cut(preview, 60),
+            Meta = paths.Count == 1 ? "Đường dẫn tệp" : $"Đường dẫn · {paths.Count} tệp",
+        };
+    }
+
+    /// <summary>Strips invisible formatting characters and normalizes line breaks for plain-text pasting.</summary>
+    public static string ToPlainText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        var sb = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u2060') continue;
+            if (c == '\r')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '\n') continue;
+                sb.Append("\r\n");
+                continue;
+            }
+            if (c == '\n')
+            {
+                sb.Append("\r\n");
+                continue;
+            }
+            if (c == '\u00A0') c = ' ';
+            sb.Append(c);
+        }
+        return sb.ToString().Trim();
     }
 
     static string Cut(string s, int max) => s.Length <= max ? s : s[..max].TrimEnd() + "…";
@@ -55,6 +111,7 @@ internal static class ClipProcessor
     public static ClipKind Classify(string t)
     {
         if (t.Length < 2048 && t.IndexOfAny([' ', '\n', '\t', '\r']) < 0 && IsUrl(t)) return ClipKind.Link;
+        if (IsPathText(t)) return ClipKind.Path;
         if (t.Length >= 2 && ((t[0] == '{' && t[^1] == '}') || (t[0] == '[' && t[^1] == ']')) && t.Contains("\":")) return ClipKind.Code;
         if (t.Length > 6 && t[0] == '<' && t[^1] == '>' && (t.Contains("</") || t.Contains("/>"))) return ClipKind.Code;
 
@@ -80,13 +137,24 @@ internal static class ClipProcessor
 
     static bool IsUrl(string t) =>
         t.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || t.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-        || t.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && t.Contains('.', StringComparison.Ordinal) && t.Length > 6
+        || (t.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && t.Contains('.', StringComparison.Ordinal) && t.Length > 6)
         || t.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) || t.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
+
+    static bool IsPathText(string t)
+    {
+        if (t.Length > 2048 || t.Contains('\n')) return false;
+        var s = t.Trim().Trim('"');
+        if (s.Length < 3) return false;
+        if (char.IsLetter(s[0]) && s[1] == ':' && s[2] is '\\' or '/') return true;
+        if (s.StartsWith(@"\\", StringComparison.Ordinal) && s.IndexOf('\\', 2) > 2) return true;
+        if (s[0] == '%' && s.IndexOf('%', 1) is > 1 and var end && end + 1 < s.Length && s[end + 1] is '\\' or '/') return true;
+        return false;
+    }
 
     // ---------- images ----------
 
     /// <summary>DIB bytes (CF_DIB) to an image entry, or null when the PNG would exceed the 4 MB cap.</summary>
-    public static ClipEntry? FromDib(byte[] dib)
+    public static ClipEntry? FromDib(byte[] dib, string? id = null)
     {
         var src = DibSource(dib) ?? DecodedBmp(dib);
         if (src is null) return null;
@@ -97,20 +165,66 @@ internal static class ClipProcessor
         if (ms.Length > MaxImageBytes) return null;
         var png = ms.ToArray();
 
-        var thumb = new BitmapImage();
-        thumb.BeginInit();
-        thumb.StreamSource = new MemoryStream(png);
-        thumb.DecodePixelWidth = Math.Min(ThumbWidth, src.PixelWidth);
-        thumb.CacheOption = BitmapCacheOption.OnLoad;
-        thumb.EndInit();
-        thumb.Freeze();
+        var thumb = LoadThumbnail(png, src.PixelWidth);
+        if (thumb is null) return null;
 
+        var entryId = id ?? Guid.NewGuid().ToString("N")[..12];
         var key = Convert.ToHexString(SHA256.HashData(dib.AsSpan(0, Math.Min(dib.Length, 1 << 20))))[..16] + dib.Length;
         return new ClipEntry
         {
-            Kind = ClipKind.Image, Key = key, Png = png, Thumb = thumb, Preview = "Image", Line = $"Image · {src.PixelWidth} x {src.PixelHeight}",
-            Meta = $"Image · {src.PixelWidth} x {src.PixelHeight} · {Size(png.Length)}",
+            Id = entryId,
+            Kind = ClipKind.Image,
+            Key = key,
+            Png = png,
+            ImageFileName = entryId + ".png",
+            Thumb = thumb,
+            Preview = "Hình ảnh",
+            Line = $"Ảnh · {src.PixelWidth} x {src.PixelHeight}",
+            Meta = $"Ảnh · {src.PixelWidth} x {src.PixelHeight} · {Size(png.Length)}",
         };
+    }
+
+    public static ClipEntry? FromPngBytes(byte[] png, string id, string imageFileName, DateTime created, bool pinned)
+    {
+        try
+        {
+            var frame = BitmapDecoder.Create(new MemoryStream(png), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            var w = frame.PixelWidth;
+            var h = frame.PixelHeight;
+            var thumb = LoadThumbnail(png, w);
+            if (thumb is null) return null;
+            var key = Convert.ToHexString(SHA256.HashData(png.AsSpan(0, Math.Min(png.Length, 1 << 20))))[..16] + png.Length;
+            return new ClipEntry
+            {
+                Id = id,
+                Kind = ClipKind.Image,
+                Key = key,
+                ImageFileName = imageFileName,
+                Thumb = thumb,
+                Created = created,
+                Pinned = pinned,
+                Preview = "Hình ảnh",
+                Line = $"Ảnh · {w} x {h}",
+                Meta = $"Ảnh · {w} x {h} · {Size(png.Length)}",
+            };
+        }
+        catch { return null; }
+    }
+
+    public static BitmapImage? LoadThumbnail(byte[] png, int pixelWidth = 0)
+    {
+        try
+        {
+            var thumb = new BitmapImage();
+            thumb.BeginInit();
+            thumb.StreamSource = new MemoryStream(png);
+            thumb.DecodePixelWidth = pixelWidth > 0 ? Math.Min(ThumbWidth, pixelWidth) : ThumbWidth;
+            thumb.CacheOption = BitmapCacheOption.OnLoad;
+            thumb.EndInit();
+            thumb.Freeze();
+            return thumb;
+        }
+        catch { return null; }
     }
 
     static string Size(long b) => b >= 1 << 20 ? $"{b / 1048576.0:0.0} MB" : $"{Math.Max(1, b / 1024)} KB";

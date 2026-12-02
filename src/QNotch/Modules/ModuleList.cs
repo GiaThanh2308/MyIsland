@@ -1,5 +1,6 @@
 using QNotch.Modules.Agents;
 using QNotch.Modules.Ai;
+using QNotch.Modules.Bookmarks;
 using QNotch.Modules.Capture;
 using QNotch.Modules.Clipboard;
 using QNotch.Modules.ColorPicker;
@@ -27,12 +28,13 @@ public static class ModuleList
         new("stats", "System stats", "CPU, memory, network, battery and clock in the pill, the System card and the game bar.", () => new StatsModule(), Early: true,
             Glyph: ""),
         new("media", "Now playing", "Track, artwork and controls for anything that plays media.", () => new MediaModule(), Early: true, Glyph: Glyphs.Music),
-        new("clipboard", "Clipboard history", "Text and images you copy, kept in memory.", () => new ClipboardModule(), Glyph: Glyphs.Clipboard),
+        new("clipboard", "Clipboard history", "Smart clipboard history with DPAPI encryption, filters, direct paste and Quick Paste.", () => new ClipboardModule(), Glyph: Glyphs.Clipboard),
         new("ai", "AI apps and usage", "Alt+1 to Alt+6 shortcuts, usage limits for Claude Code and Codex, and local Antigravity status.", () => new AiModule(), Shared: new(typeof(AiSettings), "RefreshMinutes:5..60"),
             Glyph: Glyphs.Robot),
         new("agents", "Agents", "Live Claude Code, Codex and Antigravity sessions: working, needs you, 2-way approvals or done, in the pill and the Agents tab.", () => new AgentsModule(), Early: true,
             Shared: new(typeof(AgentsConfig), "SoundNeedsYou", "SoundDone", "PopupDone", "DonePopupSeconds:3..15", "TwoWayApproval"), Glyph: AgentsModule.Icon, Setup: c => AgentsSetup.Create(c)),
-        new("note", "Note", "A quick note on a Home card, saved as you type.", () => new NoteModule(), Glyph: Glyphs.Note),
+        new("note", "Notes", "Unlimited quick notes with embedded images and reminder pop-ups.", () => new NoteModule(), Early: true, Glyph: Glyphs.Note),
+        new("bookmarks", "Bookmarks", "Organize links into folders with local favicon cache and quick add.", () => new BookmarksModule(), Glyph: Glyphs.Link),
         new("github", "GitHub", "Your GitHub contribution graph, with a token you add in Settings.", () => new GithubModule(), Glyph: Glyphs.Github, Setup: c => GithubSetup.Create(c)),
         new("filetray", "File tray", "Drop files on the notch to keep them within reach.", () => new FileTrayModule(), Glyph: Glyphs.Folder,
             Tip: _ => "Drag files onto the notch to keep them within reach."),
@@ -57,7 +59,7 @@ public static class ModuleList
     public static readonly IReadOnlyList<(string Title, string[] Ids)> TourGroups =
     [
         ("At a glance", ["stats", "media", "weather", "capture", "timer", "volume"]),
-        ("Get things done", ["clipboard", "search", "note", "filetray", "colorpicker"]),
+        ("Get things done", ["clipboard", "search", "note", "bookmarks", "filetray", "colorpicker"]),
         ("For developers", ["agents", "ai", "github", "notifications", "taildrop", "terminal"]),
     ];
 
