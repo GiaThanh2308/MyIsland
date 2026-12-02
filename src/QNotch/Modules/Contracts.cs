@@ -37,15 +37,29 @@ public sealed record CardDescriptor(string Id, string Title, int DefaultOrder, F
 /// <summary>Where a segment is hosted: the pill (left or right cluster), the compact Dynamic Island pill, the glance strip under the collapsed pill, or the game bar.</summary>
 public enum SegmentSlot { PillLeft, PillRight, CompactLeft, CompactRight, Glance, GameBar }
 
-/// <summary>Display priority for Glance strip content: Game mode &gt; Agent/Priority &gt; Note Reminder &gt; Chat Message Popup &gt; Default Glance.</summary>
+/// <summary>Display priority for Glance strip content: Game mode &gt; Agent/Priority &gt; Note Reminder &gt; Capture Toast &gt; Chat Message Popup &gt; Default Glance.</summary>
 public enum GlancePriority
 {
     Default = 0,
     ChatPopup = 10,
+    CaptureToast = 12,
     NoteReminder = 15,
     AgentPriority = 20,
     GameMode = 30,
 }
+
+/// <summary>Attached priority on pill/compact segment elements so high-priority live activities (e.g. active screen recording) supersede default segments.</summary>
+public static class PillSlot
+{
+    public static readonly DependencyProperty PriorityProperty = DependencyProperty.RegisterAttached(
+        "Priority", typeof(int), typeof(PillSlot), new PropertyMetadata(0));
+
+    public static int GetPriority(DependencyObject element) => (int)element.GetValue(PriorityProperty);
+    public static void SetPriority(DependencyObject element, int value) => element.SetValue(PriorityProperty, value);
+}
+
+/// <summary>Posted on EventBus by Capture to create/attach a screenshot directly in the Notes module without tight coupling.</summary>
+public sealed record CaptureSendToNotesRequest(byte[] PngBytes, string SuggestedTitle, bool OpenNotesTab = true);
 
 /// <summary>Attached properties on a <see cref="SegmentSlot.Glance"/> segment element to declare dynamic priority and hover behavior.</summary>
 public static class GlanceSlot

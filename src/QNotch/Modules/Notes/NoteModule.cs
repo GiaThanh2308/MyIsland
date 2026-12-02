@@ -35,6 +35,16 @@ public sealed class NoteModule : INotchModule, IDisposable
             .Where(n => n.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || n.Content.Contains(q, StringComparison.OrdinalIgnoreCase))
             .Select(n => new SearchHit(n.DisplayTitle, n.Snippet, () => { s.SelectedNote = n; ctx.Shell.SelectTab(TabId); }))));
 
+        ctx.Bus.Subscribe<CaptureSendToNotesRequest>(req =>
+        {
+            if (req.PngBytes.Length == 0) return;
+            var title = string.IsNullOrWhiteSpace(req.SuggestedTitle) ? $"Ảnh chụp {DateTime.Now:HH:mm dd/MM}" : req.SuggestedTitle;
+            var note = store.CreateNote(title, "");
+            store.AttachImageFromPngBytes(note, req.PngBytes);
+            s.SelectedNote = note;
+            if (req.OpenNotesTab) ctx.Shell.OpenPanelWithKeyboard(TabId);
+        });
+
         store.Start();
     }
 

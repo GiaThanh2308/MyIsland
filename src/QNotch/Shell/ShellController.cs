@@ -220,55 +220,98 @@ public sealed class ShellController : IShell
 
     // ---------- pill and glance: hosted segments ----------
 
+    readonly List<(Border Host, FrameworkElement Inner, SegmentDescriptor Desc, SegmentSlot Slot)> _pillSegments = new();
+    readonly List<(Border Host, FrameworkElement Inner, SegmentDescriptor Desc, SegmentSlot Slot)> _compactSegments = new();
+    readonly List<(Border Host, FrameworkElement Inner, SegmentDescriptor Desc)> _glanceSegments = new();
+    static readonly DependencyPropertyDescriptor _glanceVisDesc = DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
+    static readonly DependencyPropertyDescriptor _glancePrioDesc = DependencyPropertyDescriptor.FromProperty(GlanceSlot.PriorityProperty, typeof(FrameworkElement));
+    static readonly DependencyPropertyDescriptor _pillPrioDesc = DependencyPropertyDescriptor.FromProperty(PillSlot.PriorityProperty, typeof(FrameworkElement));
+    int _lastPillPriority, _lastCompactPriority;
+
     /// <summary>Pill = PillLeft segments, then PillRight segments, each by Order; plus CompactLeft/CompactRight for Dynamic Island Compact state.</summary>
     void BuildPill()
     {
         var strip = _w.PillStrip;
         strip.Children.Clear();
+        _pillSegments.Clear();
         foreach (var slot in new[] { SegmentSlot.PillLeft, SegmentSlot.PillRight })
         {
             foreach (var d in _segments.Items)
             {
-                if (d.Slot != slot || BuildPresentedSegment(d) is not { } el) continue;
-                el.Margin = new Thickness(0, 0, slot == SegmentSlot.PillLeft ? 18 : 12, 0);
-                strip.Children.Add(el);
+                if (d.Slot != slot || BuildPresentedSegment(d, hookDefaultSync: false) is not Border host) continue;
+                var inner = (FrameworkElement)host.Child;
+                _pillSegments.Add((host, inner, d, slot));
+                _glanceVisDesc.AddValueChanged(inner, (_, _) => UpdatePillCluster(_pillSegments, isCompact: false));
+                _pillPrioDesc.AddValueChanged(inner, (_, _) => UpdatePillCluster(_pillSegments, isCompact: false));
+                strip.Children.Add(host);
             }
         }
-        if (strip.Children.Count > 0) ((FrameworkElement)strip.Children[^1]).Margin = new Thickness(0);
+        UpdatePillCluster(_pillSegments, isCompact: false);
 
-        BuildCompactCluster(_w.CompactLeftHost, SegmentSlot.CompactLeft, isLeft: true);
-        BuildCompactCluster(_w.CompactRightHost, SegmentSlot.CompactRight, isLeft: false);
+        _compactSegments.Clear();
+        BuildCompactCluster(_w.CompactLeftHost, SegmentSlot.CompactLeft);
+        BuildCompactCluster(_w.CompactRightHost, SegmentSlot.CompactRight);
+        UpdatePillCluster(_compactSegments, isCompact: true);
     }
 
-    void BuildCompactCluster(StackPanel hostPanel, SegmentSlot slot, bool isLeft)
+    void BuildCompactCluster(StackPanel hostPanel, SegmentSlot slot)
     {
         hostPanel.Children.Clear();
-        var items = new List<FrameworkElement>();
         foreach (var d in _segments.Items)
         {
-            if (d.Slot != slot || BuildPresentedSegment(d) is not { } el) continue;
-            el.Margin = new Thickness(0, 0, 10, 0);
-            hostPanel.Children.Add(el);
-            items.Add(el);
-        }
-        if (hostPanel.Children.Count > 0) ((FrameworkElement)hostPanel.Children[^1]).Margin = new Thickness(0);
-
-        if (isLeft)
-        {
-            void SyncFallback()
-            {
-                var anyVisible = items.Any(el => el.Visibility == Visibility.Visible);
-                _w.CompactFallbackLeft.Visibility = anyVisible ? Visibility.Collapsed : Visibility.Visible;
-            }
-            foreach (var el in items)
-                _glanceVisDesc.AddValueChanged(el, (_, _) => SyncFallback());
-            SyncFallback();
+            if (d.Slot != slot || BuildPresentedSegment(d, hookDefaultSync: false) is not Border host) continue;
+            var inner = (FrameworkElement)host.Child;
+            _compactSegments.Add((host, inner, d, slot));
+            _glanceVisDesc.AddValueChanged(inner, (_, _) => UpdatePillCluster(_compactSegments, isCompact: true));
+            _pillPrioDesc.AddValueChanged(inner, (_, _) => UpdatePillCluster(_compactSegments, isCompact: true));
+            hostPanel.Children.Add(host);
         }
     }
 
-    readonly List<(Border Host, FrameworkElement Inner, SegmentDescriptor Desc)> _glanceSegments = new();
-    static readonly DependencyPropertyDescriptor _glanceVisDesc = DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
-    static readonly DependencyPropertyDescriptor _glancePrioDesc = DependencyPropertyDescriptor.FromProperty(GlanceSlot.PriorityProperty, typeof(FrameworkElement));
+    void UpdatePillCluster(List<(Border Host, FrameworkElement Inner, SegmentDescriptor Desc, SegmentSlot Slot)> items, bool isCompact)
+    {
+        var maxPriority = 0;
+        foreach (var (_, inner, d, _) in items)
+        {
+            var eligible = (d.Presented is not null || Presentation.SegmentVisible(d.Id)) && inner.Visibility == Visibility.Visible;
+            if (!eligible) continue;
+            var p = PillSlot.GetPriority(inner);
+            if (p > maxPriority) maxPriority = p;
+        }
+
+        if (isCompact)
+        {
+            ApplyHostMargins(items.Where(x => x.Slot == SegmentSlot.CompactLeft), maxPriority, _ => 10);
+            ApplyHostMargins(items.Where(x => x.Slot == SegmentSlot.CompactRight), maxPriority, _ => 10);
+            var anyLeftVisible = items.Any(x => x.Slot == SegmentSlot.CompactLeft && x.Host.Visibility == Visibility.Visible);
+            _w.CompactFallbackLeft.Visibility = anyLeftVisible ? Visibility.Collapsed : Visibility.Visible;
+            var changed = maxPriority != _lastCompactPriority;
+            _lastCompactPriority = maxPriority;
+            if (changed) _w.InvalidatePill(exact: true);
+        }
+        else
+        {
+            ApplyHostMargins(items, maxPriority, slot => slot == SegmentSlot.PillLeft ? 18 : 12);
+            var changed = maxPriority != _lastPillPriority;
+            _lastPillPriority = maxPriority;
+            if (changed) _w.InvalidatePill(exact: true);
+        }
+    }
+
+    void ApplyHostMargins(IEnumerable<(Border Host, FrameworkElement Inner, SegmentDescriptor Desc, SegmentSlot Slot)> items, int maxPriority, Func<SegmentSlot, double> gapOf)
+    {
+        Border? lastVisible = null;
+        foreach (var (host, inner, d, slot) in items)
+        {
+            var eligible = (d.Presented is not null || Presentation.SegmentVisible(d.Id)) && inner.Visibility == Visibility.Visible;
+            var show = eligible && (maxPriority == 0 || PillSlot.GetPriority(inner) == maxPriority);
+            host.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) continue;
+            host.Margin = new Thickness(0, 0, gapOf(slot), 0);
+            lastVisible = host;
+        }
+        if (lastVisible is not null) lastVisible.Margin = new Thickness(0);
+    }
 
     /// <summary>The glance strip shows while collapsed and at least one Glance segment is visible. Hooked once per element: no polling.</summary>
     void BuildGlance()
@@ -289,12 +332,12 @@ public sealed class ShellController : IShell
     }
 
     readonly List<Action> _syncSegments = new();
-    FrameworkElement? BuildPresentedSegment(SegmentDescriptor d)
+    FrameworkElement? BuildPresentedSegment(SegmentDescriptor d, bool hookDefaultSync = true)
     {
         if (SegmentHost.Build(d) is not { } el) return null;
         if (d.Slot is SegmentSlot.PillLeft or SegmentSlot.PillRight) el.Margin = new Thickness(0);
         var host = new Border { Child = el, Tag = d.Id };
-        if (d.Slot != SegmentSlot.Glance)
+        if (hookDefaultSync && d.Slot != SegmentSlot.Glance)
         {
             void Sync() => host.Visibility = (d.Presented is not null || Presentation.SegmentVisible(d.Id)) && el.Visibility == Visibility.Visible
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -310,6 +353,8 @@ public sealed class ShellController : IShell
         _store.Save("windows-presentation", Presentation);
         foreach (var (tab, key) in _tabKeys) _shortcuts.Enable(key, IsTabVisible(tab));
         foreach (var sync in _syncSegments) sync();
+        UpdatePillCluster(_pillSegments, isCompact: false);
+        UpdatePillCluster(_compactSegments, isCompact: true);
         UpdateGlance();
         _w.InvalidatePill(exact: true);
         if (!_built) return;
@@ -463,6 +508,31 @@ public sealed class ShellController : IShell
         _holds++;
         _leave?.Stop();
         return new Hold(this);
+    }
+
+    int _captureHides;
+
+    public IDisposable HideForCapture()
+    {
+        if (_captureHides++ == 0) _w.SetCaptureHidden(true);
+        return new CaptureHide(this);
+    }
+
+    public void SetExcludeFromCapture(bool exclude) => _w.SetExcludeFromCapture(exclude);
+
+    sealed class CaptureHide(ShellController s) : IDisposable
+    {
+        bool _done;
+        public void Dispose()
+        {
+            if (_done) return;
+            _done = true;
+            if (--s._captureHides <= 0)
+            {
+                s._captureHides = 0;
+                s._w.SetCaptureHidden(false);
+            }
+        }
     }
 
     sealed class Hold(ShellController s) : IDisposable

@@ -12,7 +12,7 @@ const CONTROL_LINE = new RegExp(
     `^\\[(?:${ROLES})\\](?: ${QUOTED})?(?: #[a-z0-9][a-z0-9._-]*)?(?: (?:${NUMBER} of ${NUMBER}|value=${QUOTED}))?` +
     '(?: checked)?(?: selected)?(?: focused)?(?: disabled)?$');
 const NAME = /^[a-z0-9][a-z0-9._-]*$/;
-const PILL_STATES = ['peek', 'hover', 'running', 'capture', 'waiting', 'agent', 'game'];
+const PILL_STATES = ['peek', 'hover', 'running', 'capture', 'recording', 'waiting', 'agent', 'game'];
 const STEPS = ['welcome', 'open', 'features', 'connect', 'finish'];
 const REPORTS = ['snapshot.txt', 'smoke.txt'];
 

@@ -35,4 +35,10 @@ public static class Glyphs
     public const string Person = "";
     public const string Apps = "";
     public const string Photo = "";
+    public const string Camera = "";
+    public const string Video = "";
+    public const string Stop = "";
+    public const string Copy = "";
+    public const string Save = "";
+    public const string Undo = "";
 }

@@ -789,6 +789,8 @@ internal static class LyricsAndChatChecks
         public bool IsIslandHovered => false;
         public event Action<bool>? IslandHoverChanged { add { } remove { } }
         public IDisposable HoldOpen() => new DummyDisposable();
+        public IDisposable HideForCapture() => new DummyDisposable();
+        public void SetExcludeFromCapture(bool exclude) { }
         public event Action? FileDragEntered { add { } remove { } }
         public event Action<string[]>? FilesDropped { add { } remove { } }
         sealed class DummyDisposable : IDisposable { public void Dispose() { } }

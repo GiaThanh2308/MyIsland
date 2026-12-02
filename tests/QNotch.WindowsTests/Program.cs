@@ -22,6 +22,7 @@ var tests = new List<(string Name, Action Run)>
     ("Small and Medium bodies fit live, empty, loading and error states", CardRenderingChecks.Run),
     ("Lyrics parsing, cache lookup, eligibility rules and chat notification matching", LyricsAndChatChecks.Run),
     ("Phase 3: DPAPI clipboard, Quick Paste hold/security, Notes reminders/images, Bookmarks CRUD", Phase3Checks.Run),
+    ("Phase 4: Capture geometry/DPI, Mosaic/Undo, Recording state machine, Library, and Live Activity priority", CaptureChecks.Run),
     ("Home sizes preserve defaults, reject unsupported choices and survive reload", () =>
     {
         var cards = new Registry<CardDescriptor>();

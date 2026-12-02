@@ -47,6 +47,12 @@ public interface IShell
     /// Use it around drag-out (DoDragDrop), file dialogs, menus and card drags.</summary>
     IDisposable HoldOpen();
 
+    /// <summary>Temporarily hides the MyIsland overlay window while capturing a clean desktop screenshot, restoring it on Dispose.</summary>
+    IDisposable HideForCapture();
+
+    /// <summary>Sets WDA_EXCLUDEFROMCAPTURE on the MyIsland window so screen recordings omit the floating pill/timer.</summary>
+    void SetExcludeFromCapture(bool exclude);
+
     /// <summary>Files are being dragged over the notch. The shell opens the panel itself; a module may switch to its tab here.</summary>
     event Action? FileDragEntered;
     /// <summary>Files dropped anywhere on the panel that no element handled. Absolute paths. While nobody subscribes, the panel refuses file drops.</summary>

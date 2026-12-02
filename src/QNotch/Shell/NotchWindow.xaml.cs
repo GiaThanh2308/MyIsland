@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -322,6 +323,34 @@ public partial class NotchWindow : Window
     {
         if (on) SetExStyle(Native.WS_EX_TRANSPARENT, 0);
         else SetExStyle(0, Native.WS_EX_TRANSPARENT);
+    }
+
+    const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4;
+    const uint WDA_NONE = 0x0, WDA_EXCLUDEFROMCAPTURE = 0x11;
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ShowWindow(nint hwnd, int nCmdShow);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowDisplayAffinity(nint hwnd, uint dwAffinity);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmFlush();
+
+    internal void SetCaptureHidden(bool hidden)
+    {
+        if (_hwnd == 0 || Offscreen) return;
+        ShowWindow(_hwnd, hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
+        if (hidden) DwmFlush();
+        else ReassertTopmost();
+    }
+
+    internal void SetExcludeFromCapture(bool exclude)
+    {
+        if (_hwnd == 0 || Offscreen) return;
+        SetWindowDisplayAffinity(_hwnd, exclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
     }
 
     // ---------- pill sizing & Dynamic Island 3-state chrome ----------
