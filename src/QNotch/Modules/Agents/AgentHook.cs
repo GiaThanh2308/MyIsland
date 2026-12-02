@@ -11,41 +11,298 @@ internal static class AgentWire
     public static string PipeName => "MyIsland.Agents" + (Environment.GetEnvironmentVariable("MYISLAND_INSTANCE") is { Length: > 0 } s ? "." + s : "");
 }
 
+/// <summary>Server-to-hook decision sent back over the duplex <c>MyIsland.Agents</c> pipe when <see cref="AgentEvent.Wait"/> is true.</summary>
+internal sealed record AgentDecisionReply(string Decision, string? Reason = null);
+
 /// <summary>
-/// <c>MyIsland.exe agent [codex]</c>: the hook Claude Code (or Codex) runs on every session event. Reads the event JSON from stdin, keeps the few fields the
-/// notch needs, adds the agent's process id and the window it runs in, sends one line to the running instance and exits. Runs from
-/// Program.Main before WPF starts, so it must not touch any WPF or shell type. Always exits 0: a hook must never get in the agent's way.
+/// <c>MyIsland.exe agent [codex|antigravity] [--wait]</c>: the hook Claude Code, Codex, or Antigravity runs on every session event.
+/// Reads the event JSON from stdin, sends one line over the named pipe to the running instance, waits for a 2-way Allow/Deny/Ask
+/// decision when <c>Wait</c> is set, writes the agent-specific decision JSON to stdout, and exits. Runs from Program.Main before WPF
+/// starts, so it must not touch any WPF or shell type. Always exits 0: a hook must never break the agent.
 /// </summary>
 internal static class AgentHook
 {
     const int MaxMessage = 200;
+    const int MaxSummary = 220;
+    const int ReplyTimeoutMs = 295_000;
+
+    static readonly HashSet<string> ReadOnlyTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "read_file", "view_file", "view_file_outline", "view_code_item", "list_dir", "find_by_name", "grep_search", "glob",
+        "command_status", "read_terminal", "read_url_content", "search_web", "list_resources", "read_resource",
+        "Read", "Grep", "Glob", "LS", "Search", "WebSearch", "WebFetch", "ViewFile", "ListDir", "GrepSearch",
+    };
+
+    static readonly JsonSerializerOptions WireJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
 
     public static int Run(string[] args)
     {
+        var agentHint = args.FirstOrDefault(a => a is "codex" or "antigravity" or "claude");
+        var forceWait = args.Contains("--wait", StringComparer.OrdinalIgnoreCase);
+        var parsedAgent = agentHint ?? "claude";
+        var evt = "";
+        var wait = false;
+
         try
         {
-            if (!File.Exists($@"\\.\pipe\{AgentWire.PipeName}")) return 0; // MyIsland or the module is off: exit at once
             using var input = JsonDocument.Parse(Console.OpenStandardInput());
-            var line = Line(input.RootElement, args is ["codex", ..]);
-            using var pipe = new NamedPipeClientStream(".", AgentWire.PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            var root = input.RootElement;
+            (parsedAgent, evt, wait, var line) = BuildPayload(root, agentHint, forceWait);
+
+            if (!PipeExists(AgentWire.PipeName))
+            {
+                WriteStdout(parsedAgent, evt, "ask", null);
+                return 0;
+            }
+
+            using var pipe = new NamedPipeClientStream(".", AgentWire.PipeName, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
             pipe.Connect(500);
             pipe.Write(line);
+            pipe.Flush();
+
+            if (!wait)
+            {
+                WriteStdout(parsedAgent, evt, "ask", null);
+                return 0;
+            }
+
+            using var reader = new StreamReader(pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            var readTask = reader.ReadLineAsync();
+            var replyLine = readTask.Wait(ReplyTimeoutMs) ? readTask.Result : null;
+            var reply = string.IsNullOrWhiteSpace(replyLine) ? null : JsonSerializer.Deserialize<AgentDecisionReply>(replyLine, WireJson);
+            WriteStdout(parsedAgent, evt, reply?.Decision ?? "ask", reply?.Reason);
         }
-        catch { /* nothing to report to: the agent ignores hook output */ }
+        catch
+        {
+            WriteStdout(parsedAgent, evt, "ask", null);
+        }
         return 0;
+    }
+
+    static bool PipeExists(string name)
+    {
+        // Avoid File.Exists(\\.\pipe\...), which can open and drop a client handle on NPFS.
+        try { return Directory.EnumerateFiles(@"\\.\pipe\", name).Any(); }
+        catch { return true; }
+    }
+
+    internal static bool IsReadOnlyTool(string? tool) => !string.IsNullOrWhiteSpace(tool) && ReadOnlyTools.Contains(tool.Trim());
+
+    internal static (string Agent, string Event, bool Wait, byte[] Line) BuildPayload(JsonElement e, string? agentHint, bool forceWait = false)
+    {
+        string? Str(JsonElement o, string name) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+        var isAntigravity = agentHint == "antigravity"
+            || (agentHint is null && (Str(e, "conversationId") is not null || Str(e, "hookEventName") is not null || e.TryGetProperty("toolCall", out _)));
+        var agent = agentHint == "codex" ? "codex" : isAntigravity ? "antigravity" : "claude";
+
+        var rawEvt = Str(e, "hook_event_name") ?? Str(e, "hookEventName") ?? "";
+        var evt = NormalizeEvent(rawEvt);
+        var session = Str(e, "session_id") ?? Str(e, "conversationId") ?? "";
+        var cwd = Str(e, "cwd") ?? FirstArrayString(e, "workspacePaths") ?? "";
+
+        string? tool = Str(e, "tool_name");
+        JsonElement toolArgs = default;
+        if (tool is null && e.TryGetProperty("toolCall", out var tc) && tc.ValueKind == JsonValueKind.Object)
+        {
+            tool = Str(tc, "name");
+            tc.TryGetProperty("args", out toolArgs);
+        }
+        else if (e.TryGetProperty("tool_input", out var ti))
+        {
+            toolArgs = ti;
+        }
+
+        var message = Str(e, "message");
+        if (tool == "AskUserQuestion" && toolArgs.ValueKind == JsonValueKind.Object && toolArgs.TryGetProperty("questions", out var qs)
+            && qs.ValueKind == JsonValueKind.Array && qs.GetArrayLength() > 0)
+            message = Str(qs[0], "question");
+
+        var type = Str(e, "notification_type") ?? Str(e, "type");
+        if (agent == "codex" && evt == "PermissionRequest") type ??= "permission_prompt";
+        else if (agent == "codex" && evt == "Interrupt") (evt, type) = ("Notification", "idle_prompt");
+        else if (agent == "antigravity" && evt == "Stop" && string.Equals(Str(e, "terminationReason"), "USER_CANCELED", StringComparison.OrdinalIgnoreCase))
+            type = "user_canceled";
+
+        var isReadOnly = IsReadOnlyTool(tool);
+        var isPermissionNotification = evt == "Notification"
+            && (string.Equals(type, "permission_prompt", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(type, "ToolPermission", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(type, "elicitation_dialog", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(type, "approval_requested", StringComparison.OrdinalIgnoreCase));
+
+        var summary = FormatToolSummary(tool, toolArgs, message);
+        if (message is null && !isReadOnly && (evt == "PermissionRequest" || isPermissionNotification))
+            message = summary ?? (tool is not null ? $"{DisplayName(agent)} needs your permission to use {tool}" : $"{DisplayName(agent)} needs your confirmation");
+        if (message?.Length > MaxMessage) message = message[..MaxMessage] + "…";
+
+        var title = evt is "PreInvocation" or "SessionStart" or "UserPromptSubmit" ? TrimTitle(Str(e, "lastUserInput")) : null;
+        // PreToolUse / BeforeTool must never block or open an approval prompt (fire-and-forget Working status only).
+        var wait = !isReadOnly && (evt == "PermissionRequest" || (forceWait && evt != "PreToolUse"));
+        var reqId = wait ? Guid.NewGuid().ToString("N") : null;
+
+        var agentPid = AgentNative.AgentProcess(Environment.ProcessId);
+        var transcript = agent == "claude" ? Str(e, "transcript_path") : Str(e, "transcriptPath");
+        var link = AppLink(agent, session, agentPid);
+
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteString("agent", agent);
+            w.WriteString("event", evt);
+            w.WriteString("session", session);
+            w.WriteString("cwd", cwd);
+            if (transcript is not null) w.WriteString("transcript", transcript);
+            if (message is not null) w.WriteString("message", message);
+            if (summary is not null) w.WriteString("summary", summary);
+            if (title is not null) w.WriteString("title", title);
+            if (type is not null) w.WriteString("type", type);
+            if (tool is not null) w.WriteString("tool", tool);
+            if (wait) w.WriteBoolean("wait", true);
+            if (reqId is not null) w.WriteString("requestId", reqId);
+            if (agentPid > 0) w.WriteNumber("pid", agentPid);
+            w.WriteNumber("hwnd", (long)AgentNative.Window(agentPid > 0 ? agentPid : Environment.ProcessId));
+            if (link is not null) w.WriteString("link", link);
+            w.WriteNumber("at", DateTime.UtcNow.Ticks);
+            w.WriteEndObject();
+        }
+        ms.WriteByte((byte)'\n');
+        return (agent, evt, wait, ms.ToArray());
+    }
+
+    static string NormalizeEvent(string raw) => raw switch
+    {
+        "BeforeTool" => "PreToolUse",
+        "AfterTool" => "PostToolUse",
+        "BeforeAgent" => "PreInvocation",
+        "AfterAgent" => "Stop",
+        "approval_requested" => "PermissionRequest",
+        _ => raw,
+    };
+
+    internal static string DisplayName(string agent) => agent switch
+    {
+        "codex" => "Codex",
+        "antigravity" => "Antigravity",
+        "claude" => "Claude",
+        _ => agent,
+    };
+
+    static string? FirstArrayString(JsonElement root, string prop)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(prop, out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+        foreach (var item in arr.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s) return s;
+        return null;
+    }
+
+    static string? TrimTitle(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        var clean = CollapseWhitespace(input);
+        return clean.Length > 80 ? clean[..80] + "…" : clean;
+    }
+
+    internal static string? FormatToolSummary(string? tool, JsonElement args, string? message)
+    {
+        if (string.IsNullOrWhiteSpace(tool))
+            return string.IsNullOrWhiteSpace(message) ? null : CollapseWhitespace(message);
+
+        string? detail = null;
+        if (args.ValueKind == JsonValueKind.Object)
+        {
+            detail = FirstArg(args, "CommandLine", "command", "cmd")
+                ?? ShortPath(FirstArg(args, "TargetFile", "AbsolutePath", "file_path", "path", "Path", "DirectoryPath", "SearchPath"))
+                ?? FirstArg(args, "Url", "url", "Query", "query", "question");
+            if (detail is null && args.TryGetProperty("questions", out var qs) && qs.ValueKind == JsonValueKind.Array && qs.GetArrayLength() > 0
+                && qs[0].TryGetProperty("question", out var q) && q.ValueKind == JsonValueKind.String)
+                detail = q.GetString();
+        }
+        if (string.IsNullOrWhiteSpace(detail) && !string.IsNullOrWhiteSpace(message) && tool is "AskUserQuestion" or "ask_question" or "ask_user")
+            detail = message;
+
+        var text = string.IsNullOrWhiteSpace(detail) ? tool : $"{tool}: {CollapseWhitespace(detail)}";
+        return text.Length > MaxSummary ? text[..MaxSummary] + "…" : text;
+    }
+
+    static string? FirstArg(JsonElement args, params string[] names)
+    {
+        foreach (var n in names)
+            if (args.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s) return s;
+        return null;
+    }
+
+    static string? ShortPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var trimmed = path.Trim().TrimEnd('\\', '/');
+        var file = Path.GetFileName(trimmed);
+        return string.IsNullOrEmpty(file) ? trimmed : file;
+    }
+
+    static string CollapseWhitespace(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>Formats and writes the agent-expected decision JSON to stdout. Exposed internally for deterministic testing.</summary>
+    internal static string? FormatStdoutDecision(string agent, string evt, string decision, string? reason)
+    {
+        var norm = decision.ToLowerInvariant();
+        if (agent == "antigravity")
+        {
+            if (evt == "PreToolUse")
+            {
+                return norm switch
+                {
+                    "deny" => JsonSerializer.Serialize(new { decision = "deny", reason = reason ?? "Denied from MyIsland" }),
+                    // Safety fallback: never block or lock out Antigravity if an older hooks.json still invokes PreToolUse/BeforeTool.
+                    _ => """{"decision":"allow"}""",
+                };
+            }
+            if (evt == "PermissionRequest")
+            {
+                return norm switch
+                {
+                    "allow" => """{"decision":"allow"}""",
+                    "deny" => JsonSerializer.Serialize(new { decision = "deny", reason = reason ?? "Denied from MyIsland" }),
+                    _ => """{"decision":"ask"}""",
+                };
+            }
+            return "{}";
+        }
+
+        // Claude Code & Codex PermissionRequest / PreToolUse stdout JSON
+        if (norm is not ("allow" or "deny")) return null; // "ask": exit 0 with empty stdout so native prompt appears
+
+        if (evt == "PreToolUse")
+        {
+            return norm == "allow"
+                ? """{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}"""
+                : JsonSerializer.Serialize(new { hookSpecificOutput = new { hookEventName = "PreToolUse", permissionDecision = "deny", permissionDecisionReason = reason ?? "Denied from MyIsland" } });
+        }
+
+        return norm == "allow"
+            ? """{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"""
+            : JsonSerializer.Serialize(new { hookSpecificOutput = new { hookEventName = "PermissionRequest", decision = new { behavior = "deny", message = reason ?? "Denied from MyIsland" } } });
+    }
+
+    static void WriteStdout(string agent, string evt, string decision, string? reason)
+    {
+        var json = FormatStdoutDecision(agent, evt, decision, reason);
+        if (json is null) return;
+        using var stdout = Console.OpenStandardOutput();
+        var bytes = Encoding.UTF8.GetBytes(json + "\n");
+        stdout.Write(bytes);
+        stdout.Flush();
     }
 
     /// <summary>
     /// A link that opens the session in the app it runs in. Checked character by character: the button hands this string to the shell.
-    /// The Codex app opens a thread by the id its hooks get, and runs its own codex.exe from its package folder. The Claude app runs the
-    /// CLI with its own id for the session, which its <c>claude:</c> links take; only when the app itself started the agent, since a
-    /// session started from inside one (a terminal tab, a tool) inherits the variable.
     /// </summary>
-    static string? AppLink(bool codex, string session, int agent)
+    static string? AppLink(string agent, string session, int pid)
     {
-        if (agent <= 0) return null;
-        var (parent, path) = AgentNative.PathInfo((uint)agent);
-        if (codex)
+        if (pid <= 0 || agent == "antigravity") return null;
+        var (parent, path) = AgentNative.PathInfo((uint)pid);
+        if (agent == "codex")
             return Guid.TryParseExact(session, "D", out _) && path.Contains(@"\WindowsApps\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) ? "codex://threads/" + session : null;
         var app = AgentNative.PathInfo(parent).Path;
         if (!Path.GetFileName(app).Equals("claude.exe", StringComparison.OrdinalIgnoreCase) || app.Equals(path, StringComparison.OrdinalIgnoreCase)) return null;
@@ -55,55 +312,13 @@ internal static class AgentHook
     }
 
     static readonly System.Buffers.SearchValues<char> UrlSafe = System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-");
-
-    static byte[] Line(JsonElement e, bool codex)
-    {
-        string? Str(JsonElement o, string name) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-        var evt = Str(e, "hook_event_name") ?? "";
-        var tool = Str(e, "tool_name");
-        var message = Str(e, "message");
-        // AskUserQuestion is how Claude asks you something mid-task: its first question is the most useful line to show.
-        if (tool == "AskUserQuestion" && e.TryGetProperty("tool_input", out var ti) && ti.TryGetProperty("questions", out var qs)
-            && qs.ValueKind == JsonValueKind.Array && qs.GetArrayLength() > 0)
-            message = Str(qs[0], "question");
-        string? type = Str(e, "notification_type");
-        // Codex has no Notification event: say the same things in Claude Code's words, so the module needs no second vocabulary.
-        if (codex && evt == "PermissionRequest") (evt, type, message) = ("Notification", "permission_prompt", $"Codex needs your permission to use {tool}");
-        else if (codex && evt == "Interrupt") (evt, type) = ("Notification", "idle_prompt");
-        if (message?.Length > MaxMessage) message = message[..MaxMessage] + "…";
-
-        var agent = AgentNative.AgentProcess(Environment.ProcessId);
-        using var ms = new MemoryStream();
-        using (var w = new Utf8JsonWriter(ms))
-        {
-            w.WriteStartObject();
-            w.WriteString("agent", codex ? "codex" : "claude");
-            w.WriteString("event", evt);
-            w.WriteString("session", Str(e, "session_id") ?? "");
-            w.WriteString("cwd", Str(e, "cwd") ?? "");
-            // Token usage is read from Claude Code's transcripts only: a Codex rollout file has another format.
-            if (!codex && Str(e, "transcript_path") is { } tp) w.WriteString("transcript", tp);
-            if (message is not null) w.WriteString("message", message);
-            if (type is not null) w.WriteString("type", type);
-            if (tool is not null) w.WriteString("tool", tool);
-            if (agent > 0) w.WriteNumber("pid", agent);
-            // Only the first event of a session needs the window, but the hook cannot know which one that is. A few ms.
-            w.WriteNumber("hwnd", (long)AgentNative.Window(agent > 0 ? agent : Environment.ProcessId));
-            if (AppLink(codex, Str(e, "session_id") ?? "", agent) is { } link) w.WriteString("link", link);
-            w.WriteNumber("at", DateTime.UtcNow.Ticks);
-            w.WriteEndObject();
-        }
-        ms.WriteByte((byte)'\n');
-        return ms.ToArray();
-    }
 }
 
-/// <summary>Process tree and window lookups: which ancestor is the agent, and which window its "Show" button brings forward.</summary>
+/// <summary>Process tree and window lookups: which ancestor is the agent, and which window its "Show" / "Focus" button brings forward.</summary>
 internal static class AgentNative
 {
     const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
-    const int GWL_EXSTYLE = -20, GW_OWNER = 4, SW_RESTORE = 9;
+    const int GWL_EXSTYLE = -20, GW_OWNER = 4, SW_RESTORE = 9, SW_SHOW = 5;
     const long WS_EX_TOOLWINDOW = 0x80;
 
     delegate bool EnumProc(nint hwnd, nint lParam);
@@ -114,9 +329,12 @@ internal static class AgentNative
     [DllImport("user32.dll")] static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd, int cmd);
     [DllImport("user32.dll")] static extern int GetWindowTextLengthW(nint hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint hwnd, StringBuilder text, int maxCount);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll")] static extern bool ShowWindow(nint hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll")] static extern nint SetWinEventHook(uint eventMin, uint eventMax, nint hmodWinEventProc, nint pfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hWinEventHook);
 
     [StructLayout(LayoutKind.Sequential)]
     struct PROCESS_BASIC_INFORMATION { public nint ExitStatus, PebBaseAddress, AffinityMask, BasePriority, UniqueProcessId, ParentPid; }
@@ -127,22 +345,23 @@ internal static class AgentNative
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(nint process, int cls, ref PROCESS_BASIC_INFORMATION info, int size, out int returned);
 
     /// <summary>
-    /// The nearest ancestor of <paramref name="pid"/> that is the agent (claude.exe or codex.exe, or node.exe for an npm install), so the notch can
-    /// tell when the session ends without a SessionEnd event (terminal closed). 0 when there is none within a few hops.
+    /// The nearest ancestor of <paramref name="pid"/> that is the agent (<c>claude.exe</c>, <c>codex.exe</c>, <c>node.exe</c>,
+    /// <c>language_server.exe</c>, <c>antigravity.exe</c>, or <c>agy.exe</c>). 0 when there is none within a few hops.
     /// </summary>
     public static int AgentProcess(int pid)
     {
         var id = (uint)pid;
-        for (var hop = 0; hop < 6 && id > 4; hop++)
+        for (var hop = 0; hop < 8 && id > 4; hop++)
         {
             var (parent, name) = Info(id);
-            if (hop > 0 && name is "claude.exe" or "codex.exe" or "node.exe") return (int)id;
+            if (hop > 0 && name is "claude.exe" or "codex.exe" or "node.exe" or "language_server.exe" or "antigravity.exe" or "agy.exe")
+                return (int)id;
             id = parent;
         }
         return 0;
     }
 
-    static (uint Parent, string Name) Info(uint pid)
+    public static (uint Parent, string Name) Info(uint pid)
     {
         var (parent, path) = PathInfo(pid);
         return (parent, Path.GetFileName(path).ToLowerInvariant());
@@ -191,11 +410,80 @@ internal static class AgentNative
         return found;
     }
 
+    /// <summary>Finds a visible top-level window for <paramref name="agent"/> when no cached HWND is available or valid.</summary>
+    public static nint FindAppWindow(string agent, string cwd)
+    {
+        string[] procs = agent switch
+        {
+            "antigravity" => ["antigravity.exe", "agy.exe"],
+            "codex" => ["codex.exe", "windowsterminal.exe", "code.exe"],
+            _ => ["claude.exe", "windowsterminal.exe", "code.exe"],
+        };
+        var folder = string.IsNullOrWhiteSpace(cwd) ? "" : Path.GetFileName(Path.TrimEndingDirectorySeparator(cwd));
+        nint best = 0;
+        var bestScore = 0;
+
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) != 0) return true;
+            var len = GetWindowTextLengthW(h);
+            if (len <= 0 || (GetWindowLongPtr(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return true;
+            GetWindowThreadProcessId(h, out var pid);
+            if (pid <= 4) return true;
+            var (_, name) = Info(pid);
+            if (!procs.Contains(name, StringComparer.OrdinalIgnoreCase)) return true;
+
+            var score = 10;
+            if (folder.Length > 0)
+            {
+                var sb = new StringBuilder(Math.Min(len + 1, 256));
+                GetWindowTextW(h, sb, sb.Capacity);
+                if (sb.ToString().Contains(folder, StringComparison.OrdinalIgnoreCase)) score = 100;
+            }
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = h;
+                if (score == 100) return false;
+            }
+            return true;
+        }, 0);
+        return best;
+    }
+
+    public static bool IsWindowValid(nint hwnd) => hwnd != 0 && IsWindow(hwnd);
+
+    /// <summary>True when <paramref name="fgHwnd"/> belongs to the agent's window or process (for auto-closing manual IDE approvals).</summary>
+    public static bool MatchesWindowOrAgent(nint fgHwnd, nint sessionWindow, int sessionPid, string agent)
+    {
+        if (fgHwnd == 0) return false;
+        if (sessionWindow != 0 && fgHwnd == sessionWindow) return true;
+        GetWindowThreadProcessId(fgHwnd, out var fgPid);
+        if (fgPid <= 4) return false;
+        if (sessionWindow != 0 && IsWindow(sessionWindow))
+        {
+            GetWindowThreadProcessId(sessionWindow, out var winPid);
+            if (winPid == fgPid) return true;
+        }
+        if (sessionPid > 0 && fgPid == (uint)sessionPid) return true;
+        if (agent == "antigravity")
+        {
+            var (_, procName) = Info(fgPid);
+            if (procName is "antigravity.exe" or "agy.exe") return true;
+        }
+        return false;
+    }
+
     /// <summary>Call from a click handler: Windows lets the process that received the last input set the foreground window.</summary>
     public static bool Focus(nint hwnd)
     {
         if (!IsWindow(hwnd)) return false;
-        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
         return SetForegroundWindow(hwnd);
     }
+
+    public const uint EVENT_SYSTEM_FOREGROUND = 0x0003, WINEVENT_OUTOFCONTEXT = 0x0000;
+    public static nint HookForeground(nint callbackPtr) =>
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, 0, callbackPtr, 0, 0, WINEVENT_OUTOFCONTEXT);
+    public static void UnhookForeground(nint hook) { if (hook != 0) UnhookWinEvent(hook); }
 }

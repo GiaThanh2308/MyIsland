@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using QNotch.Core;
+using QNotch.Modules.Media;
 using QNotch.Theme;
 
 namespace QNotch.Shell.Settings;
@@ -67,6 +68,10 @@ public static class GeneralSection
 
         page.Children.Add(UiKit.Row("Keep panel open", "Pinned: the panel stays open when the pointer leaves.", BoundToggle(gs, nameof(GeneralSettings.Pinned))));
         page.Children.Add(UiKit.Row("Start with Windows", "Adds MyIsland to your sign-in items.", BoundToggle(gs, nameof(GeneralSettings.StartWithWindows))));
+        var mediaCfg = store.Get<MediaSettings>("media");
+        page.Children.Add(UiKit.Row("Dải lời bài hát",
+            "Lối tắt chuyển nhanh chế độ dải bên dưới thanh nổi (cài đặt đầy đủ ở mục Now playing).",
+            MediaSettingsSection.CreateLyricsBarModeQuickSwitch(mediaCfg, () => store.Save("media", mediaCfg))));
         Share(page, store, share, restart);
         return page;
     }

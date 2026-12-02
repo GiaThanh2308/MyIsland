@@ -19,12 +19,14 @@ namespace QNotch.Shell;
 public partial class NotchWindow : Window
 {
     public const double WinW = 760, WinH = 430, PanelW = 720, PanelH = 380, PillH = 38, PillR = 16, PanelR = Theme.PanelMetrics.Radius;
+    public const double DynamicIslandTopGap = 8, DynamicIslandPillR = 22, DynamicIslandPanelR = 26, CompactMinW = 220, CompactMaxW = 320;
     const double OpenMs = 240, CloseMs = 180;
     internal const double TabW = 40, TabGap = 2;
 
     nint _hwnd, _prevForeground;
     HwndSource _src = null!;
-    bool _kb, _gameBar, _pillDirty, _pillExact;
+    bool _kb, _gameBar, _pillDirty, _pillExact, _hoverExpanded;
+    IslandStyle _islandStyle = IslandStyle.DynamicIsland;
     int _monitorIndex;
     double _offX, _offY, _gameH = 22, _gameOpacity = 0.7, _shift, _notchX;
     MonitorInfo _mon = new(0, default, true, 1);
@@ -32,18 +34,18 @@ public partial class NotchWindow : Window
     // Animation state. Frames come from CompositionTarget.Rendering (vsync paced), de-duplicated by RenderingTime because the
     // event fires several times per frame for layered windows. The hook exists only while an animation runs. Measured on a
     // 144 Hz display: about 95 fps average; each frame re-renders the whole layered surface (roughly 5 ms of CPU).
-    bool _animating;
-    double _open, _from, _to, _durMs, _pillW = 420;
+    bool _animating, _islandHovered;
+    double _open, _from, _to, _durMs, _pillW = 260;
     long _t0;
     TimeSpan _lastFrame;
 
     public NotchWindow()
     {
         InitializeComponent();
-        Surface.MouseEnter += (_, _) => HoverEntered?.Invoke();
-        Surface.MouseLeave += (_, _) => HoverLeft?.Invoke();
-        Glance.MouseEnter += (_, _) => HoverEntered?.Invoke();
-        Glance.MouseLeave += (_, _) => HoverLeft?.Invoke();
+        Surface.MouseEnter += (_, _) => { SurfaceHoverEntered?.Invoke(); HoverEntered?.Invoke(); UpdateIslandHover(); };
+        Surface.MouseLeave += (_, _) => { SurfaceHoverLeft?.Invoke(); HoverLeft?.Invoke(); UpdateIslandHover(); };
+        Glance.MouseEnter += (_, _) => { if (!IsGlanceHoverOpenSuppressed()) HoverEntered?.Invoke(); UpdateIslandHover(); };
+        Glance.MouseLeave += (_, _) => { HoverLeft?.Invoke(); UpdateIslandHover(); };
         // Bubbling KeyDown: an open ComboBox or menu gets Esc first.
         KeyDown += (_, e) => { if (e.Key == Key.Escape && !e.Handled) { EscPressed?.Invoke(); e.Handled = true; } };
         Deactivated += (_, _) => { if (_kb) { DisableKeyboard(); KeyboardFocusLost?.Invoke(); } };
@@ -99,7 +101,33 @@ public partial class NotchWindow : Window
     public bool HasKeyboard => _kb;
     public nint MonitorHandle { get; private set; }
 
-    public event Action? HoverEntered, HoverLeft, EscPressed, KeyboardFocusLost, DragLeft;
+    public event Action? HoverEntered, HoverLeft, SurfaceHoverEntered, SurfaceHoverLeft, EscPressed, KeyboardFocusLost, DragLeft;
+    public event Action<bool>? IslandHoverChanged;
+    public bool IsIslandHovered => _islandHovered;
+    internal IslandStyle CurrentIslandStyle => _islandStyle;
+    internal bool IsHoverExpanded => _hoverExpanded;
+    internal double SurfaceTopOffset => _gameBar ? 0 : (_islandStyle == IslandStyle.DynamicIsland ? DynamicIslandTopGap : 0);
+    internal double GlanceTopOffset => SurfaceTopOffset + PillH + 6;
+    internal bool IsCompactDynamicIsland => !_gameBar && _islandStyle == IslandStyle.DynamicIsland && !_hoverExpanded && PeekStrip.Visibility != Visibility.Visible;
+
+    void UpdateIslandHover()
+    {
+        var hovered = Surface.IsMouseOver || Glance.IsMouseOver;
+        if (hovered == _islandHovered) return;
+        _islandHovered = hovered;
+        IslandHoverChanged?.Invoke(hovered);
+    }
+
+    bool IsGlanceHoverOpenSuppressed()
+    {
+        foreach (FrameworkElement item in GlanceStrip.Children)
+        {
+            if (item.Visibility != Visibility.Visible) continue;
+            var inner = item is Border b && b.Child is FrameworkElement fe ? fe : item;
+            if (Modules.GlanceSlot.GetSuppressHoverOpen(inner)) return true;
+        }
+        return false;
+    }
     /// <summary>File drag over the surface (any element): true on an enter, and the dragged paths (empty when the source does not say).
     /// The handler returns whether a drop on an element that does not take it itself goes to <see cref="FilesDropped"/>.</summary>
     public event Func<bool, string[], bool>? FileDragOver;
@@ -147,6 +175,9 @@ public partial class NotchWindow : Window
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, (nint)((s | add) & ~remove));
     }
 
+    const int WM_NCHITTEST = 0x0084;
+    const nint HTTRANSPARENT = -1;
+
     nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
         switch (msg)
@@ -159,8 +190,28 @@ public partial class NotchWindow : Window
             case Native.WM_MOUSEACTIVATE when !_kb:
                 handled = true;
                 return 3; // MA_NOACTIVATE
+            case WM_NCHITTEST when !_gameBar && !Offscreen:
+                int sx = (short)(lParam.ToInt64() & 0xFFFF);
+                int sy = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+                if (!IsScreenPointInElement(Surface, sx, sy) && !IsScreenPointInElement(Glance, sx, sy))
+                {
+                    handled = true;
+                    return HTTRANSPARENT;
+                }
+                break;
         }
         return 0;
+    }
+
+    static bool IsScreenPointInElement(FrameworkElement el, int sx, int sy)
+    {
+        if (!el.IsVisible || el.ActualWidth <= 0 || el.ActualHeight <= 0) return false;
+        try
+        {
+            var p = el.PointFromScreen(new Point(sx, sy));
+            return p.X >= 0 && p.Y >= 0 && p.X <= el.ActualWidth && p.Y <= el.ActualHeight;
+        }
+        catch { return false; }
     }
 
     public void ReassertTopmost() =>
@@ -184,7 +235,8 @@ public partial class NotchWindow : Window
         var m = _mon;
         var s = m.Scale;
         int w = (int)Math.Round(WinW * s), h = (int)Math.Round(WinH * s);
-        double ox = _gameBar ? _offX : _notchX, oy = _gameBar ? _offY : 0;
+        double ox = _gameBar ? _offX : _notchX;
+        double oy = _gameBar ? (_offY > 0 ? _offY : (_islandStyle == IslandStyle.DynamicIsland ? DynamicIslandTopGap : 0)) : 0;
         var center = m.Bounds.Left + m.Bounds.Width / 2.0 + ox * s;
         var x = Math.Clamp((int)Math.Round(center - w / 2.0), m.Bounds.Left, Math.Max(m.Bounds.Left, m.Bounds.Right - w));
         var y = m.Bounds.Top + Math.Clamp((int)Math.Round(oy * s), 0, Math.Max(0, m.Bounds.Height - (int)Math.Round(_gameH * s)));
@@ -207,7 +259,7 @@ public partial class NotchWindow : Window
     internal Rect SettledFrame(bool open)
     {
         double w = open ? PanelW : _pillW, h = open ? PanelH : PillH;
-        return new Rect((Root.ActualWidth - w) / 2 + Fit(_shift, w), 0, w, h);
+        return new Rect((Root.ActualWidth - w) / 2 + Fit(_shift, w), SurfaceTopOffset, w, h);
     }
 
     public void SetMonitor(int index) { _monitorIndex = index; Reposition(); }
@@ -272,19 +324,107 @@ public partial class NotchWindow : Window
         else SetExStyle(0, Native.WS_EX_TRANSPARENT);
     }
 
-    // ---------- pill sizing ----------
+    // ---------- pill sizing & Dynamic Island 3-state chrome ----------
 
     double MeasurePill()
     {
-        PillLayer.Measure(new Size(double.PositiveInfinity, PillH));
-        return Math.Ceiling(PillLayer.DesiredSize.Width / 4) * 4 + 2;
+        if (PeekStrip.Visibility == Visibility.Visible)
+        {
+            PeekStrip.Measure(new Size(double.PositiveInfinity, PillH));
+            return Math.Ceiling(PeekStrip.DesiredSize.Width / 4) * 4 + 2;
+        }
+        if (CompactPillStrip.Visibility == Visibility.Visible)
+        {
+            CompactPillStrip.Measure(new Size(double.PositiveInfinity, PillH));
+            return Math.Clamp(Math.Ceiling(CompactPillStrip.DesiredSize.Width / 4) * 4 + 2, CompactMinW, CompactMaxW);
+        }
+        PillStrip.Measure(new Size(double.PositiveInfinity, PillH));
+        return Math.Ceiling(PillStrip.DesiredSize.Width / 4) * 4 + 2;
     }
 
     /// <summary>Call once after the DataContext is set.</summary>
-    public void InitPill()
+    public void InitPill(IslandStyle style = IslandStyle.DynamicIsland)
     {
+        _islandStyle = style;
+        _hoverExpanded = false;
+        SyncPillStrips();
+        ApplyChrome();
         _pillW = MeasurePill();
         Surface.Width = _pillW;
+    }
+
+    internal void SetIslandStyle(IslandStyle style)
+    {
+        if (_islandStyle == style) return;
+        _islandStyle = style;
+        if (style == IslandStyle.Notch) _hoverExpanded = false;
+        SyncPillStrips();
+        ApplyChrome();
+        if (_gameBar) ApplyGameLayout();
+        else if (_open == 0 && !_animating)
+        {
+            _pillW = MeasurePill();
+            SetCollapsedWidth(_pillW, Motion.Enabled);
+        }
+        Place();
+    }
+
+    internal void SetHoverExpanded(bool expanded, bool animate = true)
+    {
+        if (_islandStyle != IslandStyle.DynamicIsland) expanded = false;
+        if (_hoverExpanded == expanded) return;
+        _hoverExpanded = expanded;
+        SyncPillStrips();
+        if (_gameBar || _open > 0 || _animating) return;
+        var w = MeasurePill();
+        _pillW = w;
+        SetCollapsedWidth(w, animate);
+        if (animate && Motion.Enabled && PeekStrip.Visibility != Visibility.Visible)
+        {
+            var shown = expanded ? (UIElement)PillStrip : CompactPillStrip;
+            shown.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { FillBehavior = FillBehavior.Stop });
+        }
+    }
+
+    void SyncPillStrips()
+    {
+        if (PeekStrip.Visibility == Visibility.Visible)
+        {
+            PillStrip.Visibility = Visibility.Collapsed;
+            CompactPillStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var compact = _islandStyle == IslandStyle.DynamicIsland && !_hoverExpanded;
+        CompactPillStrip.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        PillStrip.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    void ApplyChrome()
+    {
+        if (_gameBar)
+        {
+            Surface.Margin = new Thickness(0);
+            return;
+        }
+        if (_islandStyle == IslandStyle.DynamicIsland)
+        {
+            Surface.Margin = new Thickness(0, DynamicIslandTopGap, 0, 0);
+            Surface.BorderThickness = new Thickness(1);
+            Glance.Margin = new Thickness(0, GlanceTopOffset, 0, 0);
+            if (!_animating)
+                Surface.CornerRadius = new CornerRadius(_open > 0.5 ? DynamicIslandPanelR : DynamicIslandPillR);
+        }
+        else
+        {
+            Surface.Margin = new Thickness(0);
+            Surface.BorderThickness = new Thickness(1, 0, 1, 1);
+            Glance.Margin = new Thickness(0, GlanceTopOffset, 0, 0);
+            if (!_animating)
+            {
+                var r = _open > 0.5 ? PanelR : PillR;
+                Surface.CornerRadius = new CornerRadius(0, 0, r, r);
+            }
+        }
     }
 
     /// <summary>Data behind the pill changed: re-measure once (coalesced) and grow/shrink the pill with hysteresis.
@@ -299,7 +439,8 @@ public partial class NotchWindow : Window
             _pillDirty = false;
             if (_gameBar || _open > 0 || _animating) return;
             var w = MeasurePill();
-            if (w > _pillW || w < _pillW - 24 || (_pillExact && w != _pillW)) { _pillW = w; SetCollapsedWidth(w, true); }
+            var threshold = IsCompactDynamicIsland ? 6 : 24;
+            if (w > _pillW || w < _pillW - threshold || (_pillExact && w != _pillW)) { _pillW = w; SetCollapsedWidth(w, true); }
             _pillExact = false;
         });
     }
@@ -314,12 +455,12 @@ public partial class NotchWindow : Window
             PeekGlyph.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
             PeekText.Text = text;
             // Always a bit wider than the pill was, however full it is, so the change catches the eye.
-            if (PeekStrip.Visibility != Visibility.Visible) PeekStrip.MinWidth = Math.Clamp(PillStrip.ActualWidth + 48, 200, PanelW - 60);
+            if (PeekStrip.Visibility != Visibility.Visible) PeekStrip.MinWidth = Math.Clamp(Surface.ActualWidth + 48, 220, PanelW - 60);
             if (Motion.Enabled && PeekStrip.Visibility != Visibility.Visible)
                 PeekStrip.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { FillBehavior = FillBehavior.Stop });
         }
         PeekStrip.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        PillStrip.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        SyncPillStrips();
         InvalidatePill(exact: !on);
     }
 
@@ -328,7 +469,7 @@ public partial class NotchWindow : Window
         var from = Surface.ActualWidth;
         Surface.Width = w;
         if (animate && Motion.Enabled && from > 0 && Math.Abs(from - w) > 1)
-            Surface.BeginAnimation(WidthProperty, new DoubleAnimation(from, w, TimeSpan.FromMilliseconds(200))
+            Surface.BeginAnimation(WidthProperty, new DoubleAnimation(from, w, TimeSpan.FromMilliseconds(220))
             { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop });
     }
 
@@ -362,10 +503,15 @@ public partial class NotchWindow : Window
     {
         if (_gameBar) return;
         Surface.BeginAnimation(WidthProperty, null);
-        if (open) PanelLayer.Visibility = Visibility.Visible;
+        if (open)
+        {
+            PanelLayer.Visibility = Visibility.Visible;
+            if (Surface.ActualWidth > 0) _pillW = Surface.ActualWidth;
+        }
         else
         {
             PillLayer.Visibility = Visibility.Visible;
+            SyncPillStrips();
             _pillW = MeasurePill();
         }
         _from = _open;
@@ -406,9 +552,17 @@ public partial class NotchWindow : Window
     {
         _open = o;
         Surface.Width = Math.Min(Lerp(_pillW, PanelW, o), WinW - 2);
-        Surface.Height = Math.Min(Lerp(PillH, PanelH, o), WinH - 4);
-        var r = Math.Max(0, Lerp(PillR, PanelR, Clamp01(o)));
-        Surface.CornerRadius = new CornerRadius(0, 0, r, r);
+        Surface.Height = Math.Min(Lerp(PillH, PanelH, o), WinH - SurfaceTopOffset - 4);
+        if (_islandStyle == IslandStyle.DynamicIsland)
+        {
+            var r = Math.Max(0, Lerp(DynamicIslandPillR, DynamicIslandPanelR, Clamp01(o)));
+            Surface.CornerRadius = new CornerRadius(r);
+        }
+        else
+        {
+            var r = Math.Max(0, Lerp(PillR, PanelR, Clamp01(o)));
+            Surface.CornerRadius = new CornerRadius(0, 0, r, r);
+        }
         PillLayer.Opacity = 1 - Clamp01(o / 0.3);
         var po = Clamp01((o - 0.3) / 0.55);
         PanelLayer.Opacity = po;
@@ -424,6 +578,7 @@ public partial class NotchWindow : Window
             PanelLayer.Visibility = Visibility.Collapsed;
             PillLayer.Opacity = 1;
             Surface.Width = _pillW;
+            ApplyChrome();
             if (PeekStrip.Visibility == Visibility.Visible) InvalidatePill(); // a peek that began during the close: re-measure was skipped
         }
         else
@@ -431,6 +586,7 @@ public partial class NotchWindow : Window
             PillLayer.Visibility = Visibility.Collapsed;
             PanelLayer.Opacity = 1;
             PanelShift.Y = 0;
+            ApplyChrome();
         }
     }
 
@@ -454,7 +610,8 @@ public partial class NotchWindow : Window
         PillLayer.Visibility = Visibility.Visible;
         PillLayer.Opacity = 1;
         Surface.Height = PillH;
-        Surface.CornerRadius = new CornerRadius(0, 0, PillR, PillR);
+        SyncPillStrips();
+        ApplyChrome();
         _pillW = MeasurePill();
         Surface.Width = _pillW;
         Fade(1);
@@ -471,19 +628,21 @@ public partial class NotchWindow : Window
 
     void ApplyGameLayout()
     {
+        Surface.Margin = new Thickness(0);
         Surface.Width = double.NaN;
         Surface.Height = _gameH;
         var r = Math.Min(_gameH / 2, 12);
-        // Away from the top edge the bar is a free-floating capsule: round all corners.
-        Surface.CornerRadius = _offY > 0 ? new CornerRadius(r) : new CornerRadius(0, 0, r, r);
-        Surface.BorderThickness = _offY > 0 ? new Thickness(1) : new Thickness(1, 0, 1, 1);
+        // Away from the top edge (or in Dynamic Island mode) the bar is a free-floating capsule: round all corners.
+        var floating = _offY > 0 || _islandStyle == IslandStyle.DynamicIsland;
+        Surface.CornerRadius = floating ? new CornerRadius(r) : new CornerRadius(0, 0, r, r);
+        Surface.BorderThickness = floating ? new Thickness(1) : new Thickness(1, 0, 1, 1);
         Fade(_gameOpacity);
         Reposition();
     }
 
     void Fade(double to)
     {
-        if (!_gameBar) Surface.BorderThickness = new Thickness(1, 0, 1, 1);
+        if (!_gameBar) ApplyChrome();
         var from = Surface.Opacity;
         Surface.Opacity = to;
         if (Motion.Enabled && Math.Abs(from - to) > 0.01)

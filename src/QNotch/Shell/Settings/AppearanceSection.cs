@@ -30,6 +30,20 @@ public static class AppearanceSection
         segBox.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
         page.Children.Add(UiKit.Row("Theme", "Follow Windows, or force dark or light.", segBox));
 
+        // Island style: segmented control
+        var styleSeg = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var (style, label) in new[] { (IslandStyle.DynamicIsland, "Dynamic Island"), (IslandStyle.Notch, "Notch") })
+        {
+            var st = style;
+            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = label, GroupName = "islandStyle", IsChecked = gs.IslandStyle == st };
+            rb.Click += (_, _) => { };
+            rb.Checked += (_, _) => gs.IslandStyle = st;
+            styleSeg.Children.Add(rb);
+        }
+        var styleBox = new Border { CornerRadius = new CornerRadius(8), Child = styleSeg };
+        styleBox.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
+        page.Children.Add(UiKit.Row("Island style", "Floating 3-state Dynamic Island (default) or classic top-attached Notch.", styleBox));
+
         // Accent swatches
         var sw = new StackPanel { Orientation = Orientation.Horizontal };
         var rings = new List<(Border ring, string hex)>();

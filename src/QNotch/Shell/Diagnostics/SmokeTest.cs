@@ -178,7 +178,7 @@ internal sealed partial class SmokeTest
         if (Math.Abs(winY) > 1) problems.Add($"the window top is {winY:0.#} DIPs from the monitor top");
         if (Math.Abs(winX + winW / 2 - monW / 2) > 1) problems.Add($"the window is {winX + winW / 2 - monW / 2:0.#} DIPs off center");
         if (Math.Abs(winW - NotchWindow.WinW) > 1 || Math.Abs(winH - NotchWindow.WinH) > 1) problems.Add($"the window is {winW:0} x {winH:0} DIPs, not {NotchWindow.WinW} x {NotchWindow.WinH}");
-        if (Math.Abs(surfY) > 1) problems.Add($"the pill top is {surfY:0.#} DIPs below the monitor edge");
+        if (Math.Abs(surfY - W.SurfaceTopOffset) > 1) problems.Add($"the pill top is {surfY:0.#} DIPs below the monitor edge (expected {W.SurfaceTopOffset:0.#})");
         if (Math.Abs(surfX + surfW / 2 - monW / 2) > 1) problems.Add($"the pill is {surfX + surfW / 2 - monW / 2:0.#} DIPs off center");
         if (Math.Abs(surfH - NotchWindow.PillH) > 1) problems.Add($"the pill is {surfH:0.#} DIPs tall, not {NotchWindow.PillH}");
         return problems.Count == 0 ? null : string.Join("; ", problems);
@@ -187,13 +187,15 @@ internal sealed partial class SmokeTest
     async Task<string?> HoverKeepsFocus()
     {
         var before = Native.GetForegroundWindow();
-        S.Hover(true); // what the surface's MouseEnter reports; the dwell timer opens the panel
-        var opened = await Until(() => S.Mode == ShellMode.Expanded, _h.Settings.HoverDwellMs + 1500);
+        S.Hover(true); // in DynamicIsland mode -> HoverExpanded; in Notch mode -> dwell opens panel
+        var ok = _h.Settings.IslandStyle == IslandStyle.DynamicIsland
+            ? await Until(() => S.IsHoverExpanded, 1000)
+            : await Until(() => S.Mode == ShellMode.Expanded, _h.Settings.HoverDwellMs + 1500);
         await Task.Delay(300);
         var after = Native.GetForegroundWindow();
         Log($"foreground before {Describe(before)}, after {Describe(after)}; window keyboard {W.HasKeyboard}, active {W.IsActive}");
         S.Hover(false);
-        if (!opened) return "the hover dwell did not open the panel";
+        if (!ok) return "the hover dwell did not expand/open the notch";
         // WPF's logical IsActive can remain true after a cross-DPI move even when Win32 still reports the external
         // foreground and the shell has not enabled keyboard input. Assert the OS foreground and our actual keyboard lease.
         if (W.HasKeyboard || Ours(after)) return $"opening on hover took the keyboard (foreground {Describe(after)})";

@@ -21,7 +21,7 @@ internal static class AgentsProjection
         if (state.Sessions.Count + state.Usage.Count > 4096 || state.Usage.Values.Sum(u => (long)u.Days.Count) > 8192)
             throw new ConsumerException("size_limit", "Too many agent records for one snapshot.");
         string Id(string id) => identity.Id("session", id);
-        static string Provider(string agent) => agent is "claude" or "codex" ? agent : "unknown";
+        static string Provider(string agent) => agent is "claude" or "codex" or "antigravity" ? agent : "unknown";
         static TokenSnapshot Tokens(Usage u) => new(u.Tokens, u.Unpriced ? null : u.Cost, !u.Unpriced);
         var sessions = state.Sessions.Select(s => new AgentSnapshot(Id(s.Id), Provider(s.Agent), s.Status switch
         {

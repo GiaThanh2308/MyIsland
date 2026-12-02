@@ -34,8 +34,46 @@ public sealed record CardDescriptor(string Id, string Title, int DefaultOrder, F
         .Where(s => Enum.IsDefined(s)).Distinct().OrderBy(s => s).ToArray();
 }
 
-/// <summary>Where a segment is hosted: the pill (left or right cluster), the glance strip under the collapsed pill, or the game bar.</summary>
-public enum SegmentSlot { PillLeft, PillRight, Glance, GameBar }
+/// <summary>Where a segment is hosted: the pill (left or right cluster), the compact Dynamic Island pill, the glance strip under the collapsed pill, or the game bar.</summary>
+public enum SegmentSlot { PillLeft, PillRight, CompactLeft, CompactRight, Glance, GameBar }
+
+/// <summary>Display priority for Glance strip content: Game mode &gt; Agent/Priority &gt; Chat Message Popup &gt; Default Glance.</summary>
+public enum GlancePriority
+{
+    Default = 0,
+    ChatPopup = 10,
+    AgentPriority = 20,
+    GameMode = 30,
+}
+
+/// <summary>Attached properties on a <see cref="SegmentSlot.Glance"/> segment element to declare dynamic priority and hover behavior.</summary>
+public static class GlanceSlot
+{
+    public static readonly DependencyProperty PriorityProperty = DependencyProperty.RegisterAttached(
+        "Priority", typeof(GlancePriority), typeof(GlanceSlot), new PropertyMetadata(GlancePriority.Default));
+
+    public static readonly DependencyProperty SuppressHoverOpenProperty = DependencyProperty.RegisterAttached(
+        "SuppressHoverOpen", typeof(bool), typeof(GlanceSlot), new PropertyMetadata(false));
+
+    public static GlancePriority GetPriority(DependencyObject element) => (GlancePriority)element.GetValue(PriorityProperty);
+    public static void SetPriority(DependencyObject element, GlancePriority value) => element.SetValue(PriorityProperty, value);
+
+    public static bool GetSuppressHoverOpen(DependencyObject element) => (bool)element.GetValue(SuppressHoverOpenProperty);
+    public static void SetSuppressHoverOpen(DependencyObject element, bool value) => element.SetValue(SuppressHoverOpenProperty, value);
+}
+
+/// <summary>Attached properties on a panel tab button to show a subtle module indicator dot.</summary>
+public static class TabSlot
+{
+    public static readonly DependencyProperty HasBadgeProperty = DependencyProperty.RegisterAttached(
+        "HasBadge", typeof(bool), typeof(TabSlot), new PropertyMetadata(false));
+
+    public static bool GetHasBadge(DependencyObject element) => (bool)element.GetValue(HasBadgeProperty);
+    public static void SetHasBadge(DependencyObject element, bool value) => element.SetValue(HasBadgeProperty, value);
+}
+
+/// <summary>Generic external Windows toast observed on the bus; subscribers filter the app they care about.</summary>
+public sealed record SystemToastObserved(string AppId, string AppName, string Title, string Body, DateTimeOffset ArrivalTime);
 
 /// <summary>
 /// A small view the shell hosts outside the panel. Segments are read once: pill and glance segments at startup, game bar segments on the
@@ -123,8 +161,9 @@ public sealed record SetupRow(string Title, string Glyph, TextBlock Status, Fram
 public sealed record SharedSettings(Type Type, params string[] Fields);
 
 /// <summary>A panel tab. Glyph is a Segoe Fluent Icons string (see Theme/Glyphs.cs). Factory is called once, lazily.
-/// IsEmpty: true while the tab has nothing to show; the panel then opens on Home instead of this tab.</summary>
-public sealed record TabDescriptor(string Id, string Title, string Glyph, int Order, Func<FrameworkElement> Factory, Func<bool>? IsEmpty = null) : IRegistryItem;
+/// IsEmpty: true while the tab has nothing to show; the panel then opens on Home instead of this tab.
+/// HasBadge: optional indicator dot shown on the tab icon until viewed.</summary>
+public sealed record TabDescriptor(string Id, string Title, string Glyph, int Order, Func<FrameworkElement> Factory, Func<bool>? IsEmpty = null, Func<bool>? HasBadge = null) : IRegistryItem;
 
 /// <summary>A section in the Settings window left nav. Factory is called once, lazily.</summary>
 public sealed record SettingsSectionDescriptor(string Id, string Title, string Glyph, int Order, Func<FrameworkElement> Factory) : IRegistryItem;

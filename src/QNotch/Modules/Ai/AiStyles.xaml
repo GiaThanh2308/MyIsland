@@ -126,4 +126,18 @@
             </Grid>
         </Button>
     </DataTemplate>
+    <!-- Compact horizontal tile for the 2x2 AI tab Apps card: large crisp centered logo only (tooltip carries name + hotkey). -->
+    <DataTemplate x:Key="AppTileGrid" DataType="{x:Type ai:AiAppItem}">
+        <Button Style="{StaticResource AiTile}" Width="78" Height="78" Margin="5,0" ToolTip="{Binding Tooltip}"
+                AutomationProperties.Name="{Binding Name}" UseLayoutRounding="True" SnapsToDevicePixels="True"
+                Command="{Binding DataContext.LaunchCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}">
+            <Grid Width="78" Height="78" UseLayoutRounding="True" SnapsToDevicePixels="True">
+                <Image Source="{Binding Icon}" Width="48" Height="48"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       UseLayoutRounding="True" SnapsToDevicePixels="True"/>
+                <TextBlock Text="{Binding Initial}" Style="{StaticResource AiInitial}" FontSize="22"/>
+            </Grid>
+        </Button>
+    </DataTemplate>
 </ResourceDictionary>

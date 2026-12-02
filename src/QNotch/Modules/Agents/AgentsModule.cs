@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using QNotch.Core;
@@ -10,36 +13,72 @@ namespace QNotch.Modules.Agents;
 
 internal enum AgentStatus { Ready, Working, NeedsYou, Done }
 
+/// <summary>700 ms anti-misclick guard applied when a Situation A approval card first appears.</summary>
+internal sealed class ApprovalSafetyLock(long shownAtMs, int lockMs = ApprovalSafetyLock.DefaultLockMs)
+{
+    public const int DefaultLockMs = 700;
+    public long ShownAtMs { get; } = shownAtMs;
+    public int LockMs { get; } = lockMs;
+    public bool IsLocked(long nowMs) => nowMs - ShownAtMs < LockMs;
+    public int RemainingMs(long nowMs) => (int)Math.Max(0, LockMs - (nowMs - ShownAtMs));
+}
+
+/// <summary>Pending approval shown in the Glance strip (Situation A).</summary>
+internal sealed class AgentApprovalRequest
+{
+    public required string RequestId { get; init; }
+    public required AgentSession Session { get; init; }
+    public required string Agent { get; init; }
+    public required string Project { get; init; }
+    public required string Summary { get; init; }
+    public nint Window { get; init; }
+    public string Link { get; init; } = "";
+    public bool CanRespond2Way { get; init; }
+    public TaskCompletionSource<AgentDecisionReply>? ReplyTcs { get; init; }
+    public bool IsTest { get; init; }
+    public ApprovalSafetyLock SafetyLock { get; set; } = new(0);
+}
+
+/// <summary>Completed-task notification shown in the Glance strip (Situation B).</summary>
+internal sealed record AgentDoneNotice(AgentSession Session, string AgentName, string Project, string Detail, DateTime AtUtc, bool IsTest = false);
+
 /// <summary>One agent session. UI thread only.</summary>
 internal sealed class AgentSession(string id)
 {
     public string Id { get; } = id;
     public string Cwd { get; set; } = "";
-    /// <summary>"claude" or "codex".</summary>
+    /// <summary>"claude", "codex", or "antigravity".</summary>
     public string Agent { get; set; } = "claude";
-    /// <summary>The thread's title in T3 Code or the Codex app, else the one Claude Code gave the session (or the user's rename); empty until it has one.</summary>
+    /// <summary>The thread's title in T3 Code, Codex, Antigravity, or Claude Code; empty until it has one.</summary>
     public string Title { get; set; } = "";
     /// <summary>T3 owns this row's status; hooks may still provide its transcript and process.</summary>
     public string? T3Thread { get; set; }
     public string? T3Run { get; set; }
     public string? T3Session { get; set; }
     /// <summary>The project folder name, what the pill shows, and the rows when there is no title.</summary>
-    public string Name => Cwd.Length == 0 ? Agent switch { "codex" => "Codex", "claude" => "Claude", _ => Agent } : Path.GetFileName(Path.TrimEndingDirectorySeparator(Cwd));
+    public string Name => Cwd.Length == 0 ? AgentHook.DisplayName(Agent) : Path.GetFileName(Path.TrimEndingDirectorySeparator(Cwd));
     public AgentStatus Status { get; set; }
     /// <summary>What it waits for ("Claude needs your permission to use Bash"), only while it needs you.</summary>
     public string Message { get; set; } = "";
+    /// <summary>Concise command/tool summary ("run_command: dotnet build"), kept while waiting.</summary>
+    public string Summary { get; set; } = "";
     /// <summary>When the status last changed (UTC).</summary>
     public DateTime Since { get; set; } = DateTime.UtcNow;
     /// <summary>Hook time of the newest event applied: async hooks can arrive out of order.</summary>
     public long At { get; set; }
     public nint Window { get; set; }
-    /// <summary>Opens the session itself in the app it runs in ("claude://code/continue?session=…", "codex://threads/…"), empty in a terminal.</summary>
+    /// <summary>Opens the session itself in the app it runs in, empty in a terminal.</summary>
     public string Link { get; set; } = "";
     public int Pid { get; set; }
     /// <summary>The tool a permission prompt or question waits on, so other tools' events leave "needs you" alone.</summary>
     public string? WaitingTool { get; set; }
     /// <summary>Its processes are listed under the row.</summary>
     public bool Expanded { get; set; }
+    /// <summary>True when a completed task has not yet been seen or focused by the user.</summary>
+    public bool HasUnseenDone { get; set; }
+    /// <summary>True when created/updated via the Windows toast or local DB fallback rather than a live CLI hook.</summary>
+    public bool IsFallback { get; set; }
+    public DateTime LastHookAtUtc { get; set; }
     /// <summary>The transcript Claude Code writes, where the token usage comes from.</summary>
     public string Transcript { get; set; } = "";
     /// <summary>Owned by the thread pool while <see cref="UsagePending"/> is true.</summary>
@@ -59,7 +98,7 @@ internal sealed record SessionUsage(string Cwd, Dictionary<DateOnly, Usage> Days
     public Usage Today => Days.GetValueOrDefault(DateOnly.FromDateTime(DateTime.Now));
 }
 
-/// <summary>What the views show. The list raises <see cref="Changed"/>; the pill binds to the observable properties.</summary>
+/// <summary>What the views show. The list raises <see cref="Changed"/>; the pill and glance strip bind to observable properties.</summary>
 internal sealed partial class AgentsState : ObservableObject
 {
     public List<AgentSession> Sessions { get; } = [];
@@ -80,11 +119,18 @@ internal sealed partial class AgentsState : ObservableObject
     /// <summary>Today across every session in <paramref name="cwd"/>.</summary>
     public Usage ProjectToday(string cwd) => Usage.Values.Where(u => u.Cwd == cwd).Aggregate(default(Usage), (a, b) => a + b.Today);
 
-    /// <summary>"api needs you" or "2 working", empty while nothing runs.</summary>
+    /// <summary>"api needs you", "2 working", or "qnotch-main xong", empty while nothing runs.</summary>
     [ObservableProperty] string _pillText = "";
     [ObservableProperty] bool _pillVisible;
     /// <summary>Some session needs you: the pill turns to the warning color.</summary>
     [ObservableProperty] bool _needsYou;
+    /// <summary>At least one finished session has not been viewed/focused yet.</summary>
+    [ObservableProperty] bool _hasUnseenDone;
+
+    [ObservableProperty] AgentApprovalRequest? _activeApproval;
+    [ObservableProperty] int _queuedApprovalsCount;
+    [ObservableProperty] bool _approvalButtonsEnabled;
+    [ObservableProperty] AgentDoneNotice? _activeDone;
 
     public void Raise()
     {
@@ -92,12 +138,21 @@ internal sealed partial class AgentsState : ObservableObject
         Sessions.Sort((a, b) => Rank(a.Status) != Rank(b.Status) ? Rank(a.Status) - Rank(b.Status) : b.Since.CompareTo(a.Since));
         var waiting = Sessions.Where(s => s.Status == AgentStatus.NeedsYou).ToList();
         var working = Sessions.Count(s => s.Status == AgentStatus.Working);
+        var unseen = Sessions.Where(s => s.HasUnseenDone).ToList();
         NeedsYou = waiting.Count > 0;
+        HasUnseenDone = unseen.Count > 0;
         PillText = waiting.Count switch
         {
             1 => $"{waiting[0].Name} needs you",
             > 1 => $"{waiting.Count} need you",
-            _ => working > 0 ? $"{working} working" : "",
+            _ => working > 0
+                ? $"{working} working"
+                : unseen.Count switch
+                {
+                    1 => $"{unseen[0].Name} xong",
+                    > 1 => $"{unseen.Count} xong",
+                    _ => "",
+                },
         };
         PillVisible = PillText.Length > 0;
         foreach (var id in Usage.Where(u => u.Value.Today.Tokens == 0 && !Sessions.Exists(s => s.Id == u.Key)).Select(u => u.Key).ToList())
@@ -113,7 +168,10 @@ public sealed class AgentsConfig
 {
     public bool SoundNeedsYou { get; set; } = true;
     public bool SoundDone { get; set; } = true;
-    /// <summary>Agent kinds ("claude", "codex") a hook has reached since they were last connected. Local: setup codes carry only the sounds.</summary>
+    public bool PopupDone { get; set; } = true;
+    public int DonePopupSeconds { get; set; } = 7;
+    public bool TwoWayApproval { get; set; } = true;
+    /// <summary>Agent kinds ("claude", "codex", "antigravity") a hook has reached since they were last connected. Local: never in setup codes.</summary>
     public List<string> Seen { get; set; } = [];
 
     /// <summary>Sets or clears a kind. False when nothing changed, so a caller saves only on a change.</summary>
@@ -126,28 +184,54 @@ public sealed class AgentsConfig
 }
 
 /// <summary>One line from the hook (see <see cref="AgentHook"/>).</summary>
-internal sealed record AgentEvent(string Agent, string Event, string Session, string Cwd, string? Message, string? Type, string? Tool, int Pid, long Hwnd, long At, string? Transcript = null, string? Link = null);
+internal sealed record AgentEvent(
+    string Agent,
+    string Event,
+    string Session,
+    string Cwd,
+    string? Message,
+    string? Type,
+    string? Tool,
+    int Pid,
+    long Hwnd,
+    long At,
+    string? Transcript = null,
+    string? Link = null,
+    string? Summary = null,
+    bool Wait = false,
+    string? RequestId = null,
+    string? Title = null);
 
 /// <summary>
-/// Live Claude Code and Codex sessions: working, needs you, done. The agent runs <c>QNotch.exe agent</c> on each event and the hook sends one
-/// line over a named pipe. T3 Code sessions also come from its database, watched through file change notifications.
+/// Live Claude Code, Codex, and Google Antigravity sessions: working, needs you (with 2-way Glance approval), and done.
+/// Primary flow uses <c>MyIsland.exe agent</c> over the duplex <c>MyIsland.Agents</c> named pipe; Antigravity also uses a hybrid
+/// fallback through Windows toast notifications and <see cref="AntigravityWatch"/>. T3 Code sessions come from its SQLite DB.
 /// </summary>
-public sealed partial class AgentsModule : INotchModule, ICadenceAware
+public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposable
 {
     internal const string TabId = "agents", Icon = "";
     static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    static readonly JsonSerializerOptions ReplyJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+
+    sealed record PendingHookRequest(string RequestId, TaskCompletionSource<AgentDecisionReply> Tcs);
 
     readonly AgentsState _st = new();
     readonly HashSet<int> _watched = [];
     readonly HashSet<string> _ended = [];
-    // Sessions whose hooks were already counted: cli_hook is one action per agent session, not one per hook call.
     readonly HashSet<string> _hooked = [];
     readonly ProcessTracker _procs = new();
+    readonly List<AgentApprovalRequest> _approvalQueue = [];
+    readonly Dictionary<string, PendingHookRequest> _pendingHooks = new(StringComparer.Ordinal);
+    readonly object _pendingLock = new();
+
     ModuleContext _ctx = null!;
     AgentsConfig _cfg = null!;
-    System.Windows.Threading.DispatcherTimer? _clock;
-    CaptureWatch? _micWatch; // only while a sound is on: no sounds during calls
-    bool _inCall;
+    volatile bool _twoWayApproval = true;
+    volatile bool _disposed;
+    System.Windows.Threading.DispatcherTimer? _clock, _lockTimer, _doneTimer;
+    CaptureWatch? _micWatch;
+    bool _inCall, _donePaused;
+    long _doneDeadlineMs, _doneRemainingMs;
     IDisposable? _peek;
     Sound _needsYouSound = null!, _doneSound = null!;
     AgentSession? _peekFor;
@@ -155,24 +239,32 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
     bool _fast, _walking, _again;
     CodexTitles? _codexTitles;
     T3SessionWatch? _t3Watch;
+    AntigravityWatch? _antigravityWatch;
     readonly Dictionary<string, string> _t3Dismissed = [];
     bool _titlesPending, _titlesStale;
-    /// <summary>The latest titles from the apps (T3 Code, Codex): they win over the one in a Claude Code transcript.</summary>
     Dictionary<string, string> _appTitles = [];
-    /// <summary>Walk every second until then: a shell tool is running and may start something that outlives the shell.</summary>
     DateTime _burstUntil;
-    /// <summary>Snapshot run: the demo sessions' statuses as seeded.</summary>
     Dictionary<AgentSession, AgentStatus> _seeded = [];
+    int _testSeq;
+    nint _fgHook;
+    static AgentsModule? _fgTarget;
 
     public void Initialize(ModuleContext ctx)
     {
         _ctx = ctx;
         _cfg = ctx.Settings.Get<AgentsConfig>(TabId);
+        _cfg.DonePopupSeconds = Math.Clamp(_cfg.DonePopupSeconds, 3, 15);
+        _twoWayApproval = _cfg.TwoWayApproval;
         _consumerIdentity = new Core.Consumers.ConsumerIdentity(ctx.Settings);
         ctx.Consumers.Register("agents", CaptureAgents);
-        ctx.Tabs.Register(new TabDescriptor(TabId, "Agents", Icon, 35, () => new AgentsTab(this, _st), () => _st.Sessions.Count == 0 && !_st.Groups.Any(g => g.LeftRunning)));
+        ctx.Tabs.Register(new TabDescriptor(
+            TabId, "Agents", Icon, 35,
+            () => new AgentsTab(this, _st),
+            () => _st.Sessions.Count == 0 && !_st.Groups.Any(g => g.LeftRunning),
+            HasBadge: () => _st.HasUnseenDone));
         ctx.SettingsSections.Register(new SettingsSectionDescriptor(TabId, "Agents", Icon, 45, () => AgentsSettings.Create(this, _cfg, ctx.Settings.ReadOnly)));
         ctx.Segments.Register(new SegmentDescriptor("agents.pill", SegmentSlot.PillRight, 6, () => AgentsViews.Segment(_st)));
+        ctx.Segments.Register(new SegmentDescriptor("agents.glance", SegmentSlot.Glance, 15, () => AgentsViews.Glance(this, _st)));
         ctx.Segments.Register(new SegmentDescriptor("agents.game", SegmentSlot.GameBar, 13, () => AgentsViews.Segment(_st), "Agents", "Working agents, and which one needs you."));
         _needsYouSound = ctx.Sounds.Add("agents.needsyou", "Agent needs you", "An agent waits for your answer.", "Notification.IM", 20);
         _doneSound = ctx.Sounds.Add("agents.done", "Agent finished", "An agent finished its turn.", "Notification.Default", 21);
@@ -183,23 +275,31 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         if (ctx.Settings.ReadOnly)
         {
             Seed();
-            ctx.Demos.Register(new DemoState("agents.idle", "idle", 30, () => Demo(_ => AgentStatus.Done)));
-            ctx.Demos.Register(new DemoState("agents.waiting", "waiting", 30, () => Demo(s => s == AgentStatus.NeedsYou ? s : AgentStatus.Done)));
-            ctx.Demos.Register(new DemoState("agents.agent", "agent", 30, () => Demo(s => s == AgentStatus.Working ? s : AgentStatus.Done)));
+            ctx.Demos.Register(new DemoState("agents.idle", "idle", 30, () => Demo(_ => AgentStatus.Done, showApproval: false)));
+            ctx.Demos.Register(new DemoState("agents.waiting", "waiting", 30, () => Demo(s => s == AgentStatus.NeedsYou ? s : AgentStatus.Done, showApproval: true)));
+            ctx.Demos.Register(new DemoState("agents.agent", "agent", 30, () => Demo(s => s == AgentStatus.Working ? s : AgentStatus.Done, showApproval: false)));
             return;
         }
+
         _st.Changed += EndStalePeek;
         ApplySounds();
-        ctx.Shell.TabChanged += _ => { if (Watching) Walk(); };
+        ctx.Shell.TabChanged += id =>
+        {
+            if (id == TabId && _fast) MarkAllDoneSeen();
+            if (Watching) Walk();
+        };
+        ctx.Shell.IslandHoverChanged += OnIslandHoverChanged;
+        ctx.Bus.Subscribe<SystemToastObserved>(OnSystemToastObserved);
         Task.Run(Listen);
         if (!ctx.Diagnostic) Task.Run(UpgradeHooks);
         _t3Watch = new((sessions, window) => _ctx.Bus.Run(() => ApplyT3(sessions, window)));
+        _antigravityWatch = new((summaries, window) => _ctx.Bus.Run(() => ApplyAntigravityDb(summaries, window)));
     }
 
-    /// <summary>"4m ago" goes stale only while someone looks: refresh it every 30 s while the panel is open.</summary>
     public void SetCadence(Cadence cadence)
     {
         _fast = cadence == Cadence.Fast;
+        if (_fast && _ctx.Shell.ActiveTab == TabId) MarkAllDoneSeen();
         if (Watching) Walk();
         if (cadence == Cadence.Fast)
         {
@@ -214,58 +314,78 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
 
     internal void Show(AgentSession s)
     {
-        if (s.Window != 0) AgentNative.Focus(s.Window);
+        if (s.HasUnseenDone)
+        {
+            s.HasUnseenDone = false;
+            _ctx.Tabs.Invalidate();
+            _st.Raise();
+        }
+        var hwnd = AgentNative.IsWindowValid(s.Window) ? s.Window : AgentNative.FindAppWindow(s.Agent, s.Cwd);
+        if (hwnd != 0)
+        {
+            s.Window = hwnd;
+            AgentNative.Focus(hwnd);
+        }
         if (s.Link.Length == 0) return;
-        // The app is already up front; the link makes it switch to this session.
         try { Process.Start(new ProcessStartInfo(s.Link) { UseShellExecute = true }); }
         catch (Exception ex) { Log.Warn("Opening the agent session failed", ex); }
     }
 
     internal void OpenSettings() => _ctx.Shell.OpenSettings(TabId);
 
-    /// <summary>The seen state or the connections changed: the Settings rows and the empty tab read them again. UI thread.</summary>
     internal event Action? HooksChanged;
-
-    /// <summary>Whether a hook of this kind (claude, codex) arrived since it was last connected.</summary>
     internal bool Seen(string kind) => _cfg.Seen.Contains(kind);
 
-    /// <summary>A hook arrived. Saves only the first one after a Connect, not every hook.</summary>
     void EventReceived(string kind)
     {
-        if (!_cfg.MarkSeen(kind, true)) return;
+        if (_cfg is null || _ctx is null || !_cfg.MarkSeen(kind, true)) return;
         _ctx.Settings.Save(TabId, _cfg);
         HooksChanged?.Invoke();
     }
 
-    /// <summary>Connect or Disconnect changed the hook files: that kind waits for its first event again.</summary>
     internal void ConnectionChanged(string kind)
     {
         if (_cfg.MarkSeen(kind, false)) _ctx.Settings.Save(TabId, _cfg);
         HooksChanged?.Invoke();
     }
 
-    /// <summary>Each connected hook file's kind and whether an event of it arrived: what the empty tab's text depends on. Reads the files; a snapshot has none.</summary>
     internal List<(string Kind, bool Seen)> ConnectedKinds() => _ctx.Settings.ReadOnly ? []
-        : ClaudeHooks.Discover().Append<HookFile?>(CodexHooks.Find()).OfType<HookFile>()
-            .Where(h => h.Check().Status == HookStatus.Connected).Select(h => (h.Kind, Seen(h.Kind))).ToList();
+        : ClaudeHooks.Discover()
+            .Append<HookFile?>(CodexHooks.Find())
+            .Concat(AntigravityHooks.Discover())
+            .OfType<HookFile>()
+            .Where(h => h.Check().Status == HookStatus.Connected)
+            .Select(h => (h.Kind, Seen(h.Kind)))
+            .ToList();
 
-    /// <summary>
-    /// A connection from before Claude Code's exec form runs a shell command, which fails without Git Bash. Rewrites those that point at this
-    /// exe, on the thread pool; a failure is only logged.
-    /// </summary>
     static void UpgradeHooks()
     {
         foreach (var h in ClaudeHooks.Discover())
         {
-            try { if (h.Upgrade()) Log.Info($"Rewrote the {h.Title} hooks in {h.FilePath} to the exec form"); }
-            catch (Exception ex) { Log.Warn($"Rewriting the {h.Title} hooks failed", ex); }
+            try { if (h.Upgrade()) Log.Info($"Upgraded the {h.Title} hooks in {h.FilePath}"); }
+            catch (Exception ex) { Log.Warn($"Upgrading the {h.Title} hooks failed", ex); }
+        }
+        if (CodexHooks.Find() is { } codex)
+        {
+            try { if (codex.Upgrade()) Log.Info($"Upgraded the {codex.Title} hooks in {codex.FilePath}"); }
+            catch (Exception ex) { Log.Warn($"Upgrading the {codex.Title} hooks failed", ex); }
+        }
+        foreach (var agy in AntigravityHooks.Discover())
+        {
+            try { if (agy.Upgrade()) Log.Info($"Upgraded the {agy.Title} hooks in {agy.FilePath}"); }
+            catch (Exception ex) { Log.Warn($"Upgrading the {agy.Title} hooks failed", ex); }
         }
     }
 
     internal void SaveSettings()
     {
+        _cfg.DonePopupSeconds = Math.Clamp(_cfg.DonePopupSeconds, 3, 15);
+        _twoWayApproval = _cfg.TwoWayApproval;
         _ctx.Settings.Save(TabId, _cfg);
         ApplySounds();
+        if (!_cfg.PopupDone && _st.ActiveDone is not null) DismissDoneNotice();
+        if (!_cfg.TwoWayApproval && _st.ActiveApproval is { CanRespond2Way: true, IsTest: false } active)
+            RespondApproval(active, "ask");
     }
 
     internal void Dismiss(AgentSession s)
@@ -275,8 +395,12 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
             _t3Dismissed[thread] = run;
             if (_t3Dismissed.Count > 100) _t3Dismissed.Remove(_t3Dismissed.Keys.First());
         }
+        CancelSessionApprovals(s.Id, "ask");
+        if (_st.ActiveDone?.Session == s) DismissDoneNotice();
         _st.Sessions.Remove(s);
+        _ctx.Tabs.Invalidate();
         _st.Raise();
+        UpdateForegroundHook();
     }
 
     internal void Stop(ProcGroup g) => Task.Run(() =>
@@ -286,12 +410,358 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         _ctx.Bus.Run(() => Later(300));
     });
 
+    // ---------- Glance interactive approvals & done popups ----------
+
+    internal void RespondApproval(AgentApprovalRequest req, string decision)
+    {
+        if (decision is "allow" or "deny" && req.SafetyLock.IsLocked(Environment.TickCount64)) return;
+        if (!req.IsTest)
+        {
+            req.ReplyTcs?.TrySetResult(new AgentDecisionReply(decision, decision == "deny" ? "Denied from MyIsland" : null));
+            if (decision == "ask")
+            {
+                Show(req.Session);
+                if (req.Session.IsFallback && req.Session.Status == AgentStatus.NeedsYou)
+                    req.Session.Status = AgentStatus.Working;
+            }
+            else
+            {
+                req.Session.Status = AgentStatus.Working;
+                req.Session.Message = "";
+                req.Session.Summary = "";
+                req.Session.WaitingTool = null;
+                req.Session.Since = DateTime.UtcNow;
+            }
+        }
+        else if (decision == "ask")
+        {
+            var hwnd = AgentNative.FindAppWindow(req.Agent, req.Session.Cwd);
+            if (hwnd != 0) AgentNative.Focus(hwnd);
+        }
+
+        RemoveApproval(req);
+        EndPeek();
+        _st.Raise();
+    }
+
+    internal void OpenDoneNotice()
+    {
+        if (_st.ActiveDone is not { } done) return;
+        if (!done.IsTest) Show(done.Session);
+        else
+        {
+            var hwnd = AgentNative.FindAppWindow(done.Session.Agent, done.Session.Cwd);
+            if (hwnd != 0) AgentNative.Focus(hwnd);
+            if (_st.Sessions.Remove(done.Session)) _ctx.Tabs.Invalidate();
+        }
+        DismissDoneNotice();
+    }
+
+    internal void DismissDoneNotice()
+    {
+        _doneTimer?.Stop();
+        _donePaused = false;
+        _st.ActiveDone = null;
+    }
+
+    internal void SendApprovalTest()
+    {
+        var samples = new (string Agent, string Project, string Summary)[]
+        {
+            ("antigravity", "qnotch-main", "run_command: dotnet build QNotch.sln -c Release"),
+            ("claude", "api-gateway", "Bash: npm test -- --watch=false"),
+            ("codex", "ui-shell", "edit_file: AgentsViews.cs"),
+        };
+        var s = samples[_testSeq++ % samples.Length];
+        var session = new AgentSession("test-approval-" + _testSeq)
+        {
+            Agent = s.Agent,
+            Cwd = Path.Combine(@"C:\code", s.Project),
+            Status = AgentStatus.NeedsYou,
+            Message = s.Summary,
+            Summary = s.Summary,
+        };
+        var req = new AgentApprovalRequest
+        {
+            RequestId = "test-" + _testSeq,
+            Session = session,
+            Agent = s.Agent,
+            Project = s.Project,
+            Summary = s.Summary,
+            CanRespond2Way = true,
+            IsTest = true,
+        };
+        _approvalQueue.RemoveAll(r => r.IsTest);
+        EnqueueApproval(req, playSound: _cfg.SoundNeedsYou);
+    }
+
+    internal void SendDoneTest()
+    {
+        var samples = new (string Agent, string Project, string Title)[]
+        {
+            ("antigravity", "qnotch-main", "Hoàn thành tích hợp pop-up Glance 2 chiều"),
+            ("claude", "api-gateway", "Đã sửa lỗi auth refresh token và pass 42 tests"),
+            ("codex", "desktop-app", "Tối ưu render theme Sáng/Tối"),
+        };
+        var s = samples[_testSeq++ % samples.Length];
+        var session = new AgentSession("test-done-" + _testSeq)
+        {
+            Agent = s.Agent,
+            Cwd = Path.Combine(@"C:\code", s.Project),
+            Title = s.Title,
+            Status = AgentStatus.Done,
+            HasUnseenDone = true,
+            IsFallback = true,
+        };
+        _st.Sessions.RemoveAll(x => x.Id.StartsWith("test-done-", StringComparison.Ordinal));
+        _st.Sessions.Add(session);
+        _ctx.Tabs.Invalidate();
+        _st.Raise();
+        ShowDoneNotice(session, playSound: true, isTest: true);
+    }
+
+    void EnqueueApproval(AgentApprovalRequest req, bool playSound)
+    {
+        _approvalQueue.RemoveAll(r => r.Session.Id == req.Session.Id && r.RequestId == req.RequestId);
+        // Replace any prior request for the same session with the newer prompt.
+        foreach (var stale in _approvalQueue.Where(r => r.Session.Id == req.Session.Id).ToList())
+        {
+            stale.ReplyTcs?.TrySetResult(new AgentDecisionReply("ask"));
+            _approvalQueue.Remove(stale);
+        }
+        _approvalQueue.Add(req);
+        if (_st.ActiveApproval is null || _st.ActiveApproval.Session.Id == req.Session.Id || _st.ActiveApproval.IsTest)
+        {
+            if (_st.ActiveApproval is { IsTest: true } && !req.IsTest) _approvalQueue.Remove(_st.ActiveApproval);
+            ActivateApproval(_approvalQueue[0], playSound);
+        }
+        else
+        {
+            _st.QueuedApprovalsCount = Math.Max(0, _approvalQueue.Count - 1);
+        }
+        UpdateForegroundHook();
+    }
+
+    void ActivateApproval(AgentApprovalRequest req, bool playSound)
+    {
+        req.SafetyLock = new ApprovalSafetyLock(Environment.TickCount64, ApprovalSafetyLock.DefaultLockMs);
+        _st.ApprovalButtonsEnabled = false;
+        _st.ActiveApproval = req;
+        _st.QueuedApprovalsCount = Math.Max(0, _approvalQueue.Count - 1);
+
+        if (_ctx is not null)
+        {
+            _lockTimer ??= new(TimeSpan.FromMilliseconds(ApprovalSafetyLock.DefaultLockMs), System.Windows.Threading.DispatcherPriority.Input, (_, _) =>
+            {
+                _lockTimer!.Stop();
+                if (_st.ActiveApproval is { } cur && !cur.SafetyLock.IsLocked(Environment.TickCount64))
+                    _st.ApprovalButtonsEnabled = true;
+                else if (_st.ActiveApproval is { } active)
+                {
+                    _lockTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(16, active.SafetyLock.RemainingMs(Environment.TickCount64)));
+                    _lockTimer.Start();
+                }
+            }, _ctx.Dispatcher);
+            _lockTimer.Stop();
+            _lockTimer.Interval = TimeSpan.FromMilliseconds(ApprovalSafetyLock.DefaultLockMs);
+            _lockTimer.Start();
+        }
+
+        if (playSound && _cfg is not null && _cfg.SoundNeedsYou && !_inCall && _ctx is not null && !_ctx.Shell.IsGameMode)
+            _ctx.Sounds.Play(_needsYouSound);
+    }
+
+    void RemoveApproval(AgentApprovalRequest req)
+    {
+        _approvalQueue.Remove(req);
+        if (_st.ActiveApproval != req)
+        {
+            _st.QueuedApprovalsCount = Math.Max(0, _approvalQueue.Count - (_st.ActiveApproval is null ? 0 : 1));
+            UpdateForegroundHook();
+            return;
+        }
+        _lockTimer?.Stop();
+        if (_approvalQueue.Count > 0)
+        {
+            ActivateApproval(_approvalQueue[0], playSound: false);
+        }
+        else
+        {
+            _st.ActiveApproval = null;
+            _st.ApprovalButtonsEnabled = false;
+            _st.QueuedApprovalsCount = 0;
+        }
+        UpdateForegroundHook();
+    }
+
+    void CancelSessionApprovals(string sessionId, string decision)
+    {
+        var matches = _approvalQueue.Where(r => r.Session.Id == sessionId).ToList();
+        foreach (var r in matches)
+        {
+            r.ReplyTcs?.TrySetResult(new AgentDecisionReply(decision));
+            RemoveApproval(r);
+        }
+    }
+
+    void CancelApprovalByRequestId(string requestId)
+    {
+        if (_approvalQueue.FirstOrDefault(r => r.RequestId == requestId) is not { } req) return;
+        RemoveApproval(req);
+        if (req.Session.Status == AgentStatus.NeedsYou)
+        {
+            req.Session.Status = AgentStatus.Working;
+            req.Session.Message = "";
+            req.Session.Summary = "";
+            req.Session.WaitingTool = null;
+            _st.Raise();
+        }
+    }
+
+    void ShowDoneNotice(AgentSession s, bool playSound, bool isTest = false)
+    {
+        _st.ActiveDone = new AgentDoneNotice(s, AgentHook.DisplayName(s.Agent), s.Name, s.Title, DateTime.UtcNow, isTest);
+        if (_ctx is null) return;
+        _doneRemainingMs = Math.Clamp(_cfg.DonePopupSeconds, 3, 15) * 1000L;
+        _doneTimer ??= new(System.Windows.Threading.DispatcherPriority.Background, _ctx.Dispatcher);
+        _doneTimer.Tick -= OnDoneTimerTick;
+        _doneTimer.Tick += OnDoneTimerTick;
+        _doneTimer.Stop();
+
+        if (_ctx.Shell.IsIslandHovered)
+        {
+            _donePaused = true;
+        }
+        else
+        {
+            _donePaused = false;
+            _doneDeadlineMs = Environment.TickCount64 + _doneRemainingMs;
+            _doneTimer.Interval = TimeSpan.FromMilliseconds(_doneRemainingMs);
+            _doneTimer.Start();
+        }
+        if (playSound && _cfg.SoundDone && !_inCall && !_ctx.Shell.IsGameMode)
+            _ctx.Sounds.Play(_doneSound);
+    }
+
+    void OnDoneTimerTick(object? sender, EventArgs e)
+    {
+        _doneTimer?.Stop();
+        _donePaused = false;
+        _st.ActiveDone = null;
+    }
+
+    void OnIslandHoverChanged(bool hovered)
+    {
+        if (_st.ActiveDone is null) return;
+        if (hovered)
+        {
+            if (_doneTimer?.IsEnabled == true)
+            {
+                _doneRemainingMs = Math.Max(500, _doneDeadlineMs - Environment.TickCount64);
+                _doneTimer.Stop();
+                _donePaused = true;
+            }
+        }
+        else if (_donePaused)
+        {
+            _donePaused = false;
+            _doneDeadlineMs = Environment.TickCount64 + _doneRemainingMs;
+            _doneTimer!.Interval = TimeSpan.FromMilliseconds(_doneRemainingMs);
+            _doneTimer.Start();
+        }
+    }
+
+    void MarkAllDoneSeen()
+    {
+        var any = false;
+        foreach (var s in _st.Sessions)
+        {
+            if (!s.HasUnseenDone) continue;
+            s.HasUnseenDone = false;
+            any = true;
+        }
+        if (_st.Sessions.RemoveAll(s => s.Id.StartsWith("test-done-", StringComparison.Ordinal)) > 0) any = true;
+        if (!any) return;
+        _ctx.Tabs.Invalidate();
+        _st.Raise();
+        UpdateForegroundHook();
+    }
+
+    // ---------- foreground hook (scoped: installed only while an approval or unseen done indicator exists) ----------
+
+    unsafe void EnsureForegroundHook()
+    {
+        if (_fgHook != 0 || _ctx is null || _ctx.Settings.ReadOnly || _disposed) return;
+        _fgTarget = this;
+        delegate* unmanaged[Stdcall]<nint, uint, nint, int, int, uint, uint, void> ptr = &OnWinEvent;
+        _fgHook = AgentNative.HookForeground((nint)ptr);
+    }
+
+    void ReleaseForegroundHook()
+    {
+        if (_fgHook == 0) return;
+        AgentNative.UnhookForeground(_fgHook);
+        _fgHook = 0;
+        if (ReferenceEquals(_fgTarget, this)) _fgTarget = null;
+    }
+
+    void UpdateForegroundHook()
+    {
+        if (_approvalQueue.Count > 0 || _st.HasUnseenDone) EnsureForegroundHook();
+        else ReleaseForegroundHook();
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    static void OnWinEvent(nint hook, uint evt, nint hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        try
+        {
+            if (_fgTarget is { } m && !m._disposed)
+                m._ctx.Bus.Run(() => m.OnForegroundChanged(hwnd));
+        }
+        catch { /* never throw into native WinEvent hook */ }
+    }
+
+    void OnForegroundChanged(nint hwnd)
+    {
+        if (hwnd == 0 || hwnd == _ctx.Shell.Hwnd) return;
+
+        if (_st.ActiveApproval is { IsTest: false } req)
+        {
+            var targetWin = req.Window != 0 ? req.Window : req.Session.Window;
+            if (AgentNative.MatchesWindowOrAgent(hwnd, targetWin, req.Session.Pid, req.Agent))
+            {
+                req.ReplyTcs?.TrySetResult(new AgentDecisionReply("ask"));
+                if (req.Session.IsFallback && req.Session.Status == AgentStatus.NeedsYou)
+                    req.Session.Status = AgentStatus.Working;
+                RemoveApproval(req);
+                EndPeek();
+                _st.Raise();
+            }
+        }
+
+        var clearedDone = false;
+        foreach (var s in _st.Sessions)
+        {
+            if (!s.HasUnseenDone) continue;
+            if (AgentNative.MatchesWindowOrAgent(hwnd, s.Window, s.Pid, s.Agent))
+            {
+                s.HasUnseenDone = false;
+                clearedDone = true;
+            }
+        }
+        if (clearedDone)
+        {
+            _ctx.Tabs.Invalidate();
+            _st.Raise();
+            UpdateForegroundHook();
+        }
+    }
+
     // ---------- processes ----------
 
-    /// <summary>Memory, CPU and ports are measured only while someone looks at them.</summary>
     bool Watching => _fast && _ctx.Shell.ActiveTab == TabId;
 
-    /// <summary>Walks the process tree on the thread pool, and again in 2 s while the tab is visible.</summary>
     void Walk()
     {
         if (_ctx.Settings.ReadOnly) return;
@@ -315,18 +785,18 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         });
     }
 
-    void Later(int ms) => (_walkTimer ??= new(_ => _ctx.Bus.Run(Walk))).Change(ms, Timeout.Infinite);
+    void Later(int ms) { if (_ctx is not null) (_walkTimer ??= new(_ => _ctx.Bus.Run(Walk))).Change(ms, Timeout.Infinite); }
 
-    // ---------- events ----------
+    // ---------- pipe listener ----------
 
     async Task Listen()
     {
-        for (var failures = 0; failures < 5;)
+        for (var failures = 0; failures < 5 && !_disposed;)
         {
             NamedPipeServerStream? s = null;
             try
             {
-                s = new NamedPipeServerStream(AgentWire.PipeName, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
+                s = new NamedPipeServerStream(AgentWire.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 Volatile.Write(ref _hookHealth, "listening");
                 await s.WaitForConnectionAsync();
@@ -344,7 +814,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
                 await Task.Delay(1000);
             }
         }
-        Log.Warn("Agents pipe gave up after repeated failures");
+        if (!_disposed) Log.Warn("Agents pipe gave up after repeated failures");
     }
 
     async Task Serve(NamedPipeServerStream s)
@@ -353,15 +823,85 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         {
             try
             {
-                using var cts = new CancellationTokenSource(2000);
-                using var reader = new StreamReader(s);
-                var line = await reader.ReadLineAsync(cts.Token);
+                using var readCts = new CancellationTokenSource(2000);
+                var line = await ReadLineUtf8Async(s, readCts.Token);
                 var e = line is null ? null : JsonSerializer.Deserialize<AgentEvent>(line, Json);
-                if (e is { Session.Length: > 0 }) { FirstHook(e.Session); _ctx.Bus.Run(() => Apply(e)); }
+                if (e is not { Session.Length: > 0 }) return;
+                FirstHook(e.Session);
+
+                if (!e.Wait)
+                {
+                    _ctx.Bus.Run(() => Apply(e, null));
+                    return;
+                }
+
+                if (!_twoWayApproval)
+                {
+                    await WriteLineUtf8Async(s, JsonSerializer.Serialize(new AgentDecisionReply("ask"), ReplyJson));
+                    _ctx.Bus.Run(() => Apply(e with { Wait = false }, null));
+                    return;
+                }
+
+                var reqId = string.IsNullOrWhiteSpace(e.RequestId) ? Guid.NewGuid().ToString("N") : e.RequestId;
+                var pending = new PendingHookRequest(reqId, new(TaskCreationOptions.RunContinuationsAsynchronously));
+                lock (_pendingLock) _pendingHooks[reqId] = pending;
+                try
+                {
+                    _ctx.Bus.Run(() => Apply(e with { RequestId = reqId }, pending));
+                    using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(300));
+                    var disconnectTask = WaitPipeDisconnectAsync(s, waitCts.Token);
+                    var first = await Task.WhenAny(pending.Tcs.Task, disconnectTask);
+                    waitCts.Cancel();
+                    if (first == pending.Tcs.Task)
+                    {
+                        var reply = await pending.Tcs.Task;
+                        await WriteLineUtf8Async(s, JsonSerializer.Serialize(reply, ReplyJson));
+                    }
+                    else
+                    {
+                        pending.Tcs.TrySetResult(new AgentDecisionReply("ask"));
+                        _ctx.Bus.Run(() => CancelApprovalByRequestId(reqId));
+                    }
+                }
+                finally
+                {
+                    lock (_pendingLock) _pendingHooks.Remove(reqId);
+                }
             }
             catch (Exception ex) when (ex is JsonException or OperationCanceledException or IOException) { /* one bad or slow client */ }
             catch (Exception ex) { Log.Warn("Agents event failed", ex); }
         }
+    }
+
+    static async Task<string?> ReadLineUtf8Async(Stream s, CancellationToken ct)
+    {
+        var ms = new MemoryStream();
+        var buf = new byte[1];
+        while (ms.Length < 64 * 1024)
+        {
+            var n = await s.ReadAsync(buf, ct);
+            if (n == 0) break;
+            if (buf[0] == (byte)'\n') break;
+            if (buf[0] != (byte)'\r') ms.WriteByte(buf[0]);
+        }
+        return ms.Length == 0 ? null : Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    static async Task WriteLineUtf8Async(Stream s, string line)
+    {
+        var bytes = Encoding.UTF8.GetBytes(line + "\n");
+        await s.WriteAsync(bytes);
+        await s.FlushAsync();
+    }
+
+    static async Task WaitPipeDisconnectAsync(Stream s, CancellationToken ct)
+    {
+        var buf = new byte[1];
+        try
+        {
+            while (await s.ReadAsync(buf, ct) > 0) { }
+        }
+        catch { /* pipe closed or canceled */ }
     }
 
     /// <summary>True for a session's first hook since start. Pipe clients run concurrently; the set is bounded.</summary>
@@ -374,94 +914,288 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         }
     }
 
-    void Apply(AgentEvent e)
+    internal AgentsState State => _st;
+
+    internal void ApplyForTest(AgentEvent e, bool twoWay = true)
     {
-        if (e.Agent is "claude" or "codex") EventReceived(e.Agent); // before the T3 branch: it is a hook either way
+        _twoWayApproval = twoWay;
+        Apply(e, null);
+    }
+
+    void Apply(AgentEvent e, PendingHookRequest? pending)
+    {
+        if (e.Agent is "claude" or "codex" or "antigravity") EventReceived(e.Agent);
         var s = _st.Sessions.Find(x => x.Id == e.Session || x.T3Session == e.Session);
         if (s?.T3Thread is not null)
         {
-            // T3 can keep a turn running across provider restarts or handoffs. Hook Stop/SessionEnd cannot end it.
             if (e.Transcript is { Length: > 0 } transcript) s.Transcript = transcript;
             if (e.Pid > 0 && s.Pid != e.Pid) { s.Pid = e.Pid; Watch(e.Pid); }
             TrackTool(e);
             ReadUsage(s);
+            pending?.Tcs.TrySetResult(new AgentDecisionReply("ask"));
             return;
         }
         if (e.Event == "SessionEnd")
         {
-            _ended.Add(e.Session); // async hooks race: a Stop that lands after SessionEnd must not bring the row back
+            _ended.Add(e.Session);
             if (_ended.Count > 100) _ended.Clear();
+            pending?.Tcs.TrySetResult(new AgentDecisionReply("ask"));
             if (s is not null) Dismiss(s);
             Later(2000);
             return;
         }
-        if (e.Event == "SessionStart") _ended.Remove(e.Session); // a resumed session keeps its id
-        else if (_ended.Contains(e.Session)) return;
+        if (e.Event == "SessionStart") _ended.Remove(e.Session);
+        else if (_ended.Contains(e.Session))
+        {
+            pending?.Tcs.TrySetResult(new AgentDecisionReply("ask"));
+            return;
+        }
+
         if (s is null) _st.Sessions.Add(s = new AgentSession(e.Session));
-        else if (e.At < s.At) return;
+        else if (e.At < s.At)
+        {
+            pending?.Tcs.TrySetResult(new AgentDecisionReply("ask"));
+            return;
+        }
         s.At = e.At;
+        s.IsFallback = false;
+        s.LastHookAtUtc = DateTime.UtcNow;
         if (e.Cwd.Length > 0) s.Cwd = e.Cwd;
-        if (e.Agent is "claude" or "codex") s.Agent = e.Agent;
+        if (e.Agent is "claude" or "codex" or "antigravity") s.Agent = e.Agent;
+        if (e.Title is { Length: > 0 } ttl && s.Title.Length == 0) s.Title = ttl;
         if (e.Transcript is { Length: > 0 } tp) s.Transcript = tp;
         if (e.Hwnd != 0) s.Window = (nint)e.Hwnd;
-        // Any process of this user can write to the pipe: only open the kind of link the hook makes.
+        else if (s.Window == 0 && s.Agent == "antigravity") s.Window = AgentNative.FindAppWindow("antigravity", s.Cwd);
         if (e.Link is { } link && (link.StartsWith("claude://code/continue?session=local_", StringComparison.Ordinal)
             || (link.StartsWith("codex://threads/", StringComparison.Ordinal) && Guid.TryParseExact(link["codex://threads/".Length..], "D", out _))))
             s.Link = link;
         if (e.Pid > 0 && s.Pid != e.Pid) { s.Pid = e.Pid; Watch(e.Pid); }
         TrackTool(e);
 
-        // While it waits for you, tool events of other tools (subagents share the session id) must not clear the wait:
-        // only the tool it asked about, a new prompt or the end of the turn do.
+        var isReadOnly = AgentHook.IsReadOnlyTool(e.Tool);
         var waiting = s.Status == AgentStatus.NeedsYou && s.WaitingTool is { } wt && e.Tool is { } tool && tool != wt;
+        // PreToolUse / BeforeTool only records Working; never opens an approval popup. Read-only tools are never flagged as NeedsYou.
         AgentStatus? status = e.Event switch
         {
-            "SessionStart" => AgentStatus.Ready, // new, resumed or cleared
-            "UserPromptSubmit" => AgentStatus.Working,
+            "SessionStart" => AgentStatus.Ready,
+            "UserPromptSubmit" or "PreInvocation" => AgentStatus.Working,
             "PostToolUse" => waiting ? null : AgentStatus.Working,
-            "PreToolUse" => e.Tool == "AskUserQuestion" ? AgentStatus.NeedsYou : waiting ? null : AgentStatus.Working,
+            "PostInvocation" => waiting ? null : AgentStatus.Working,
+            "PreToolUse" => waiting ? null : AgentStatus.Working,
+            "PermissionRequest" or "approval_requested" => isReadOnly ? (waiting ? null : AgentStatus.Working) : AgentStatus.NeedsYou,
             "Notification" => e.Type switch
             {
-                "permission_prompt" or "elicitation_dialog" => AgentStatus.NeedsYou,
-                null when e.Message?.Contains("permission", StringComparison.OrdinalIgnoreCase) == true => AgentStatus.NeedsYou, // older versions send no type
-                // Waiting for input with no Stop before it: the turn was interrupted (Esc), so it is no longer working.
+                "permission_prompt" or "ToolPermission" or "elicitation_dialog" or "approval_requested" when !isReadOnly => AgentStatus.NeedsYou,
+                null when !isReadOnly && e.Message?.Contains("permission", StringComparison.OrdinalIgnoreCase) == true => AgentStatus.NeedsYou,
                 "idle_prompt" when s.Status == AgentStatus.Working => AgentStatus.Done,
                 _ => null,
             },
             "Stop" => AgentStatus.Done,
             _ => null,
         };
+
         var was = s.Status;
         if (status is { } st)
         {
             if (st != s.Status) s.Since = DateTime.UtcNow;
             s.Status = st;
             s.Message = st == AgentStatus.NeedsYou ? e.Message ?? "Waiting for you" : "";
+            s.Summary = st == AgentStatus.NeedsYou ? (e.Summary ?? e.Message ?? e.Tool ?? "Cần xác nhận") : "";
             s.WaitingTool = st != AgentStatus.NeedsYou ? null
-                : e.Event == "PreToolUse" ? e.Tool
+                : e.Event is "PermissionRequest" or "approval_requested" ? e.Tool
                 : PermissionTool().Match(s.Message) is { Success: true } m ? m.Groups[1].Value : null;
         }
+
+        if (s.Status is AgentStatus.Working or AgentStatus.Done or AgentStatus.Ready)
+        {
+            if (s.HasUnseenDone && s.Status == AgentStatus.Working)
+            {
+                s.HasUnseenDone = false;
+                _ctx?.Tabs.Invalidate();
+            }
+            // Cancel any pending approval if the turn progressed or completed.
+            CancelSessionApprovals(s.Id, "ask");
+        }
+
         ReadUsage(s);
         ReadAppTitles();
+
+        if (s.Status == AgentStatus.NeedsYou && !isReadOnly && (pending is not null || (was != AgentStatus.NeedsYou)))
+        {
+            var req = new AgentApprovalRequest
+            {
+                RequestId = pending?.RequestId ?? Guid.NewGuid().ToString("N"),
+                Session = s,
+                Agent = s.Agent,
+                Project = s.Name,
+                Summary = s.Summary.Length > 0 ? s.Summary : s.Message,
+                Window = s.Window,
+                Link = s.Link,
+                CanRespond2Way = pending is not null,
+                ReplyTcs = pending?.Tcs,
+            };
+            EnqueueApproval(req, playSound: true);
+            EndPeek();
+        }
+        else if (s.Status == AgentStatus.Done && e.Event == "Stop" && was == AgentStatus.Working && e.Type != "user_canceled")
+        {
+            s.HasUnseenDone = true;
+            _ctx?.Tabs.Invalidate();
+            if (_cfg is null || _cfg.PopupDone) ShowDoneNotice(s, playSound: true);
+            EnsureForegroundHook();
+        }
+        else
+        {
+            pending?.Tcs.TrySetResult(new AgentDecisionReply("ask"));
+        }
+
         _st.Raise();
-        if (s.Status == was) return;
-        if (s.Status == AgentStatus.NeedsYou) Alert(s, "Needs you", Icon, "WarningBrush", _cfg.SoundNeedsYou ? _needsYouSound : null);
-        // Only a finished turn: Done after an interrupt (Esc) is something the user just did themselves.
-        else if (s.Status == AgentStatus.Done && e.Event == "Stop" && was == AgentStatus.Working)
-            Alert(s, "Done", Glyphs.Accept, "SuccessBrush", _cfg.SoundDone ? _doneSound : null);
+    }
+
+    // ---------- hybrid fallback: Antigravity Windows toasts & local DB ----------
+
+    void OnSystemToastObserved(SystemToastObserved toast)
+    {
+        if (!AntigravityWatch.IsAntigravityToast(toast.AppId, toast.AppName)) return;
+        var kind = AntigravityWatch.ClassifyToast(toast.Title, toast.Body);
+        if (kind.Kind == AntigravityToastKind.Ignore) return;
+
+        var session = _st.Sessions.Find(s => s.Agent == "antigravity" && !s.IsFallback && DateTime.UtcNow - s.LastHookAtUtc < TimeSpan.FromSeconds(10))
+            ?? _st.Sessions.Find(s => s.Id == "antigravity-gui")
+            ?? _st.Sessions.Find(s => s.Agent == "antigravity");
+
+        if (kind.Kind == AntigravityToastKind.NeedsYou)
+        {
+            // If primary hook already opened an interactive approval card for Antigravity just now, don't duplicate.
+            if (_st.ActiveApproval is { Agent: "antigravity", CanRespond2Way: true }) return;
+            if (session is null)
+            {
+                session = new AgentSession("antigravity-gui") { Agent = "antigravity", IsFallback = true };
+                _st.Sessions.Add(session);
+            }
+            session.Title = kind.Title.Length > 0 ? kind.Title : session.Title;
+            session.Window = session.Window != 0 ? session.Window : AgentNative.FindAppWindow("antigravity", session.Cwd);
+            session.Status = AgentStatus.NeedsYou;
+            session.Since = DateTime.UtcNow;
+            session.Message = kind.Message;
+            session.Summary = kind.Message;
+
+            EnqueueApproval(new AgentApprovalRequest
+            {
+                RequestId = "toast-" + Guid.NewGuid().ToString("N")[..8],
+                Session = session,
+                Agent = "antigravity",
+                Project = session.Name,
+                Summary = kind.Message,
+                Window = session.Window,
+                CanRespond2Way = false,
+            }, playSound: true);
+            _st.Raise();
+        }
+        else if (kind.Kind == AntigravityToastKind.Done)
+        {
+            // Avoid double popup if hook Stop just fired for Antigravity.
+            if (session is { IsFallback: false, Status: AgentStatus.Done } && DateTime.UtcNow - session.Since < TimeSpan.FromSeconds(8))
+                return;
+
+            if (session is null)
+            {
+                session = new AgentSession("antigravity-gui") { Agent = "antigravity", IsFallback = true };
+                _st.Sessions.Add(session);
+            }
+            if (kind.Title.Length > 0) session.Title = kind.Title;
+            session.Window = session.Window != 0 ? session.Window : AgentNative.FindAppWindow("antigravity", session.Cwd);
+            CancelSessionApprovals(session.Id, "ask");
+            session.Status = AgentStatus.Done;
+            session.Message = "";
+            session.Summary = "";
+            session.Since = DateTime.UtcNow;
+            session.HasUnseenDone = true;
+            _ctx.Tabs.Invalidate();
+            if (_cfg.PopupDone) ShowDoneNotice(session, playSound: true);
+            EnsureForegroundHook();
+            _st.Raise();
+        }
+    }
+
+    void ApplyAntigravityDb(List<AntigravitySummary> summaries, nint window)
+    {
+        var changed = false;
+        foreach (var sum in summaries)
+        {
+            var s = _st.Sessions.Find(x => x.Id == sum.Id);
+            if (s is null)
+            {
+                // Import active Antigravity conversations (not old IDLE history) as hybrid fallback rows.
+                if (sum.Status is not (AgentStatus.Working or AgentStatus.NeedsYou)) continue;
+                s = new AgentSession(sum.Id) { Agent = "antigravity", IsFallback = true, Since = sum.ModifiedUtc };
+                _st.Sessions.Add(s);
+                changed = true;
+            }
+            if (sum.Title.Length > 0 && s.Title != sum.Title) { s.Title = sum.Title; changed = true; }
+            if (sum.Cwd.Length > 0 && s.Cwd != sum.Cwd) { s.Cwd = sum.Cwd; changed = true; }
+            if (window != 0 && s.Window == 0) { s.Window = window; changed = true; }
+
+            // Only advance status from DB fallback when no recent live hook owns this session.
+            var hookFresh = !s.IsFallback && DateTime.UtcNow - s.LastHookAtUtc < TimeSpan.FromSeconds(8);
+            if (hookFresh) continue;
+
+            var was = s.Status;
+            if (was != sum.Status)
+            {
+                s.Status = sum.Status;
+                s.Since = DateTime.UtcNow;
+                changed = true;
+                if (sum.Status == AgentStatus.NeedsYou)
+                {
+                    s.Message = "Antigravity cần bạn xác nhận";
+                    s.Summary = string.IsNullOrEmpty(sum.Title) ? "Cần xác nhận trong Antigravity" : sum.Title;
+                    EnqueueApproval(new AgentApprovalRequest
+                    {
+                        RequestId = "agydb-" + sum.Id,
+                        Session = s,
+                        Agent = "antigravity",
+                        Project = s.Name,
+                        Summary = s.Summary,
+                        Window = s.Window,
+                        CanRespond2Way = false,
+                    }, playSound: true);
+                }
+                else
+                {
+                    s.Message = "";
+                    s.Summary = "";
+                    CancelSessionApprovals(s.Id, "ask");
+                    if (was == AgentStatus.Working && sum.Status == AgentStatus.Done)
+                    {
+                        s.HasUnseenDone = true;
+                        _ctx.Tabs.Invalidate();
+                        if (_cfg.PopupDone) ShowDoneNotice(s, playSound: true);
+                        EnsureForegroundHook();
+                    }
+                }
+            }
+        }
+        if (changed) _st.Raise();
     }
 
     // ---------- alerts ----------
 
-    // "npm run dev &" outlives its shell, which ends before PostToolUse: note its processes while the shell still runs.
     void TrackTool(AgentEvent e)
     {
-        if (e.Tool is not ("Bash" or "PowerShell")) return;
+        if (e.Tool is not ("Bash" or "PowerShell" or "run_command")) return;
         if (e.Event == "PreToolUse") { _burstUntil = DateTime.UtcNow.AddSeconds(10); Later(200); }
         else if (e.Event == "PostToolUse") { _burstUntil = default; Walk(); }
     }
 
-    /// <summary>Widens the pill for a moment ("api: Needs you") and plays the sound, unless in game mode (Peek returns null) or a call.</summary>
+    void EndPeek()
+    {
+        _peek?.Dispose();
+        _peek = null;
+        _peekFor = null;
+    }
+
+    /// <summary>Widens the pill for a moment ("api: Needs you") and plays the sound, unless in game mode or a call.</summary>
     void Alert(AgentSession s, string what, string glyph, string brush, Sound? sound)
     {
         _peek?.Dispose();
@@ -470,16 +1204,12 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         if (_peek is not null && sound is not null && !_inCall) _ctx.Sounds.Play(sound);
     }
 
-    /// <summary>Answered in the terminal (or gone): the peek about it goes at once instead of lingering.</summary>
     void EndStalePeek()
     {
         if (_peekFor is not { } p || (p.Status == AgentStatus.NeedsYou && _st.Sessions.Contains(p))) return;
-        _peek?.Dispose();
-        _peek = null;
-        _peekFor = null;
+        EndPeek();
     }
 
-    /// <summary>Watches the microphone while any sound is on, so sounds stay quiet during calls.</summary>
     void ApplySounds()
     {
         if (_cfg.SoundNeedsYou || _cfg.SoundDone)
@@ -496,13 +1226,9 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         }
     }
 
-    /// <summary>
-    /// Every event means the transcript changed: read the new lines a few seconds later, so a burst of tool calls costs one read.
-    /// The first read of a long session parses its whole transcript once; later reads only what was appended.
-    /// </summary>
     void ReadUsage(AgentSession s)
     {
-        if (s.Agent != "claude" || s.Transcript.Length == 0) return;
+        if (_ctx is null || s.Agent != "claude" || s.Transcript.Length == 0) return;
         if (s.UsagePending) { s.UsageStale = true; return; }
         (s.UsagePending, s.UsageStale) = (true, false);
         var (path, reader) = (s.Transcript, s.Reader ??= new UsageReader());
@@ -530,12 +1256,9 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         });
     }
 
-    /// <summary>
-    /// Codex keeps the names of all its threads in one file, T3 Code the titles of its threads (Claude Code or Codex) in its database:
-    /// one read serves every row, a few seconds after an event. T3 Code wins, as that is the name the user sees there.
-    /// </summary>
     void ReadAppTitles()
     {
+        if (_ctx is null) return;
         if (_titlesPending) { _titlesStale = true; return; }
         (_titlesPending, _titlesStale) = (true, false);
         var reader = _codexTitles ??= new CodexTitles();
@@ -564,11 +1287,9 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
 
     static readonly TimeSpan UsageDelay = TimeSpan.FromSeconds(3);
 
-    /// <summary>"Claude needs your permission to use Bash" names the tool it waits on.</summary>
     [System.Text.RegularExpressions.GeneratedRegex(@"permission to use (\S+)$")]
     private static partial System.Text.RegularExpressions.Regex PermissionTool();
 
-    /// <summary>Drops every session of a process when it exits, for terminals closed without a SessionEnd.</summary>
     void Watch(int pid)
     {
         if (!_watched.Add(pid)) return;
@@ -576,7 +1297,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         {
             Process p;
             try { p = Process.GetProcessById(pid); }
-            catch (ArgumentException) { _ctx.Bus.Run(() => Ended(pid)); return; } // already gone
+            catch (ArgumentException) { _ctx.Bus.Run(() => Ended(pid)); return; }
             try
             {
                 p.EnableRaisingEvents = true;
@@ -585,7 +1306,6 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
             }
             catch (Exception ex)
             {
-                // An elevated agent cannot be watched from here: keep its rows, they still go on SessionEnd or Clear.
                 p.Dispose();
                 Log.Warn($"Cannot watch agent process {pid}", ex);
             }
@@ -595,10 +1315,15 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
     void Ended(int pid)
     {
         _watched.Remove(pid);
-        if (_st.Sessions.RemoveAll(s => s.Pid == pid && s.T3Thread is null) > 0) _st.Raise();
+        foreach (var s in _st.Sessions.Where(x => x.Pid == pid && x.T3Thread is null).ToList())
+            CancelSessionApprovals(s.Id, "ask");
+        if (_st.Sessions.RemoveAll(s => s.Pid == pid && s.T3Thread is null) > 0)
+        {
+            _ctx.Tabs.Invalidate();
+            _st.Raise();
+        }
         foreach (var s in _st.Sessions.Where(s => s.Pid == pid)) s.Pid = 0;
-        Walk(); // what it started now names a dead parent: find it before anything else exits
-
+        Walk();
     }
 
     void Seed()
@@ -606,9 +1331,9 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         var now = DateTime.UtcNow;
         _st.Sessions.AddRange(
         [
-            new("1") { Cwd = @"C:\code\api", Title = "Rate limit the login endpoint", Status = AgentStatus.NeedsYou, Message = "Claude needs your permission to use Bash", Since = now.AddMinutes(-1), Window = 1 },
+            new("1") { Cwd = @"C:\code\api", Title = "Rate limit the login endpoint", Status = AgentStatus.NeedsYou, Message = "Claude needs your permission to use Bash", Summary = "Bash: npm test -- --watch=false", Since = now.AddMinutes(-1), Window = 1 },
             new("2") { Cwd = @"C:\code\web", Title = "Dark mode for the settings page", Status = AgentStatus.Working, Since = now.AddMinutes(-6), Window = 1 },
-            new("3") { Cwd = @"C:\code\ledge", Status = AgentStatus.Done, Since = now.AddMinutes(-12), Window = 1 },
+            new("3") { Cwd = @"C:\code\ledge", Agent = "antigravity", Title = "Implement 2-way Glance cards", Status = AgentStatus.Done, Since = now.AddMinutes(-12), Window = 1 },
             new("4") { Cwd = @"C:\code\infra", Agent = "codex", T3Thread = "demo-t3", Title = "Upgrade the Terraform providers", Status = AgentStatus.Working, Since = now.AddMinutes(-3), Window = 1 },
         ]);
         var today = DateOnly.FromDateTime(DateTime.Now);
@@ -625,12 +1350,66 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware
         _seeded = _st.Sessions.ToDictionary(s => s, s => s.Status);
     }
 
-    /// <summary>Snapshot: every demo session's status mapped from its seeded one (the pill shows only some). Returns the undo.</summary>
-    Action Demo(Func<AgentStatus, AgentStatus> map)
+    /// <summary>Snapshot: every demo session's status mapped from its seeded one. Returns the undo.</summary>
+    Action Demo(Func<AgentStatus, AgentStatus> map, bool showApproval)
     {
         var before = _st.Sessions.ToDictionary(s => s, s => s.Status);
+        var prevApproval = _st.ActiveApproval;
+        var prevEnabled = _st.ApprovalButtonsEnabled;
+        var prevDone = _st.ActiveDone;
         foreach (var s in _st.Sessions) s.Status = map(_seeded.GetValueOrDefault(s, s.Status));
+
+        if (showApproval)
+        {
+            var demoSession = _st.Sessions.FirstOrDefault(s => s.Agent == "antigravity") ?? _st.Sessions[0];
+            _st.ActiveDone = null;
+            _st.ActiveApproval = new AgentApprovalRequest
+            {
+                RequestId = "demo-approval",
+                Session = demoSession,
+                Agent = "antigravity",
+                Project = "qnotch-main",
+                Summary = "run_command: dotnet build QNotch.sln -c Release",
+                CanRespond2Way = true,
+                IsTest = true,
+            };
+            _st.ApprovalButtonsEnabled = true;
+        }
+        else
+        {
+            _st.ActiveApproval = null;
+            _st.ActiveDone = null;
+        }
         _st.Raise();
-        return () => { foreach (var (s, status) in before) s.Status = status; _st.Raise(); };
+        return () =>
+        {
+            foreach (var (s, status) in before) s.Status = status;
+            _st.ActiveApproval = prevApproval;
+            _st.ApprovalButtonsEnabled = prevEnabled;
+            _st.ActiveDone = prevDone;
+            _st.Raise();
+        };
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        ReleaseForegroundHook();
+        _micWatch?.Dispose();
+        _micWatch = null;
+        _walkTimer?.Dispose();
+        _walkTimer = null;
+        _antigravityWatch?.Dispose();
+        _antigravityWatch = null;
+        _clock?.Stop();
+        _lockTimer?.Stop();
+        _doneTimer?.Stop();
+        lock (_pendingLock)
+        {
+            foreach (var p in _pendingHooks.Values)
+                p.Tcs.TrySetResult(new AgentDecisionReply("ask"));
+            _pendingHooks.Clear();
+        }
     }
 }

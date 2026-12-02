@@ -1,21 +1,124 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using QNotch.Theme;
 
 namespace QNotch.Modules.Notifications;
 
-/// <summary>Settings page: toast time, error behaviour, retention, the HTTP endpoint with its token, and per-app mute.</summary>
+/// <summary>Settings page: chat popups, toast time, error behaviour, retention, the HTTP endpoint with its token, and per-app mute.</summary>
 internal static class NotificationsSettingsSection
 {
     static readonly int[] ToastSeconds = [0, 4, 6, 10, 15, 30];
+    static readonly int[] ChatPopupSeconds = [3, 4, 5, 6, 8, 10];
     static readonly int[] RetentionDays = [1, 3, 7, 14, 30];
 
     public static FrameworkElement Create(NotificationsModule m, NotificationsState st)
     {
         var cfg = m.Config;
+        cfg.EnsureDefaultChatApps();
+
         var page = UiKit.Page("Notifications");
         page.Children.Add(UiKit.SettingsIntro("Choose when notifications can interrupt you. History and replies stay available when alerts are muted."));
+
+        // ----- chat message popups -----
+        var chatRows = new List<FrameworkElement>
+        {
+            UiKit.SettingsRow("Pop-up tin nhắn chat", "Hiển thị thẻ pop-up trên thanh Glance khi có tin nhắn từ các ứng dụng chat Windows.",
+                UiKit.Toggle(cfg.ChatPopupEnabled, on => { cfg.ChatPopupEnabled = on; m.SaveSettings(); })),
+            UiKit.SettingsRow("Chế độ riêng tư", "Ẩn nội dung tin nhắn trên pop-up, thay bằng \"Có tin nhắn mới\".",
+                UiKit.Toggle(cfg.ChatPrivacyMode, on => { cfg.ChatPrivacyMode = on; m.SaveSettings(); })),
+            UiKit.SettingsRow("Ẩn biểu ngữ thông báo gốc của Windows khi có tin nhắn", "Tự động làm ẩn biểu ngữ toast của Windows 10 trong 5 giây khi MyIsland bắt được tin nhắn (thông báo hệ thống khác vẫn giữ nguyên).",
+                UiKit.Toggle(cfg.SuppressWindowsChatBanner, on => { cfg.SuppressWindowsChatBanner = on; m.SaveSettings(); })),
+            UiKit.SettingsRow("Ẩn pop-up gốc của Zalo PC", "Tự động ẩn khung thông báo góc màn hình của Zalo PC khi MyIsland hiển thị pop-up tin nhắn.",
+                UiKit.Toggle(cfg.SuppressZaloNativePopup, on => { cfg.SuppressZaloNativePopup = on; m.SaveSettings(); })),
+            UiKit.SettingsRow("Hiển thị mọi thông báo Windows (bỏ lọc app)", "Bật để kiểm chứng luồng đọc wpndatabase.db với bất kỳ thông báo hệ thống nào.",
+                UiKit.Toggle(cfg.ShowAllWindowsNotifications, on => { cfg.ShowAllWindowsNotifications = on; m.SaveSettings(); })),
+            UiKit.SettingsRow("Thời gian tự ẩn pop-up", "Pop-up tự thu về thanh Glance sau khoảng thời gian này (tạm dừng khi rê chuột lên đảo).",
+                Choice(ChatPopupSeconds, cfg.ChatPopupSeconds, s => $"{s} giây", v => { cfg.ChatPopupSeconds = v; m.SaveSettings(); })),
+        };
+        var chatTest = new Button { Content = "Gửi tin nhắn thử nghiệm", Padding = new Thickness(14, 6, 14, 6) };
+        AutomationProperties.SetName(chatTest, "Gửi tin nhắn thử nghiệm");
+        chatTest.Click += (_, _) => m.SendChatTest();
+        chatRows.Add(UiKit.SettingsRow("Kiểm thử pop-up", "Hiển thị mẫu thẻ pop-up tin nhắn ngay trên thanh Glance/Notch.", chatTest));
+        page.Children.Add(UiKit.SettingsGroup(chatRows, "Pop-up tin nhắn Chat"));
+
+        // ----- allowed chat apps -----
+        var chatAppsHost = new StackPanel();
+        void RebuildChatApps()
+        {
+            chatAppsHost.Children.Clear();
+            var rows = new List<FrameworkElement>();
+            foreach (var rule in cfg.ChatApps)
+            {
+                var r = rule;
+                var toggle = UiKit.Toggle(r.Enabled, on => { r.Enabled = on; m.SaveSettings(); });
+                AutomationProperties.SetName(toggle, $"Enable {r.DisplayName}");
+                if (r.IsDefault)
+                {
+                    rows.Add(UiKit.SettingsRow(r.DisplayName, null, toggle));
+                }
+                else
+                {
+                    var remove = new Button
+                    {
+                        Style = (Style)Application.Current.FindResource("IconButton"),
+                        Content = NotifyIcons.Dismiss,
+                        ToolTip = $"Remove {r.DisplayName}",
+                        Margin = new Thickness(8, 0, 0, 0),
+                    };
+                    remove.Click += (_, _) =>
+                    {
+                        cfg.ChatApps.Remove(r);
+                        m.SaveSettings();
+                        RebuildChatApps();
+                    };
+                    var right = new StackPanel { Orientation = Orientation.Horizontal };
+                    right.Children.Add(toggle);
+                    right.Children.Add(remove);
+                    rows.Add(UiKit.SettingsRow(r.DisplayName, "Custom chat app", right));
+                }
+            }
+
+            var addBox = new TextBox { Width = 170, MaxLength = 40 };
+            AutomationProperties.SetName(addBox, "Custom chat app name");
+            var addBtn = new Button { Content = "Add app", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
+            AutomationProperties.SetName(addBtn, "Add chat app");
+            void TryAdd()
+            {
+                var name = addBox.Text.Trim();
+                if (name.Length == 0) return;
+                if (!cfg.ChatApps.Any(a => string.Equals(a.DisplayName, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var id = new string(name.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+                    if (id.Length == 0) id = Guid.NewGuid().ToString("N")[..8];
+                    cfg.ChatApps.Add(new ChatAppRule
+                    {
+                        Id = id,
+                        DisplayName = name,
+                        Enabled = true,
+                        IsDefault = false,
+                        AccentHex = "#5B9DFF",
+                        MatchTerms = [name],
+                    });
+                    m.SaveSettings();
+                    addBox.Text = "";
+                    RebuildChatApps();
+                }
+            }
+            addBtn.Click += (_, _) => TryAdd();
+            addBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) TryAdd(); };
+            var addControls = new StackPanel { Orientation = Orientation.Horizontal };
+            addControls.Children.Add(addBox);
+            addControls.Children.Add(addBtn);
+            rows.Add(UiKit.SettingsRow("Thêm ứng dụng khác", "Nhập tên ứng dụng (ví dụ: Slack, Viber, Signal) để bật pop-up.", addControls));
+
+            chatAppsHost.Children.Add(UiKit.SettingsGroup(rows, "Ứng dụng chat được phép"));
+        }
+        RebuildChatApps();
+        page.Children.Add(chatAppsHost);
+
+        // ----- general alerts -----
         var behavior = new List<FrameworkElement>();
         behavior.Add(UiKit.SettingsRow("Mute notifications", "Until you unmute, including after a restart. Saved on this PC.", NotificationMuteViews.Button(m, st)));
 
@@ -102,7 +205,7 @@ internal static class NotificationsSettingsSection
         foreach (var v in values) c.Items.Add(label(v));
         // A hand-edited value that is not in the list shows as the nearest choice until the user picks one.
         c.SelectedIndex = Array.IndexOf(values, values.MinBy(v => Math.Abs(v - current)));
-        c.SelectionChanged += (_, _) => {   if (c.SelectedIndex >= 0) set(values[c.SelectedIndex]); };
+        c.SelectionChanged += (_, _) => { if (c.SelectedIndex >= 0) set(values[c.SelectedIndex]); };
         return c;
     }
 

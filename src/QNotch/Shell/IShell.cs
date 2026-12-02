@@ -34,6 +34,15 @@ public interface IShell
     /// <summary>The panel is pinned open (Settings, General).</summary>
     bool IsPinned { get; }
 
+    /// <summary>True while Game mode is active (collapsed bar, alerts stay quiet).</summary>
+    bool IsGameMode { get; }
+
+    /// <summary>True while the pointer is hovering over the pill, panel or glance strip.</summary>
+    bool IsIslandHovered { get; }
+
+    /// <summary>Raised when the pointer enters or leaves the pill, panel or glance strip.</summary>
+    event Action<bool>? IslandHoverChanged;
+
     /// <summary>Keeps the panel open (no auto close on pointer leave or focus loss) until the returned handle is disposed.
     /// Use it around drag-out (DoDragDrop), file dialogs, menus and card drags.</summary>
     IDisposable HoldOpen();

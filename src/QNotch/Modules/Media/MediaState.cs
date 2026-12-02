@@ -16,8 +16,8 @@ public sealed partial class MediaState : ObservableObject
     [ObservableProperty] bool _hasSession;
     /// <summary>HasSession, playing and a title: what the glance strip and the game bar show. Kept in sync by the partials below.</summary>
     [ObservableProperty] bool _isNowPlaying;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText))] string _title = "";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText))] string _artist = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText), nameof(PillTitleText), nameof(GlanceBarText))] string _title = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText), nameof(ShowPillArtist), nameof(GlanceBarText))] string _artist = "";
     [ObservableProperty] ImageSource? _artwork;
     [ObservableProperty] bool _isPlaying;
     [ObservableProperty] TimeSpan _position;
@@ -43,14 +43,63 @@ public sealed partial class MediaState : ObservableObject
     [ObservableProperty] string _elapsedText = "0:00";
     [ObservableProperty] string _durationText = "0:00";
 
+    // Lyrics state (UI thread only).
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillArtist))]
+    bool _showLyricsInPill = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowGlanceBar), nameof(GlanceBarText))]
+    LyricsBarMode _lyricsBarMode = LyricsBarMode.OnlyWhenLyricsFound;
+    [ObservableProperty] bool _hasLyrics;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSyncedLyricLine), nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillArtist), nameof(ShowCompactLyrics), nameof(ShowLyricsFallback), nameof(ShowGlanceBar), nameof(GlanceBarText))]
+    bool _hasSyncedLyrics;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSyncedLyricLine), nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillArtist), nameof(ShowCompactLyrics), nameof(ShowGlanceBar), nameof(GlanceBarText))]
+    string _currentLyricLine = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNextLyricLine))]
+    string _nextLyricLine = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowLyricsFallback), nameof(ShowCompactLyrics))]
+    string _lyricsStatusText = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasLyricsSource))]
+    string _lyricsSourceText = "";
+    [ObservableProperty] bool _isLyricsLoading;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowCompactLyrics))]
+    bool _isFullLyricsOpen;
+    [ObservableProperty] int _currentLyricIndex = -1;
+
     public ObservableCollection<MediaSessionInfo> Sessions { get; } = new();
+    public ObservableCollection<LyricLineItem> LyricsLines { get; } = new();
 
     partial void OnHasSessionChanged(bool value) => UpdateNowPlaying();
     partial void OnIsPlayingChanged(bool value) => UpdateNowPlaying();
     partial void OnTitleChanged(string value) => UpdateNowPlaying();
-    void UpdateNowPlaying() => IsNowPlaying = HasSession && IsPlaying && Title.Length > 0;
+
+    void UpdateNowPlaying()
+    {
+        IsNowPlaying = HasSession && IsPlaying && Title.Length > 0;
+        OnPropertyChanged(nameof(HasSyncedLyricLine));
+        OnPropertyChanged(nameof(ShowPillLyrics));
+        OnPropertyChanged(nameof(PillTitleText));
+        OnPropertyChanged(nameof(ShowPillArtist));
+        OnPropertyChanged(nameof(ShowCompactLyrics));
+        OnPropertyChanged(nameof(ShowGlanceBar));
+        OnPropertyChanged(nameof(GlanceBarText));
+    }
 
     public string NowPlayingText => string.IsNullOrEmpty(Artist) ? Title : $"{Title}  ·  {Artist}";
+    public bool HasSyncedLyricLine => HasSession && IsPlaying && HasSyncedLyrics && CurrentLyricLine.Length > 0;
+    public bool HasNextLyricLine => NextLyricLine.Length > 0;
+    public bool ShowPillLyrics => ShowLyricsInPill && HasSyncedLyricLine;
+    public bool ShowPillArtist => !ShowPillLyrics && Artist.Length > 0;
+    public string PillTitleText => ShowPillLyrics ? CurrentLyricLine : Title;
+    public bool ShowGlanceBar => LyricsBarMode switch
+    {
+        LyricsBarMode.OnlyWhenLyricsFound => HasSyncedLyricLine,
+        LyricsBarMode.AlwaysWithFallback => IsNowPlaying || HasSyncedLyricLine,
+        LyricsBarMode.Off => false,
+        _ => false,
+    };
+    public string GlanceBarText => HasSyncedLyricLine ? CurrentLyricLine : NowPlayingText;
+    public bool ShowLyricsFallback => !HasSyncedLyrics && LyricsStatusText.Length > 0;
+    public bool HasLyricsSource => LyricsSourceText.Length > 0;
+    public bool ShowCompactLyrics => !IsFullLyricsOpen && (HasSyncedLyricLine || ShowLyricsFallback);
 
     public IRelayCommand PlayPauseCommand { get; }
     public IRelayCommand NextCommand { get; }
@@ -70,4 +119,5 @@ public sealed partial class MediaState : ObservableObject
 
     /// <summary>Seek to a fraction (0..1) of the duration.</summary>
     public void Seek(double fraction) => _controls.Seek(Duration * fraction);
+    public void SeekTo(TimeSpan position) => _controls.Seek(position);
 }

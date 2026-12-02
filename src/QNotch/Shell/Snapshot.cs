@@ -79,26 +79,44 @@ internal static partial class Snapshot
             try { render(Path.Combine(dir, name + ".png")); report.Add($"{name}: ok"); }
             catch (Exception ex) { Fail(name, Reason(ex)); Log.Warn($"Snapshot of {name} failed", ex); }
         }
-        void Notch(string path, double height) => Render.Save(w.RootElement, new Rect(0, 0, NotchWindow.WinW, height), path, Desk);
+        void Notch(string path, double height)
+        {
+            if (height < 160)
+            {
+                w.RootElement.UpdateLayout();
+                if (w.Glance.Visibility == Visibility.Visible)
+                    height = Math.Max(height, Math.Ceiling(w.GlanceTopOffset + w.Glance.ActualHeight + 12));
+            }
+            Render.Save(w.RootElement, new Rect(0, 0, NotchWindow.WinW, height), path, Desk);
+        }
 
         Hotkeys(dir, Fail);
         await Task.Delay(1800); // first stats sample, idle prebuild, AI app scan
 
-        // The collapsed pill: idle, then each module state on top of idle (pill-running, pill-capture, ...).
+        // The collapsed pill: idle, hover-expanded (Dynamic Island), then each module state on top of idle.
         var states = scene.Demos.Items.Select(d => d.State).Where(s => s != "idle").Distinct().ToList();
-        if (states.Select(s => "pill-" + s).Concat(["pill", "pill-peek"]).Any(Wants))
+        if (states.Select(s => "pill-" + s).Concat(["pill", "pill-hover", "pill-peek"]).Any(Wants))
         {
             var idle = Demo(scene.Demos, "idle");
             try
             {
                 await Task.Delay(400);
-                Shot("pill", p => Notch(p, 84));
+                Shot("pill", p => Notch(p, 92));
+                if (w.CurrentIslandStyle == IslandStyle.DynamicIsland)
+                {
+                    await View("pill-hover", async p =>
+                    {
+                        w.SetHoverExpanded(true, animate: false);
+                        try { await Task.Delay(350); Notch(p, 92); }
+                        finally { w.SetHoverExpanded(false, animate: false); }
+                    });
+                }
                 await View("pill-peek", async p =>
                 {
                     using (shell.Peek("\uE756", "api: Needs you", "WarningBrush"))
                     {
                         await Task.Delay(400);
-                        Notch(p, 84);
+                        Notch(p, 92);
                     }
                     await Task.Delay(400);
                 });
@@ -106,7 +124,7 @@ internal static partial class Snapshot
                     await View("pill-" + state, async p =>
                     {
                         var undo = Demo(scene.Demos, state);
-                        try { await Task.Delay(400); Notch(p, 84); }
+                        try { await Task.Delay(400); Notch(p, 92); }
                         finally { undo(); }
                     });
             }
@@ -126,13 +144,13 @@ internal static partial class Snapshot
                     shell.SelectTab(id);
                     await Task.Delay(350);
                     if (shell.ActiveTab != id) throw new InvalidOperationException($"the panel did not show the {id} tab");
-                    Notch(p, NotchWindow.PanelH + 8);
+                    Notch(p, NotchWindow.PanelH + w.SurfaceTopOffset + 8);
                 });
             await View("tab-home-edit", async p =>
             {
                 shell.SelectTab("home");
                 shell.IsEditMode = true;
-                try { await Task.Delay(400); Notch(p, NotchWindow.PanelH + 8); }
+                try { await Task.Delay(400); Notch(p, NotchWindow.PanelH + w.SurfaceTopOffset + 8); }
                 finally { shell.IsEditMode = false; }
             });
             // The drop screen for two demo files, with every registered source's targets.
@@ -140,7 +158,7 @@ internal static partial class Snapshot
             {
                 var demo = Path.Combine(Path.GetTempPath(), "MyIsland demo");
                 shell.ShowDropScreen([Path.Combine(demo, "holiday-photos.zip"), Path.Combine(demo, "trip-notes.pdf")]);
-                try { await Task.Delay(400); Notch(p, NotchWindow.PanelH + 8); }
+                try { await Task.Delay(400); Notch(p, NotchWindow.PanelH + w.SurfaceTopOffset + 8); }
                 finally { shell.HideDropScreen(); }
             });
             if (cards.Any(c => Wants(c.Name)))

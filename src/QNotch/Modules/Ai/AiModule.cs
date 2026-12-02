@@ -18,18 +18,23 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
     sealed record ProviderResult(string Id, UsageResult Result);
     sealed record RefreshDone(DateTime At);
     sealed record IconLoaded(string Id, ImageSource? Icon);
+    sealed record AntigravityChecked(AntigravityStatusInfo Info, AntigravityQuotaSnapshot? Quota);
 
     ModuleContext _ctx = null!;
     AiSettings _s = null!;
     readonly AiState St = new();
     IUsageProvider[] _providers = [];
+    readonly AntigravityQuotaProvider _antigravityQuota = new();
     readonly Dictionary<string, AiProviderItem> _items = new();
     readonly Dictionary<string, UsageResult> _results = new();
     string _claudeId = "claude";
     readonly Shell.Shortcut[] _keys = new Shell.Shortcut[AiSettings.SlotCount];
     bool _applying;
-    Timer? _startTimer, _usageTimer;
-    bool _refreshing, _refreshAgain, _scanning;
+    Timer? _startTimer, _usageTimer, _antigravityTimer;
+    bool _refreshing, _refreshAgain, _scanning, _antigravityRefreshing;
+    DateTime _lastAntigravityFetchUtc;
+    AntigravityQuotaSnapshot? _lastAntigravitySnapshot;
+    AntigravityStatusInfo _lastAntigravityInfo = new(false, false, false, 0);
 
     /// <summary>Raised (UI thread) when apps, slots or conflicts change, so an open settings section can rebuild.</summary>
     internal event Action? Changed;
@@ -55,6 +60,8 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
         _claudeId = shown.Id;
         foreach (var p in _providers) _items.TryAdd(Group(p), new AiProviderItem(Group(p), p.Name));
         _items["claude"] = new AiProviderItem("claude", claude[0].Name) { Accounts = accounts, Account = shown, AccountChanged = ShowClaudeAccount };
+        St.ClaudeProviderItem = _items["claude"];
+        St.CodexProviderItem = _items.GetValueOrDefault("codex");
         ApplyProviderSelection();
         UpdateAppFlags();
         St.AppsEmptyText = "Looking for AI apps...";
@@ -80,26 +87,188 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
         ctx.Bus.Subscribe<ProviderResult>(OnProviderResult);
         ctx.Bus.Subscribe<RefreshDone>(OnRefreshDone);
         ctx.Bus.Subscribe<IconLoaded>(e => St.Apps.FirstOrDefault(a => a.Id == e.Id)?.Icon = e.Icon);
+        ctx.Bus.Subscribe<AntigravityChecked>(e => ApplyAntigravityState(e.Info, e.Quota));
 
-        // Both start after the shell is up and idle; nothing runs on a steady cadence except the usage timer.
+        // Both start after the shell is up and idle; nothing runs on a steady cadence except the usage timers.
         _startTimer = new Timer(_ => ctx.Bus.Run(Rescan), null, 1500, Timeout.Infinite);
         if (ctx.Settings.ReadOnly) { DemoUsage(); return; } // snapshot run: sample readings, no credentials, no requests
         _usageTimer = new Timer(_ => ctx.Bus.Run(RefreshUsage), null, 4000, Timeout.Infinite);
+        _antigravityTimer = new Timer(_ => ctx.Bus.Run(RefreshAntigravityQuota), null, 2200, Timeout.Infinite);
     }
 
     void DemoUsage()
     {
         var now = DateTime.Now;
+        var nowUtc = DateTime.UtcNow;
         OnProviderResult(new(_claudeId, UsageResult.Ok([new("5-hour", 42, now.AddHours(2.4)), new("Weekly", 18, now.AddDays(3.2))], "Max", now)));
         OnProviderResult(new("codex", UsageResult.Ok([new("5-hour", 12, now.AddHours(4.1)), new("Weekly", 31, now.AddDays(5.5))], "Plus", now)));
+        var demoQuota = new AntigravityQuotaSnapshot(
+            nowUtc,
+            "Pro",
+            new AntigravityPromptCredits(450, 500, 10, 90),
+            [
+                new AntigravityModelQuota("Gemini 4 Hydrogen (High)", "MODEL_PLACEHOLDER_M525", 0.32, 68, 32, nowUtc.AddMinutes(38), false),
+                new AntigravityModelQuota("Gemini 3.8 Flash (High)", "MODEL_PLACEHOLDER_M318", 0.76, 24, 76, nowUtc.AddMinutes(38), false),
+                new AntigravityModelQuota("Claude Sonnet 4.6 (Thinking)", "MODEL_PLACEHOLDER_M35", 0.0, 100, 0, nowUtc.AddDays(2), true),
+                new AntigravityModelQuota("GPT-OSS 120B (Medium)", "MODEL_OPENAI_GPT_OSS_120B_MEDIUM", 0.85, 15, 85, nowUtc.AddDays(2), false),
+            ]);
+        ApplyAntigravityState(new(Installed: true, Running: true, HooksConnected: true, ActiveSessions: 1), demoQuota);
         OnRefreshDone(new(now));
     }
 
-    /// <summary>Panel opened: relative "resets in" texts are recomputed (cheap, set-if-changed).</summary>
+    void RefreshAntigravityQuota()
+    {
+        if (_ctx.Settings.ReadOnly) return;
+        if (_antigravityRefreshing) return;
+        _antigravityRefreshing = true;
+        _antigravityTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+
+        var cachedFallback = _lastAntigravitySnapshot ?? AntigravityQuotaProvider.LoadCache();
+        if (_lastAntigravitySnapshot is null && cachedFallback is not null)
+            _lastAntigravitySnapshot = cachedFallback;
+
+        Task.Run(async () =>
+        {
+            AntigravityStatusInfo info;
+            try { info = AntigravityLocalStatus.Read(); }
+            catch { info = new AntigravityStatusInfo(false, false, false, 0); }
+
+            AntigravityQuotaSnapshot? live = null;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                live = await _antigravityQuota.FetchAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) { Log.Warn("Checking Antigravity quota failed", ex); }
+
+            _ctx.Bus.Run(() =>
+            {
+                _antigravityRefreshing = false;
+                _lastAntigravityFetchUtc = DateTime.UtcNow;
+                if (live is not null) _lastAntigravitySnapshot = live;
+                var shown = live ?? (_lastAntigravitySnapshot is { } s ? s with { IsFromCache = true } : null);
+                ApplyAntigravityState(info, shown);
+                ArmAntigravityTimer();
+            });
+        });
+    }
+
+    void ArmAntigravityTimer()
+    {
+        if (_antigravityTimer is null || _antigravityRefreshing || _ctx.Settings.ReadOnly) return;
+        var seconds = Math.Max(30, _s.AntigravityRefreshSeconds);
+        _antigravityTimer.Change(TimeSpan.FromSeconds(seconds), Timeout.InfiniteTimeSpan);
+    }
+
+    void ApplyAntigravityState(AntigravityStatusInfo info, AntigravityQuotaSnapshot? quota)
+    {
+        _lastAntigravityInfo = info;
+        if (quota is not null) _lastAntigravitySnapshot = quota;
+        var prevLabels = St.AntigravityModels.Select(x => x.FullLabel).ToList();
+
+        St.HasAntigravityStatus = info.Installed || info.Running || info.HooksConnected || quota is not null;
+        St.AntigravityRunning = info.Running;
+        St.AntigravityBadgeText = info.Running
+            ? "Đang chạy"
+            : quota is { IsFromCache: true }
+                ? "Cache"
+                : info.HooksConnected ? "Đã kết nối" : "Chờ";
+
+        var plan = quota?.PlanName ?? "";
+        var badgeTip = new List<string>
+        {
+            info.Running
+                ? "Trạng thái: Antigravity đang chạy"
+                : quota is { IsFromCache: true }
+                    ? "Trạng thái: Antigravity đang đóng (hiển thị cache)"
+                    : info.Installed
+                        ? "Trạng thái: Antigravity đã cài đặt"
+                        : "Trạng thái: Đang chờ dữ liệu"
+        };
+        if (plan.Length > 0) badgeTip.Add($"Plan: {plan}");
+        if (quota?.PromptCredits is { } cr)
+            badgeTip.Add($"Credits: {(int)Math.Round(cr.Available):N0} / {(int)Math.Round(cr.Monthly):N0} ({(int)Math.Round(cr.RemainingPercent)}% left)");
+        badgeTip.Add(info.HooksConnected
+            ? (info.ActiveSessions > 0 ? $"Hook: Đã kết nối ({info.ActiveSessions} phiên đang chạy)" : "Hook: Đã kết nối")
+            : "Hook: Chưa kết nối");
+        St.AntigravityBadgeTooltip = string.Join("\n", badgeTip);
+
+        if (quota is not null && (quota.Models.Count > 0 || quota.PromptCredits is not null))
+        {
+            St.HasAntigravityQuota = true;
+            St.NoAntigravityQuota = false;
+            St.AntigravityIsCached = quota.IsFromCache;
+            St.AntigravityPlan = plan;
+            St.HasAntigravityPlan = plan.Length > 0;
+            St.AntigravityUpdatedText = "Updated " + AiFormat.When(quota.TimestampUtc.ToLocalTime());
+
+            St.AntigravityModels.Clear();
+            foreach (var m in quota.Models.Where(x => x.UsedPercent.HasValue && !x.IsDisabled))
+            {
+                var item = new AiWindowItem();
+                item.Set(new UsageWindow(AntigravityQuotaSnapshot.FormatShortLabel(m.Label), m.UsedPercent!.Value, m.ResetTimeUtc?.ToLocalTime(), m.ModelId), m.Label);
+                St.AntigravityModels.Add(item);
+            }
+
+            St.AntigravityWindows.Clear();
+            var (line1, line2) = quota.PickDisplayPair(_s.AntigravityLine1, _s.AntigravityLine2, DateTime.UtcNow);
+            void AddDisplayLine(AntigravityModelQuota? m)
+            {
+                if (m is not { UsedPercent: { } used }) return;
+                var wItem = new AiWindowItem();
+                wItem.Set(new UsageWindow(AntigravityQuotaSnapshot.FormatShortLabel(m.Label), used, m.ResetTimeUtc?.ToLocalTime(), m.ModelId), m.Label);
+                St.AntigravityWindows.Add(wItem);
+            }
+            AddDisplayLine(line1);
+            AddDisplayLine(line2);
+
+            if (St.AntigravityWindows.Count == 0 && quota.PromptCredits is { } pc)
+            {
+                var pcItem = new AiWindowItem();
+                pcItem.Set(new UsageWindow("Prompt credits", pc.UsedPercent, null, "prompt_credits"));
+                pcItem.ResetText = $"{(int)Math.Round(pc.Available):N0} / {(int)Math.Round(pc.Monthly):N0}";
+                pcItem.ResetTip = pcItem.ResetText;
+                St.AntigravityWindows.Add(pcItem);
+            }
+
+            var tipLines = new List<string>(badgeTip);
+            foreach (var w in St.AntigravityModels)
+            {
+                var reset = w.ResetText.Length > 0 ? $" · {w.ResetText}" : "";
+                tipLines.Add($"• {w.FullLabel}: {w.UsedText} used ({w.LeftText}){reset}");
+            }
+            St.AntigravityTooltip = string.Join("\n", tipLines);
+        }
+        else
+        {
+            St.HasAntigravityQuota = false;
+            St.NoAntigravityQuota = true;
+            St.AntigravityIsCached = false;
+            St.AntigravityPlan = "";
+            St.HasAntigravityPlan = false;
+            St.AntigravityUpdatedText = "";
+            St.AntigravityModels.Clear();
+            St.AntigravityWindows.Clear();
+            St.AntigravityWaitTitle = info.Running ? "Đang dò language server..." : "Chưa có dữ liệu quota";
+            St.AntigravityWaitDetail = info.Running
+                ? "Đang kết nối cục bộ tới Antigravity để đọc quota."
+                : "Mở Google Antigravity để đọc quota thực (tự lưu cache cục bộ).";
+            St.AntigravityTooltip = St.AntigravityWaitDetail;
+        }
+
+        if (!prevLabels.SequenceEqual(St.AntigravityModels.Select(x => x.FullLabel)))
+            Changed?.Invoke();
+    }
+
+    /// <summary>Panel opened: relative "resets in" texts and local Antigravity status are refreshed.</summary>
     public void SetCadence(Cadence cadence)
     {
         if (cadence != Cadence.Fast) return;
         foreach (var i in _items.Values) i.RefreshTexts();
+        foreach (var w in St.AntigravityModels) w.RefreshReset();
+        foreach (var w in St.AntigravityWindows) w.RefreshReset();
+        if (!_ctx.Settings.ReadOnly && DateTime.UtcNow - _lastAntigravityFetchUtc >= TimeSpan.FromSeconds(30))
+            RefreshAntigravityQuota();
     }
 
     // ---------- settings API (UI thread) ----------
@@ -127,6 +296,51 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
     {
         get => _s.RefreshMinutes;
         set { _s.RefreshMinutes = value; Save(); ArmUsageTimer(); }
+    }
+
+    internal int AntigravityRefreshSeconds
+    {
+        get => _s.AntigravityRefreshSeconds;
+        set { _s.AntigravityRefreshSeconds = Math.Max(30, value); Save(); ArmAntigravityTimer(); }
+    }
+
+    internal string AntigravityLine1
+    {
+        get => _s.AntigravityLine1;
+        set
+        {
+            var v = value ?? "";
+            if (_s.AntigravityLine1 == v) return;
+            _s.AntigravityLine1 = v;
+            Save();
+            if (_lastAntigravitySnapshot is not null) ApplyAntigravityState(_lastAntigravityInfo, _lastAntigravitySnapshot);
+        }
+    }
+
+    internal string AntigravityLine2
+    {
+        get => _s.AntigravityLine2;
+        set
+        {
+            var v = value ?? "";
+            if (_s.AntigravityLine2 == v) return;
+            _s.AntigravityLine2 = v;
+            Save();
+            if (_lastAntigravitySnapshot is not null) ApplyAntigravityState(_lastAntigravityInfo, _lastAntigravitySnapshot);
+        }
+    }
+
+    internal IReadOnlyList<string> AntigravityModelChoices
+    {
+        get
+        {
+            if (St.AntigravityModels.Count > 0)
+                return [.. St.AntigravityModels.Select(x => x.FullLabel)];
+            var snap = _lastAntigravitySnapshot ?? (_ctx.Settings.ReadOnly ? null : AntigravityQuotaProvider.LoadCache());
+            if (snap is null) return [];
+            var active = snap.Models.Where(m => m.UsedPercent.HasValue && !m.IsDisabled).Select(m => m.Label).ToList();
+            return active.Count > 0 ? active : [.. snap.Models.Where(m => m.UsedPercent.HasValue).Select(m => m.Label)];
+        }
     }
 
     internal void SetProviderEnabled(string id, bool on)
@@ -190,6 +404,7 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
         if (!St.HasApps) St.AppsEmptyText = "Looking for AI apps...";
         Changed?.Invoke();
         AppDetector.ScanAsync(_s.Custom.ToList()).ContinueWith(t => _ctx.Bus.Post(new AppsScanned(t.Result)));
+        if (!_ctx.Settings.ReadOnly) RefreshAntigravityQuota();
     }
 
     void OnScanned(AppsScanned e)
@@ -301,6 +516,8 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
     {
         St.Providers.Clear();
         foreach (var id in _providers.Select(Group).Distinct()) if (_s.IsEnabled(id)) St.Providers.Add(_items[id]);
+        St.ClaudeEnabled = _s.IsEnabled("claude");
+        St.CodexEnabled = _s.IsEnabled("codex");
         St.HasProviders = St.Providers.Count > 0;
         St.NoProviders = !St.HasProviders;
         if (!St.HasProviders) St.LastUpdatedText = "";
@@ -309,6 +526,7 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
     void RefreshUsage()
     {
         if (_ctx.Settings.ReadOnly) { DemoUsage(); return; }
+        RefreshAntigravityQuota();
         var enabled = _providers.Where(p => _s.IsEnabled(Group(p))).ToList();
         if (enabled.Count == 0) { ArmUsageTimer(); return; }
         if (_refreshing) { _refreshAgain = true; return; }

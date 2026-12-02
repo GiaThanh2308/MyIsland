@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 using QNotch.Shell;
 
@@ -14,7 +15,7 @@ public partial class AiTab : UserControl
         InitializeComponent();
     }
 
-    // The dropdown is its own window: keep the panel open while the pointer is over it.
-    void OnAccountsOpened(object sender, EventArgs e) => _hold ??= _shell.HoldOpen();
-    void OnAccountsClosed(object sender, EventArgs e) { _hold?.Dispose(); _hold = null; }
+    // Popups are their own window: keep the panel open while the pointer is over them.
+    void OnPopupOpened(object? sender, EventArgs e) => _hold ??= _shell.HoldOpen();
+    void OnPopupClosed(object? sender, EventArgs e) { _hold?.Dispose(); _hold = null; }
 }

@@ -9,20 +9,37 @@
         TextOptions.TextFormattingMode="Ideal" Typography.NumeralAlignment="Tabular">
     <Grid x:Name="Root">
         <!-- Background shape: the ONLY thing animated per frame (size and corner radius). Hover and file-drag events come from here. -->
-        <Border x:Name="Surface" AutomationProperties.AutomationId="pill" VerticalAlignment="Top" HorizontalAlignment="Center" Width="420" Height="38" AllowDrop="True"
+        <Border x:Name="Surface" AutomationProperties.AutomationId="pill" VerticalAlignment="Top" HorizontalAlignment="Center" Width="260" Height="38" Margin="0,8,0,0" AllowDrop="True"
                 Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource StrokeBrush}"
-                BorderThickness="1,0,1,1" CornerRadius="0,0,16,16" ClipToBounds="True" RenderTransformOrigin="0.5,0">
+                BorderThickness="1" CornerRadius="22" ClipToBounds="True" RenderTransformOrigin="0.5,0">
             <!-- Squash stretches the pill while it is flung sideways (NotchNudge); Shift moves it inside the window. -->
             <Border.RenderTransform>
                 <TransformGroup><ScaleTransform x:Name="SurfaceSquash"/><TranslateTransform x:Name="SurfaceShift"/></TransformGroup>
             </Border.RenderTransform>
             <Grid>
                 <!-- Collapsed pill content -->
-                <Grid x:Name="PillLayer" Height="38" MinWidth="96" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <!-- Filled by the shell from the registered PillLeft and PillRight segments (ShellController.BuildPill). -->
-                    <StackPanel x:Name="PillStrip" Orientation="Horizontal" Margin="16,0,18,1" VerticalAlignment="Center"/>
+                <Grid x:Name="PillLayer" Height="38" MinWidth="96" HorizontalAlignment="Stretch" VerticalAlignment="Top">
+                    <!-- Full pill segments (Notch mode or Dynamic Island HoverExpanded) -->
+                    <StackPanel x:Name="PillStrip" Orientation="Horizontal" Margin="16,0,18,1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <!-- Compact Dynamic Island pill: left equalizer+title (or minimal indicator) and right HH:mm clock -->
+                    <Grid x:Name="CompactPillStrip" Margin="16,0,16,0" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Left">
+                            <StackPanel x:Name="CompactLeftHost" Orientation="Horizontal" VerticalAlignment="Center"/>
+                            <StackPanel x:Name="CompactFallbackLeft" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,7,0" Fill="{DynamicResource AccentBrush}"/>
+                                <TextBlock Text="MyIsland" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                        <Border Grid.Column="1" Width="16"/>
+                        <StackPanel x:Name="CompactRightHost" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                    </Grid>
                     <!-- Peek (IShell.Peek): one line in place of the segments for a few seconds, wider than the pill usually is -->
-                    <Border x:Name="PeekStrip" Margin="20,0,22,1" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Border x:Name="PeekStrip" Margin="20,0,22,1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                             <TextBlock x:Name="PeekGlyph" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0"/>
                             <TextBlock x:Name="PeekText" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="320" TextTrimming="CharacterEllipsis"/>
@@ -78,8 +95,8 @@
             </Grid>
         </Border>
 
-        <!-- Glance strip: one line under the collapsed pill, filled from the Glance segments -->
-        <Border x:Name="Glance" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,44,0,0" Height="24" CornerRadius="12" Padding="10,0,12,0"
+        <!-- Glance strip: slim strip under the collapsed pill, expands smoothly for multi-line popups -->
+        <Border x:Name="Glance" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,52,0,0" MinHeight="24" CornerRadius="12" Padding="10,0,12,0"
                 Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1"
                 Visibility="{Binding ShowGlance, Converter={StaticResource BoolToVis}}">
             <Border.RenderTransform><TranslateTransform x:Name="GlanceShift"/></Border.RenderTransform>

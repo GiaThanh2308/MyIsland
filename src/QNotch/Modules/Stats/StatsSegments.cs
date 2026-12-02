@@ -21,6 +21,8 @@ internal static class StatsSegments
         return p;
     }
 
+    public static FrameworkElement CompactClock(StatsState st) => Clock(st, 13, 36);
+
     // ---------- game bar: one element per segment (the shell sets margins and inherits the bar font size) ----------
 
     public static FrameworkElement GameCpu(StatsState st) => Pair("CPU", st, nameof(StatsState.CpuText), 44);

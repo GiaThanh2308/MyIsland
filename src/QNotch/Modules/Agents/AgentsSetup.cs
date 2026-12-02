@@ -6,19 +6,21 @@ using QNotch.Theme;
 namespace QNotch.Modules.Agents;
 
 /// <summary>
-/// The Agents row of the welcome tour's Connect step: Connect Claude Code and Connect Codex for each installed agent, with the same hook
-/// file changes, backup and messages as Settings, Agents. Hooks need no running module: they call this exe. No row without an installed agent.
+/// The Agents row of the welcome tour's Connect step: Connect Claude Code, Connect Codex, and Connect Antigravity for each installed
+/// agent, with the same hook file changes, backup and messages as Settings, Agents. Hooks need no running module: they call this exe.
 /// </summary>
 internal static class AgentsSetup
 {
     public static SetupRow? Create(SetupContext ctx)
     {
-        // Installed: the config folder exists. A snapshot shows the default Claude Code folder and Codex either way.
+        // Installed: the config folder or app exists. A snapshot shows the default Claude Code, Codex, and Antigravity buttons.
         var hooks = (ctx.Demo ? ClaudeHooks.Discover().Take(1) : ClaudeHooks.Discover().Where(h => Directory.Exists(h.Dir)))
-            .Append<HookFile?>(CodexHooks.Find(always: ctx.Demo)).OfType<HookFile>().ToList();
+            .Append<HookFile?>(CodexHooks.Find(always: ctx.Demo))
+            .Concat(AntigravityHooks.Discover(always: ctx.Demo))
+            .OfType<HookFile>()
+            .ToList();
         if (hooks.Count == 0) return null;
-        if (ctx.Demo) foreach (var h in hooks) h.Demo = h is CodexHooks ? HookStatus.NotInstalled : HookStatus.Connected; // never reads the files
-        // The module does not exist yet (the tour runs first): the seen state is the one saved in agents.json. The demo's Claude Code is receiving.
+        if (ctx.Demo) foreach (var h in hooks) h.Demo = h is ClaudeHooks ? HookStatus.Connected : HookStatus.NotInstalled;
         var config = ctx.Settings.Get<AgentsConfig>(AgentsModule.TabId);
         bool Seen(HookFile h) => ctx.Demo ? h is ClaudeHooks : config.Seen.Contains(h.Kind);
 
@@ -29,7 +31,7 @@ internal static class AgentsSetup
             status.SetResourceReference(TextBlock.ForegroundProperty, brush);
         }
 
-        // Up to two agents fit on the right; more (several Claude Code accounts) wrap under the row.
+        // Up to two agents fit on the right; three or more wrap neatly under the row.
         var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
         FrameworkElement action = hooks.Count <= 2 ? buttons : new FrameworkElement();
         FrameworkElement? detail = hooks.Count <= 2 ? null : buttons;
@@ -50,7 +52,7 @@ internal static class AgentsSetup
             else if (connected.Count == hooks.Count) Status(AgentsStatus.Receiving, "SuccessBrush");
             else if (connected.Count > 0) Status($"{string.Join(", ", connected.Select(h => h.Title))} connected. Receiving events.", "SuccessBrush");
             else if (states.Any(s => s.Item2.Status == HookStatus.OtherCopy)) Status("Connected to another copy of MyIsland", "WarningBrush");
-            else Status("Not connected. Adds hooks to the agent's settings and keeps a backup.", "TextTertiaryBrush");
+            else Status("Not connected. Adds hooks to the agent's settings and keeps a .bak backup.", "TextTertiaryBrush");
         }
 
         foreach (var h in hooks)
@@ -96,7 +98,6 @@ internal static class AgentsSetup
                 catch (Exception ex) { error = ex.Message; Core.Log.Warn($"Changing {hook.Title} hooks failed", ex); }
                 Sync();
                 if (error is not null) { lastHint = ""; Status($"Could not change {hook.FileName}: {error}", "DangerBrush"); button.IsEnabled = true; return; }
-                // Same message as Settings, Agents: the hooks are added, and no event has arrived yet.
                 if (config.MarkSeen(hook.Kind, false)) ctx.Settings.Save(AgentsModule.TabId, config);
                 lastHint = AgentsStatus.Waiting([hook.Kind]);
                 Status(lastHint, "WarningBrush");

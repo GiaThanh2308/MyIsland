@@ -9,6 +9,7 @@ namespace QNotch.Modules.Ai;
 internal static class AiSettingsSection
 {
     static readonly int[] Intervals = [5, 10, 15, 30, 60];
+    static readonly int[] AntigravityIntervals = [30, 60, 120, 300];
 
     public static FrameworkElement Create(AiModule m, ModuleContext ctx)
     {
@@ -40,6 +41,17 @@ internal static class AiSettingsSection
         interval.SelectedIndex = Math.Max(0, Array.IndexOf(Intervals, m.RefreshMinutes));
         interval.SelectionChanged += (_, _) => { if (interval.SelectedIndex >= 0) m.RefreshMinutes = Intervals[interval.SelectedIndex]; };
         page.Children.Add(UiKit.Row("Refresh every", "How often usage is read in the background.", interval));
+
+        var agyInterval = new ComboBox { Width = 140 };
+        foreach (var sec in AntigravityIntervals) agyInterval.Items.Add($"{sec} seconds");
+        agyInterval.SelectedIndex = Array.IndexOf(AntigravityIntervals, AntigravityIntervals.MinBy(v => Math.Abs(v - m.AntigravityRefreshSeconds)));
+        agyInterval.SelectionChanged += (_, _) => { if (agyInterval.SelectedIndex >= 0) m.AntigravityRefreshSeconds = AntigravityIntervals[agyInterval.SelectedIndex]; };
+        page.Children.Add(UiKit.Row("Antigravity refresh", "Local language server quota poll interval (minimum 30 seconds, default 120 seconds).", agyInterval));
+
+        var agyLine1 = new ComboBox { Width = 220 };
+        var agyLine2 = new ComboBox { Width = 220 };
+        page.Children.Add(UiKit.Row("Antigravity line 1", "Primary quota bar on the Google Antigravity card (default: Auto, Hydrogen 4 Weekly).", agyLine1));
+        page.Children.Add(UiKit.Row("Antigravity line 2", "Secondary quota bar on the Google Antigravity card (default: Auto, Hydrogen 4 5h or next model).", agyLine2));
 
         var refresh = new Button { Content = "Refresh now", Padding = new Thickness(14, 6, 14, 6) };
         refresh.Click += (_, _) => {  st.RefreshCommand?.Execute(null); };
@@ -75,10 +87,37 @@ internal static class AiSettingsSection
         page.Children.Add(UiKit.Row("AI apps", "Checks the registry, Start menu, known folders and Store packages for ChatGPT, Claude, Cursor, Codex and Antigravity.", scanRow));
 
         bool building = false;
+        void PopulateAntigravityPicker(ComboBox box, string autoLabel, string currentValue, IReadOnlyList<string> choices)
+        {
+            box.Items.Clear();
+            box.Items.Add(autoLabel);
+            foreach (var c in choices) box.Items.Add(c);
+            if (!string.IsNullOrWhiteSpace(currentValue) && !choices.Any(c => c.Equals(currentValue, StringComparison.OrdinalIgnoreCase)))
+                box.Items.Add(currentValue);
+            var idx = string.IsNullOrWhiteSpace(currentValue)
+                ? 0
+                : Enumerable.Range(1, box.Items.Count - 1).FirstOrDefault(i => string.Equals(box.Items[i] as string, currentValue, StringComparison.OrdinalIgnoreCase), 0);
+            box.SelectedIndex = idx;
+        }
+
+        agyLine1.SelectionChanged += (_, _) =>
+        {
+            if (building || agyLine1.SelectedIndex < 0) return;
+            m.AntigravityLine1 = agyLine1.SelectedIndex == 0 ? "" : (agyLine1.SelectedItem as string ?? "");
+        };
+        agyLine2.SelectionChanged += (_, _) =>
+        {
+            if (building || agyLine2.SelectedIndex < 0) return;
+            m.AntigravityLine2 = agyLine2.SelectedIndex == 0 ? "" : (agyLine2.SelectedItem as string ?? "");
+        };
+
         void Rebuild()
         {
             building = true;
             status.Text = st.IsScanning ? "Scanning..." : $"{st.Apps.Count} found";
+            var agyChoices = m.AntigravityModelChoices;
+            PopulateAntigravityPicker(agyLine1, "Auto (Hydrogen 4 - Tuần)", m.AntigravityLine1, agyChoices);
+            PopulateAntigravityPicker(agyLine2, "Auto (Hydrogen 4 - 5h)", m.AntigravityLine2, agyChoices);
 
             slots.Children.Clear();
             for (var i = 0; i < AiSettings.SlotCount; i++)

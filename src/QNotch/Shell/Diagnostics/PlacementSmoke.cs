@@ -20,13 +20,14 @@ internal sealed partial class SmokeTest
                     await Task.Delay(250);
                     var top = W.Surface.PointToScreen(new Point(0, 0));
                     var right = W.Surface.PointToScreen(new Point(W.Surface.ActualWidth, 0));
-                    if (Math.Abs(top.Y - monitor.Bounds.Top) > 1) return $"display {i} offset {offset}: pill detached from full monitor top";
+                    var expectedTopPx = W.SurfaceTopOffset * monitor.Scale;
+                    if (Math.Abs((top.Y - monitor.Bounds.Top) - expectedTopPx) > 1.5) return $"display {i} offset {offset}: pill detached from expected top";
                     if (top.X < monitor.Bounds.Left - 1 || right.X > monitor.Bounds.Right + 1) return $"display {i}: nudged pill outside monitor";
                     S.OpenPanel();
                     await Task.Delay(300);
                     var panel = W.Surface.PointToScreen(new Point(0, 0));
                     var panelRight = W.Surface.PointToScreen(new Point(W.Surface.ActualWidth, 0));
-                    if (Math.Abs(panel.Y - monitor.Bounds.Top) > 1 || panel.X < monitor.Bounds.Left - 1 || panelRight.X > monitor.Bounds.Right + 1)
+                    if (Math.Abs((panel.Y - monitor.Bounds.Top) - expectedTopPx) > 1.5 || panel.X < monitor.Bounds.Left - 1 || panelRight.X > monitor.Bounds.Right + 1)
                         return $"display {i}: nudged panel detached or outside monitor";
                 }
                 Log($"display {i}: bounds ({monitor.Bounds.Left},{monitor.Bounds.Top}) {monitor.Bounds.Width}x{monitor.Bounds.Height}, scale {monitor.Scale}; full-top attachment and +/-10000 DIP nudge clamping passed collapsed/expanded");

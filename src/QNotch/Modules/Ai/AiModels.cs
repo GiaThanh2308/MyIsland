@@ -54,7 +54,7 @@ public sealed partial class AiAppItem : ObservableObject
 
     public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
     public string Tooltip => Name
-        + (Hotkey.Length > 0 ? $"\n{Hotkey}" + (HotkeyConflict ? " (already in use)" : "") : "")
+        + (Hotkey.Length > 0 ? $" ({Hotkey}" + (HotkeyConflict ? ", already in use" : "") + ")" : "")
         + (Error.Length > 0 ? "\n" + Error : "");
 
     partial void OnNameChanged(string value) { OnPropertyChanged(nameof(Initial)); OnPropertyChanged(nameof(Tooltip)); }
@@ -66,17 +66,21 @@ public sealed partial class AiAppItem : ObservableObject
 public sealed partial class AiWindowItem : ObservableObject
 {
     DateTime? _resetsAt;
+    string? _detailLabel;
 
     [ObservableProperty] private string _label = "";
+    [ObservableProperty] private string _fullLabel = "";
     [ObservableProperty] private double _usedPercent;
     [ObservableProperty] private string _usedText = "";
     [ObservableProperty] private string _leftText = "";
     [ObservableProperty] private string _resetText = "";
     [ObservableProperty] private string _resetTip = "";
 
-    public void Set(UsageWindow w)
+    public void Set(UsageWindow w, string? fullLabel = null)
     {
         Label = w.Label;
+        FullLabel = string.IsNullOrWhiteSpace(fullLabel) ? w.Label : fullLabel;
+        _detailLabel = string.IsNullOrWhiteSpace(fullLabel) || fullLabel == w.Label ? null : fullLabel;
         UsedPercent = w.UsedPercent;
         UsedText = $"{(int)Math.Round(w.UsedPercent)}%";
         LeftText = $"{(int)Math.Round(100 - w.UsedPercent)}% left";
@@ -87,10 +91,16 @@ public sealed partial class AiWindowItem : ObservableObject
     /// <summary>Recomputes the relative reset text (cheap; called on refresh and when the panel opens).</summary>
     public void RefreshReset()
     {
-        if (_resetsAt is not { } at) { ResetText = ""; ResetTip = ""; return; }
+        if (_resetsAt is not { } at)
+        {
+            ResetText = "";
+            ResetTip = _detailLabel ?? "";
+            return;
+        }
         var left = at - DateTime.Now;
         ResetText = left <= TimeSpan.Zero ? "Reset, refresh for a new reading" : "Resets " + AiFormat.In(left);
-        ResetTip = "Resets " + AiFormat.When(at);
+        var when = "Resets " + AiFormat.When(at);
+        ResetTip = _detailLabel is { Length: > 0 } d ? $"{d}\n{when}" : when;
     }
 }
 

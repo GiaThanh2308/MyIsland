@@ -8,6 +8,16 @@ namespace QNotch.Modules.Notifications;
 
 public enum NoteLevel { Info, Success, Warning, Error }
 
+public sealed class ChatAppRule
+{
+    public string Id { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public bool IsDefault { get; set; }
+    public string AccentHex { get; set; } = "#5B9DFF";
+    public List<string> MatchTerms { get; set; } = new();
+}
+
 // ---------- wire format (pipe line, HTTP body, CLI) ----------
 
 /// <summary>One request: <c>op</c> is "notify" (default) or "dismiss". Only <c>title</c> is required for a notify.</summary>
@@ -94,6 +104,45 @@ public sealed class NotificationSettings
     public int HttpPort { get; set; } = 47821;
     /// <summary>Apps that still land in the history but never toast, count as unread or open the panel.</summary>
     public List<string> MutedApps { get; set; } = new();
+
+    // Windows chat message popup settings
+    public bool ChatPopupEnabled { get; set; } = true;
+    public bool ChatPrivacyMode { get; set; }
+    public bool ShowAllWindowsNotifications { get; set; }
+    public bool SuppressWindowsChatBanner { get; set; } = true;
+    public bool SuppressZaloNativePopup { get; set; } = true;
+    public int ChatPopupSeconds { get; set; } = 5;
+    public List<ChatAppRule> ChatApps { get; set; } = new();
+
+    public void EnsureDefaultChatApps()
+    {
+        IReadOnlyList<ChatAppRule> defaults =
+        [
+            new() { Id = "zalo", DisplayName = "Zalo", Enabled = true, IsDefault = true, AccentHex = "#0068FF", MatchTerms = ["zalo", "chat.zalo.me", "zalo.me"] },
+            new() { Id = "messenger", DisplayName = "Messenger", Enabled = true, IsDefault = true, AccentHex = "#0084FF", MatchTerms = ["messenger", "facebook.messenger", "meta.messenger", "messenger.com", "facebook.com", "fb.com", "facebook.com/messages"] },
+            new() { Id = "telegram", DisplayName = "Telegram", Enabled = true, IsDefault = true, AccentHex = "#26A5E4", MatchTerms = ["telegram", "unigram", "ayugram", "web.telegram.org", "t.me"] },
+            new() { Id = "discord", DisplayName = "Discord", Enabled = true, IsDefault = true, AccentHex = "#5865F2", MatchTerms = ["discord", "discord.com", "discordapp.com"] },
+            new() { Id = "teams", DisplayName = "Microsoft Teams", Enabled = true, IsDefault = true, AccentHex = "#6264A7", MatchTerms = ["microsoft teams", "ms-teams", "msteams", "microsoft.teams", "teams", "teams.microsoft.com", "teams.live.com"] },
+            new() { Id = "whatsapp", DisplayName = "WhatsApp", Enabled = true, IsDefault = true, AccentHex = "#25D366", MatchTerms = ["whatsapp", "web.whatsapp.com", "whatsapp.com"] },
+        ];
+
+        foreach (var d in defaults)
+        {
+            var existing = ChatApps.FirstOrDefault(a => string.Equals(a.Id, d.Id, StringComparison.OrdinalIgnoreCase));
+            if (existing is null) ChatApps.Add(d);
+            else
+            {
+                existing.IsDefault = true;
+                foreach (var term in d.MatchTerms)
+                {
+                    if (!existing.MatchTerms.Contains(term, StringComparer.OrdinalIgnoreCase))
+                        existing.MatchTerms.Add(term);
+                }
+                if (string.IsNullOrWhiteSpace(existing.AccentHex)) existing.AccentHex = d.AccentHex;
+            }
+        }
+        ChatPopupSeconds = Math.Clamp(ChatPopupSeconds, 3, 10);
+    }
 }
 
 public sealed class NotificationHistory
@@ -117,6 +166,9 @@ public sealed class SavedNote
     public string Status { get; set; } = "";
     /// <summary>Was still waiting for an answer when saved: shown as expired after a restart.</summary>
     public bool Pending { get; set; }
+    public bool IsChatMessage { get; set; }
+    public string ChatAppId { get; set; } = "";
+    public string ChatAccentHex { get; set; } = "";
     /// <summary>Link actions only: windows and waiting senders do not survive a restart.</summary>
     public List<NotifyAction> Actions { get; set; } = new();
 }
@@ -150,6 +202,12 @@ public sealed partial class Note : ObservableObject
     /// <summary>Shown when there is no image icon: a named glyph or the level glyph.</summary>
     public string Glyph { get; init; } = NotifyIcons.Bell;
     public bool HasBody => Body.Length > 0;
+
+    // Chat popup metadata
+    public bool IsChatMessage { get; init; }
+    public string ChatAppId { get; init; } = "";
+    public string ChatAccentHex { get; init; } = "";
+    public GlancePriority Priority { get; init; } = GlancePriority.Default;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasIcon))] ImageSource? _icon;
     [ObservableProperty] bool _read;
@@ -194,6 +252,8 @@ public sealed partial class NotificationsState : ObservableObject
     [ObservableProperty] bool _muted;
     /// <summary>The notification in the glance strip right now, or null.</summary>
     [ObservableProperty] Note? _toast;
+    [ObservableProperty] int _chatBurstCount;
+    [ObservableProperty] bool _chatPrivacyMode;
     [ObservableProperty] string _pipeStatus = "Starting";
     [ObservableProperty] string _httpStatus = "Starting";
     /// <summary>"Quiet now: Zoom is using the microphone." while a call keeps notifications quiet, otherwise empty.</summary>

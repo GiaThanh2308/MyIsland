@@ -84,7 +84,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Margin="19,2,19,0" Background="Transparent" MouseEnter="OnSeen">
+    <Grid Margin="19,2,19,0" Background="Transparent" MouseEnter="OnSeen" PreviewMouseDown="OnSeen">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>

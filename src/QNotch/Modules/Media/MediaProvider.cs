@@ -11,7 +11,7 @@ namespace QNotch.Modules.Media;
 internal sealed record MediaUnavailable;
 /// <summary>Sent last for every refresh. SelectedId null means no session at all.</summary>
 internal sealed record MediaSessions(IReadOnlyList<MediaSessionInfo> List, string? SelectedId);
-internal sealed record MediaProps(string Title, string Artist, string Album, string App, ImageSource? Artwork);
+internal sealed record MediaProps(string Title, string Artist, string Album, string App, ImageSource? Artwork, bool HasRealTitle = true);
 internal sealed record MediaPlayback(bool Playing, bool CanPlayPause, bool CanNext, bool CanPrevious, bool CanSeek, double Rate);
 internal sealed record MediaTimeline(TimeSpan Position, TimeSpan Duration, DateTimeOffset Updated);
 
@@ -119,7 +119,7 @@ internal sealed class MediaProvider(EventBus bus)
         {
             if ((d & Props) != 0) await ReadProps(s, post.SelectedId!);
             if ((d & (Playback | Timeline)) != 0) ReadPlayback(s);
-            if ((d & Timeline) != 0 || ((d & Playback) != 0 && _fast)) ReadTimeline(s);
+            if ((d & (Timeline | Props | Playback)) != 0) ReadTimeline(s);
         }
         bus.Post(post); // last, so HasSession flips only after the first data for a new session arrived
     }
@@ -219,7 +219,7 @@ internal sealed class MediaProvider(EventBus bus)
         var key = img is null ? null : $"{img.Length}:{Convert.ToHexString(SHA1.HashData(img))}";
         if (key != _artKey) { _art = img is null ? null : Decode(img); _artKey = key; }
         var app = _tracked.TryGetValue(id, out var tr) ? Label(tr) : AppName(id);
-        bus.Post(new MediaProps(title.Length > 0 ? title : app, artist, album, app, _art));
+        bus.Post(new MediaProps(title.Length > 0 ? title : app, artist, album, app, _art, title.Length > 0));
     }
 
     void ReadPlayback(GlobalSystemMediaTransportControlsSession s)
@@ -264,6 +264,7 @@ internal sealed class MediaProvider(EventBus bus)
     static readonly Dictionary<string, string> Known = new(StringComparer.OrdinalIgnoreCase)
     {
         ["chrome"] = "Chrome", ["msedge"] = "Edge", ["microsoftedge"] = "Edge", ["308046B0AF4A39CB"] = "Firefox", ["firefox"] = "Firefox",
+        ["coccoc"] = "Cốc Cốc", ["brave"] = "Brave", ["opera"] = "Opera",
         ["vlc"] = "VLC", ["zunemusic"] = "Media Player", ["zunevideo"] = "Movies & TV", ["spotify"] = "Spotify",
         ["_crx_cinhimbnkkaeohfgghhklpknlkffjgod"] = Ytm, // installed from Chrome as an app
     };

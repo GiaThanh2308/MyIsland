@@ -13,16 +13,10 @@ internal static class CardRenderingChecks
 {
     public static void Run()
     {
-        Exception? failure = null;
-        var thread = new Thread(() =>
+        try
         {
-            try
+            WpfTestApp.Run(app =>
             {
-                var app = new Application();
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary());
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/MyIsland;component/Theme/Styles.xaml") });
-                app.Resources["AccentBrush"] = Brushes.CornflowerBlue;
-                app.Resources["OnAccentBrush"] = Brushes.White;
                 foreach (var theme in new[] { ThemeChoice.Dark, ThemeChoice.Light })
                 {
                     app.Resources.MergedDictionaries[0] = new ResourceDictionary { Source = new Uri($"pack://application:,,,/MyIsland;component/Theme/Theme.{theme}.xaml") };
@@ -30,7 +24,16 @@ internal static class CardRenderingChecks
                     var weatherView = new WeatherCard(weather, new WeatherService(null!, weather, new WeatherSettings()), null!);
                     var github = new GithubState { GithubTotalText = "1,234,567 contributions", GithubStreakText = "365 day streak", GithubMessage = "A long offline error explanation" };
                     var githubView = new GithubCard(github, null!, null!);
-                    var media = new MediaState(new MediaModule()) { Title = "A long track title that should be trimmed", Artist = "A long artist name", HasTimeline = true, IsReady = true };
+                    var media = new MediaState(new MediaModule())
+                    {
+                        Title = "A long track title that should be trimmed",
+                        Artist = "A long artist name",
+                        HasTimeline = true,
+                        IsReady = true,
+                        IsPlaying = true,
+                        HasSyncedLyrics = true,
+                        CurrentLyricLine = "A synced lyric line that fits inside the card without clipping",
+                    };
                     media.Sessions.Add(new("first", "First app", "First app"));
                     media.Sessions.Add(new("second", "Second app", "Second app"));
                     var mediaView = new MediaCard(media, null!);
@@ -58,14 +61,9 @@ internal static class CardRenderingChecks
                         }
                     }
                 }
-                app.Shutdown();
-            }
-            catch (Exception ex) { failure = ex; }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        if (failure is not null) throw new InvalidOperationException("Card rendering failed", failure);
+            });
+        }
+        catch (Exception ex) { throw new InvalidOperationException("Card rendering failed", ex); }
     }
 
     static void Check(FrameworkElement body, double width, string name)

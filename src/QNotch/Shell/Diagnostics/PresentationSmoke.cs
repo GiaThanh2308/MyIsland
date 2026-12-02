@@ -74,6 +74,8 @@ internal sealed partial class SmokeTest
             foreach (var (segment, _) in legacySegments) segment.SetPresented!(false);
             await Task.Delay(50);
             if (W.PillStrip.Children.OfType<FrameworkElement>().Any(e => e.Visibility == Visibility.Visible)
+                || W.CompactLeftHost.Children.OfType<FrameworkElement>().Any(e => e.Visibility == Visibility.Visible)
+                || W.CompactRightHost.Children.OfType<FrameworkElement>().Any(e => e.Visibility == Visibility.Visible)
                 || W.GlanceStrip.Children.OfType<FrameworkElement>().Any(e => e.Visibility == Visibility.Visible))
                 return "hidden notch contributions remain visible";
             if (!modules.SequenceEqual(_h.Modules.Select(x => x.Module))) return "presentation recreated modules";

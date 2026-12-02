@@ -24,7 +24,10 @@
                 <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Text="{Binding Artist}" ToolTip="{Binding Artist}" FontSize="12" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource TextSecondaryBrush}"/>
-                <StackPanel x:Name="Timeline" Margin="0,10,0,0" Visibility="{Binding HasTimeline, Converter={StaticResource BoolToVis}}">
+                <TextBlock x:Name="LyricLine" Text="{Binding CurrentLyricLine}" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextTertiaryBrush}"
+                           Visibility="{Binding HasSyncedLyricLine, Converter={StaticResource BoolToVis}}"/>
+                <StackPanel x:Name="Timeline" Margin="0,6,0,0" Visibility="{Binding HasTimeline, Converter={StaticResource BoolToVis}}">
                     <local:SeekBar x:Name="Seek" Progress="{Binding Progress}" IsSeekable="{Binding CanSeek}"/>
                     <DockPanel Margin="0,1,0,0">
                         <TextBlock DockPanel.Dock="Right" Text="{Binding DurationText}" Style="{StaticResource Muted}"/>

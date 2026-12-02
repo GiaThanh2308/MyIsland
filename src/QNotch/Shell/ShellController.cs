@@ -23,6 +23,8 @@ public enum ShellMode { Collapsed, Expanded, GameBar }
 /// </summary>
 public sealed class ShellController : IShell
 {
+    const int HoverCollapseDelayMs = 300;
+
     readonly NotchWindow _w;
     readonly SettingsStore _store;
     readonly Registry<TabDescriptor> _tabs;
@@ -33,7 +35,7 @@ public sealed class ShellController : IShell
     readonly TabReorderController _tabReorder;
     readonly Dictionary<string, Border> _tabViews = new();
     readonly Dictionary<string, RadioButton> _tabButtons = new();
-    DispatcherTimer? _dwell, _leave;
+    DispatcherTimer? _dwell, _leave, _hoverCollapse;
     ICadenceAware[] _cadenceAware = [];
     ShellMode _mode;
     bool _hovering, _fileDrag, _built, _wasExpandedBeforeGame, _hoverQuiet, _glancePressed;
@@ -85,6 +87,9 @@ public sealed class ShellController : IShell
     internal System.Windows.Threading.Dispatcher Dispatcher => _w.Dispatcher;
 
     public bool IsPinned => _general.Pinned;
+    public bool IsGameMode => _mode == ShellMode.GameBar;
+    public bool IsIslandHovered => _w.IsIslandHovered;
+    public event Action<bool>? IslandHoverChanged;
     public bool IsEditMode { get => _vm.IsEditMode; set => _vm.IsEditMode = value && _mode == ShellMode.Expanded; }
 
     // ---------- startup ----------
@@ -131,14 +136,18 @@ public sealed class ShellController : IShell
         BuildPill();
         BuildGlance();
         _w.PillStrip.SizeChanged += (_, _) => _w.InvalidatePill(); // content changed (segment data): re-measure once, coalesced
-        _w.InitPill();
+        _w.CompactPillStrip.SizeChanged += (_, _) => _w.InvalidatePill();
+        _w.InitPill(_general.IslandStyle);
         _w.SetMonitor(_general.MonitorIndex);
         Nudge.Start();
         LoadProfile();
         _vm.MotionEnabled = Motion.Enabled;
 
+        _w.SurfaceHoverEntered += OnSurfaceHoverEnter;
+        _w.SurfaceHoverLeft += OnSurfaceHoverLeave;
         _w.HoverEntered += OnHoverEnter;
         _w.HoverLeft += OnHoverLeave;
+        _w.IslandHoverChanged += h => IslandHoverChanged?.Invoke(h);
         _w.EscPressed += ClosePanel;
         _w.KeyboardFocusLost += KeyboardFocusLost;
         // The glance strip opens on a click too: a press and its release on it.
@@ -211,7 +220,7 @@ public sealed class ShellController : IShell
 
     // ---------- pill and glance: hosted segments ----------
 
-    /// <summary>Pill = PillLeft segments, then PillRight segments, each by Order. The shell owns the margins; a collapsed segment drops its margin, so nothing needs a wrapper.</summary>
+    /// <summary>Pill = PillLeft segments, then PillRight segments, each by Order; plus CompactLeft/CompactRight for Dynamic Island Compact state.</summary>
     void BuildPill()
     {
         var strip = _w.PillStrip;
@@ -226,19 +235,55 @@ public sealed class ShellController : IShell
             }
         }
         if (strip.Children.Count > 0) ((FrameworkElement)strip.Children[^1]).Margin = new Thickness(0);
+
+        BuildCompactCluster(_w.CompactLeftHost, SegmentSlot.CompactLeft, isLeft: true);
+        BuildCompactCluster(_w.CompactRightHost, SegmentSlot.CompactRight, isLeft: false);
     }
+
+    void BuildCompactCluster(StackPanel hostPanel, SegmentSlot slot, bool isLeft)
+    {
+        hostPanel.Children.Clear();
+        var items = new List<FrameworkElement>();
+        foreach (var d in _segments.Items)
+        {
+            if (d.Slot != slot || BuildPresentedSegment(d) is not { } el) continue;
+            el.Margin = new Thickness(0, 0, 10, 0);
+            hostPanel.Children.Add(el);
+            items.Add(el);
+        }
+        if (hostPanel.Children.Count > 0) ((FrameworkElement)hostPanel.Children[^1]).Margin = new Thickness(0);
+
+        if (isLeft)
+        {
+            void SyncFallback()
+            {
+                var anyVisible = items.Any(el => el.Visibility == Visibility.Visible);
+                _w.CompactFallbackLeft.Visibility = anyVisible ? Visibility.Collapsed : Visibility.Visible;
+            }
+            foreach (var el in items)
+                _glanceVisDesc.AddValueChanged(el, (_, _) => SyncFallback());
+            SyncFallback();
+        }
+    }
+
+    readonly List<(Border Host, FrameworkElement Inner, SegmentDescriptor Desc)> _glanceSegments = new();
+    static readonly DependencyPropertyDescriptor _glanceVisDesc = DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
+    static readonly DependencyPropertyDescriptor _glancePrioDesc = DependencyPropertyDescriptor.FromProperty(GlanceSlot.PriorityProperty, typeof(FrameworkElement));
 
     /// <summary>The glance strip shows while collapsed and at least one Glance segment is visible. Hooked once per element: no polling.</summary>
     void BuildGlance()
     {
         var strip = _w.GlanceStrip;
         strip.Children.Clear();
-        var vis = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
+        _glanceSegments.Clear();
         foreach (var d in _segments.Items)
         {
-            if (d.Slot != SegmentSlot.Glance || BuildPresentedSegment(d) is not { } el) continue;
-            vis.AddValueChanged(el, (_, _) => UpdateGlance());
-            strip.Children.Add(el);
+            if (d.Slot != SegmentSlot.Glance || BuildPresentedSegment(d) is not { } host) continue;
+            var inner = (FrameworkElement)((Border)host).Child;
+            _glanceSegments.Add(((Border)host, inner, d));
+            _glanceVisDesc.AddValueChanged(inner, (_, _) => UpdateGlance());
+            _glancePrioDesc.AddValueChanged(inner, (_, _) => UpdateGlance());
+            strip.Children.Add(host);
         }
         UpdateGlance();
     }
@@ -249,12 +294,14 @@ public sealed class ShellController : IShell
         if (SegmentHost.Build(d) is not { } el) return null;
         if (d.Slot is SegmentSlot.PillLeft or SegmentSlot.PillRight) el.Margin = new Thickness(0);
         var host = new Border { Child = el, Tag = d.Id };
-        void Sync() => host.Visibility = (d.Presented is not null || Presentation.SegmentVisible(d.Id)) && el.Visibility == Visibility.Visible
-            ? Visibility.Visible : Visibility.Collapsed;
-        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement))
-            .AddValueChanged(el, (_, _) => Sync());
-        _syncSegments.Add(Sync);
-        Sync();
+        if (d.Slot != SegmentSlot.Glance)
+        {
+            void Sync() => host.Visibility = (d.Presented is not null || Presentation.SegmentVisible(d.Id)) && el.Visibility == Visibility.Visible
+                ? Visibility.Visible : Visibility.Collapsed;
+            _glanceVisDesc.AddValueChanged(el, (_, _) => Sync());
+            _syncSegments.Add(Sync);
+            Sync();
+        }
         return host;
     }
 
@@ -275,12 +322,25 @@ public sealed class ShellController : IShell
 
     void UpdateGlance()
     {
+        // Enforce Glance priority: GameMode (handled via _mode) > Agent/Priority > ChatPopup > Default.
+        var maxPriority = GlancePriority.Default;
+        foreach (var (host, inner, d) in _glanceSegments)
+        {
+            var eligible = (d.Presented is not null || Presentation.SegmentVisible(d.Id)) && inner.Visibility == Visibility.Visible;
+            if (!eligible) continue;
+            var p = GlanceSlot.GetPriority(inner);
+            if (p > maxPriority) maxPriority = p;
+        }
+
         // The shell owns the gap between glance segments: only between visible ones.
         var any = false;
-        foreach (FrameworkElement e in _w.GlanceStrip.Children)
+        foreach (var (host, inner, d) in _glanceSegments)
         {
-            if (e.Visibility != Visibility.Visible) continue;
-            e.Margin = new Thickness(any ? 14 : 0, 0, 0, 0);
+            var eligible = (d.Presented is not null || Presentation.SegmentVisible(d.Id)) && inner.Visibility == Visibility.Visible;
+            var show = eligible && (maxPriority == GlancePriority.Default || GlanceSlot.GetPriority(inner) == maxPriority);
+            host.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) continue;
+            host.Margin = new Thickness(any ? 14 : 0, 0, 0, 0);
             any = true;
         }
         _vm.ShowGlance = _mode == ShellMode.Collapsed && any;
@@ -315,6 +375,7 @@ public sealed class ShellController : IShell
         IsEditMode = false;
         HideDropScreen();
         _w.DisableKeyboard();
+        _w.SetHoverExpanded(false, animate: false);
         SetMode(ShellMode.Collapsed);
         _w.SetOpen(false);
         MemoryTrim.AfterPanelClose();
@@ -435,7 +496,7 @@ public sealed class ShellController : IShell
     internal void KeyboardFocusLost()
     {
         _shortcuts.InputCaptured = false;
-        if (OpensOnClick)
+        if (OpensOnClick || _general.IslandStyle == IslandStyle.DynamicIsland)
         {
             // Focus went elsewhere (a click outside, another app): close now, without the leave grace period, wherever the pointer is.
             _hovering = false;
@@ -446,31 +507,62 @@ public sealed class ShellController : IShell
         else if (!_w.IsPointerOver()) { _hovering = false; StartLeave(); }
     }
 
-    /// <summary>A plain click on the pill or the glance strip (a release without a drag). With Open on Click it is the only way the
-    /// pointer opens the panel, so it takes the keyboard: Esc, the hotkey or a click outside closes it, and leaving never does.</summary>
+    /// <summary>A plain click on the pill or the glance strip (a release without a drag). In Dynamic Island mode or Open on Click,
+    /// opening takes keyboard focus so clicking outside or pressing Esc cleanly collapses back to State 1.</summary>
     internal void OpenFromClick()
     {
         if (!_started || _mode != ShellMode.Collapsed) return;
-        if (OpensOnClick) OpenPanelWithKeyboard();
+        _hoverCollapse?.Stop();
+        if (OpensOnClick || _general.IslandStyle == IslandStyle.DynamicIsland) OpenPanelWithKeyboard();
         else OpenPanel();
+    }
+
+    void OnSurfaceHoverEnter()
+    {
+        _hoverCollapse?.Stop();
+        if (_mode == ShellMode.Collapsed && !_hoverQuiet && _general.IslandStyle == IslandStyle.DynamicIsland)
+            _w.SetHoverExpanded(true);
+    }
+
+    void OnSurfaceHoverLeave()
+    {
+        if (_mode == ShellMode.Collapsed && _general.IslandStyle == IslandStyle.DynamicIsland && _w.IsHoverExpanded)
+        {
+            Start(ref _hoverCollapse, HoverCollapseDelayMs, () =>
+            {
+                if (_mode == ShellMode.Collapsed && _general.IslandStyle == IslandStyle.DynamicIsland && !_w.IsPointerOver())
+                    _w.SetHoverExpanded(false);
+            });
+        }
     }
 
     void OnHoverEnter()
     {
         _hovering = true;
         _leave?.Stop();
-        if (_mode == ShellMode.Collapsed && !_hoverQuiet && !OpensOnClick) Start(ref _dwell, _general.HoverDwellMs, OpenPanel);
+        if (_mode == ShellMode.Collapsed && !_hoverQuiet && !OpensOnClick && _general.IslandStyle == IslandStyle.Notch)
+            Start(ref _dwell, _general.HoverDwellMs, OpenPanel);
     }
 
-    /// <summary>While the pill is pressed or sliding (NotchNudge), the pointer being over it does not open the panel.</summary>
+    /// <summary>While the pill is pressed or sliding (NotchNudge), the pointer being over it does not open or expand the panel.</summary>
     internal void SuppressHover(bool on)
     {
         _hoverQuiet = on;
-        if (on) _dwell?.Stop();
+        if (on)
+        {
+            _dwell?.Stop();
+            _hoverCollapse?.Stop();
+        }
     }
 
     /// <summary>Smoke test: the pointer entered or left the surface, as the window reports it.</summary>
-    internal void Hover(bool over) { if (over) OnHoverEnter(); else OnHoverLeave(); }
+    internal void Hover(bool over)
+    {
+        if (over) { OnSurfaceHoverEnter(); OnHoverEnter(); }
+        else { OnSurfaceHoverLeave(); OnHoverLeave(); }
+    }
+
+    internal bool IsHoverExpanded => _w.IsHoverExpanded;
 
     void OnHoverLeave()
     {
@@ -551,7 +643,7 @@ public sealed class ShellController : IShell
         t.Start();
     }
 
-    void StopTimers() { _dwell?.Stop(); _leave?.Stop(); }
+    void StopTimers() { _dwell?.Stop(); _leave?.Stop(); _hoverCollapse?.Stop(); }
 
     // ---------- game bar plumbing ----------
 
@@ -604,6 +696,8 @@ public sealed class ShellController : IShell
             _tabButtons[id] = rb;
             rb.Visibility = IsTabVisible(id) ? Visibility.Visible : Visibility.Collapsed;
         }
+        _tabs.Changed += UpdateTabBadges;
+        UpdateTabBadges();
         SpaceTabs();
         SelectTab(IsTabVisible(_general.LastTab) ? _general.LastTab : "home");
         _w.WarmUpPanel();
@@ -658,6 +752,17 @@ public sealed class ShellController : IShell
         _activeTab = id;
         TabChanged?.Invoke(id);
         if (_mode == ShellMode.Expanded && !_store.ReadOnly && slot.Child is IPanelKeyboardInput) { _w.EnableKeyboard(); FocusActiveInput(); }
+    }
+
+    void UpdateTabBadges()
+    {
+        foreach (var (id, rb) in _tabButtons)
+        {
+            var badge = false;
+            try { badge = _tabs.Find(id)?.HasBadge?.Invoke() == true; }
+            catch (Exception ex) { Log.Error($"Tab '{id}' HasBadge failed", ex); }
+            TabSlot.SetHasBadge(rb, badge);
+        }
     }
 
     /// <summary>Registered tabs in strip order: the saved order first, then the rest by their default Order.</summary>
@@ -733,6 +838,11 @@ public sealed class ShellController : IShell
         {
             case nameof(GeneralSettings.MonitorIndex): _w.SetMonitor(_general.MonitorIndex); break;
             case nameof(GeneralSettings.AccentColor) or nameof(GeneralSettings.Theme): ThemeManager.Apply(_general); break;
+            case nameof(GeneralSettings.IslandStyle):
+                _dwell?.Stop();
+                _hoverCollapse?.Stop();
+                _w.SetIslandStyle(_general.IslandStyle);
+                break;
             case nameof(GeneralSettings.ReduceMotion): Motion.Refresh(_general.ReduceMotion); break;
             case nameof(GeneralSettings.ProfileName) or nameof(GeneralSettings.ProfileImagePath): LoadProfile(); break;
             case nameof(GeneralSettings.StartWithWindows): if (!_store.ReadOnly) Autostart.Set(_general.StartWithWindows); break; // never in a snapshot run

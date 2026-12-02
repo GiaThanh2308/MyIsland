@@ -6,16 +6,23 @@ namespace QNotch.Modules.Media;
 
 /// <summary>
 /// Now playing from Windows media sessions. The provider (thread pool, event driven) posts typed events; this class applies them
-/// to <see cref="MediaState"/> on the UI thread and interpolates the progress locally at 1 Hz only while the panel shows Home or
-/// Media. While collapsed there is no timer at all.
+/// to <see cref="MediaState"/> on the UI thread, interpolates progress locally at 1 Hz while visible, and synchronizes LRC lyrics.
 /// </summary>
 public sealed class MediaModule : INotchModule, ICadenceAware
 {
+    const string SettingsFile = "media";
+
     ModuleContext _ctx = null!;
+    MediaSettings _cfg = null!;
     readonly MediaState _m;
     MediaProvider _provider = null!;
+    LyricsProvider _lyrics = null!;
     DispatcherTimer _ticker = null!;
-    bool _fast, _canSeekCap;
+    DispatcherTimer _lyricTimer = null!;
+    CancellationTokenSource? _lyricsCts;
+    LyricsDocument? _doc;
+    string _activeTrackKey = "";
+    bool _hasRealTitle, _fast, _canSeekCap;
     double _rate = 1;
 
     public MediaModule() => _m = new MediaState(this);
@@ -23,13 +30,23 @@ public sealed class MediaModule : INotchModule, ICadenceAware
     public void Initialize(ModuleContext ctx)
     {
         _ctx = ctx;
+        _cfg = ctx.Settings.Get<MediaSettings>(SettingsFile);
+        _m.ShowLyricsInPill = _cfg.ShowLyricsInPill;
+        _m.LyricsBarMode = _cfg.LyricsBarMode;
+        _cfg.PropertyChanged += OnSettingsPropertyChanged;
+
         _provider = new MediaProvider(ctx.Bus);
+        _lyrics = new LyricsProvider(ctx.Bus);
         _ticker = new DispatcherTimer(DispatcherPriority.Background, ctx.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
         _ticker.Tick += (_, _) => RefreshProgress();
+        _lyricTimer = new DispatcherTimer(DispatcherPriority.Background, ctx.Dispatcher);
+        _lyricTimer.Tick += (_, _) => { _lyricTimer.Stop(); SyncLyrics(); };
 
         ctx.Tabs.Register(new TabDescriptor("media", "Media", Glyphs.Music, 10, () => new MediaTab(_m, ctx.Shell), () => !_m.HasSession));
         ctx.Cards.Register(new CardDescriptor("media", "Now playing", 20, () => new MediaCard(_m, ctx.Shell), DefaultSize: CardSize.Medium));
+        ctx.SettingsSections.Register(new SettingsSectionDescriptor("media", "Now playing", Glyphs.Music, 25, () => MediaSettingsSection.Create(this, _cfg)));
         ctx.Segments.Register(new SegmentDescriptor("media.pill", SegmentSlot.PillLeft, 10, () => MediaSegments.Pill(_m)));
+        ctx.Segments.Register(new SegmentDescriptor("media.compact", SegmentSlot.CompactLeft, 10, () => MediaSegments.Compact(_m)));
         ctx.Segments.Register(new SegmentDescriptor("media.glance", SegmentSlot.Glance, 10, () => MediaSegments.Glance(_m)));
         ctx.Segments.Register(new SegmentDescriptor("media.game", SegmentSlot.GameBar, 10, () => MediaSegments.Game(_m),
             "Now playing", "Title and artist, only while something plays."));
@@ -39,15 +56,39 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         ctx.Bus.Subscribe<MediaProps>(Apply);
         ctx.Bus.Subscribe<MediaPlayback>(Apply);
         ctx.Bus.Subscribe<MediaTimeline>(Apply);
+        ctx.Bus.Subscribe<LyricsLoaded>(Apply);
 
         _m.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(MediaState.HasSession) or nameof(MediaState.IsPlaying) or nameof(MediaState.HasTimeline)) UpdateTicker();
+            if (e.PropertyName is nameof(MediaState.HasSession) or nameof(MediaState.IsPlaying) or nameof(MediaState.HasTimeline))
+            {
+                UpdateTicker();
+                SyncLyrics();
+            }
         };
-        ctx.Shell.TabChanged += _ => UpdateTicker();
+        ctx.Shell.TabChanged += _ => { UpdateTicker(); SyncLyrics(); };
 
-        if (ctx.Settings.ReadOnly) { SeedDemo(); return; } // snapshot run: demo track, never touch the OS media sessions
+        if (ctx.Settings.ReadOnly) { SeedDemo(); return; } // snapshot run: demo track & demo lyrics, never touch OS media sessions or network
         _provider.Start();
+    }
+
+    void OnSettingsPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MediaSettings.LyricsBarMode) or nameof(MediaSettings.ShowLyricsInPill))
+        {
+            _m.ShowLyricsInPill = _cfg.ShowLyricsInPill;
+            _m.LyricsBarMode = _cfg.LyricsBarMode;
+            SyncLyrics();
+        }
+    }
+
+    internal void SaveSettings()
+    {
+        _ctx.Settings.Save(SettingsFile, _cfg);
+        _m.ShowLyricsInPill = _cfg.ShowLyricsInPill;
+        _m.LyricsBarMode = _cfg.LyricsBarMode;
+        if (_cfg.OnlineLyricsEnabled && _doc is null && _m.HasSession) RequestLyrics(force: true);
+        SyncLyrics();
     }
 
     void SeedDemo()
@@ -55,6 +96,8 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.IsAvailable = _m.IsReady = _m.HasTimeline = true;
         _m.Title = "Midnight City";
         _m.Artist = "M83";
+        _m.Album = "Hurry Up, We're Dreaming";
+        _hasRealTitle = true;
         _m.IsPlaying = true;
         _m.Position = TimeSpan.FromSeconds(72);
         _m.Duration = TimeSpan.FromSeconds(243);
@@ -66,6 +109,16 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.Sessions.Add(new("chrome", "Chrome", "Chrome"));
         _m.SelectedSessionId = "spotify";
         _m.HasSession = true;
+
+        var demoDoc = LrcParser.Parse(
+            "[00:58.00]Waiting in a car\n" +
+            "[01:04.50]Waiting for a ride in the dark\n" +
+            "[01:10.00]The night city grows\n" +
+            "[01:16.50]Look at the horizon glow\n" +
+            "[01:23.00]Waiting in a car\n" +
+            "[01:29.50]Waiting for a ride in the dark");
+        _activeTrackKey = new TrackLookupKey(_m.Title, _m.Artist, _m.Album, _m.Duration, true, _m.AppName).CacheKey;
+        Apply(new LyricsLoaded(_activeTrackKey, LyricsStatus.Synced, demoDoc));
         RefreshProgress();
     }
 
@@ -75,6 +128,7 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _provider.SetFast(_fast);
         if (_fast) RefreshProgress(); // interpolates from the last known timeline, so the first frame is already right
         UpdateTicker();
+        SyncLyrics();
     }
 
     // ---------- transport commands, called by MediaState (UI thread) ----------
@@ -89,6 +143,7 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.Position = position;
         _m.LastTimelineUpdate = DateTimeOffset.Now;
         RefreshProgress();
+        SyncLyrics();
         _provider.Seek(position);
     }
 
@@ -111,6 +166,8 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.Album = e.Album;
         _m.AppName = e.App;
         _m.Artwork = e.Artwork;
+        _hasRealTitle = e.HasRealTitle;
+        RequestLyrics();
     }
 
     void Apply(MediaPlayback e)
@@ -123,6 +180,7 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _rate = e.Rate > 0 ? e.Rate : 1;
         _m.CanSeek = _canSeekCap && _m.HasTimeline;
         RefreshProgress();
+        SyncLyrics();
     }
 
     void Apply(MediaTimeline e)
@@ -133,20 +191,99 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.HasTimeline = e.Duration > TimeSpan.Zero;
         _m.CanSeek = _canSeekCap && _m.HasTimeline;
         RefreshProgress();
+        RequestLyrics();
+        SyncLyrics();
     }
 
-    /// <summary>Back to the empty defaults so a closed player does not keep its artwork alive.</summary>
+    void Apply(LyricsLoaded e)
+    {
+        if (e.CacheKey != _activeTrackKey) return;
+        _m.IsLyricsLoading = false;
+        _doc = e.Document;
+        _m.LyricsLines.Clear();
+        _m.CurrentLyricIndex = -1;
+        _m.CurrentLyricLine = "";
+        _m.NextLyricLine = "";
+
+        if (_doc is null || _doc.Lines.Count == 0)
+        {
+            _m.HasLyrics = false;
+            _m.HasSyncedLyrics = false;
+            _m.LyricsSourceText = "";
+            _m.LyricsStatusText = e.Status == LyricsStatus.Skipped ? "" : "No lyrics found";
+            _lyricTimer.Stop();
+            return;
+        }
+
+        for (var i = 0; i < _doc.Lines.Count; i++)
+        {
+            var l = _doc.Lines[i];
+            if (!string.IsNullOrWhiteSpace(l.Text)) _m.LyricsLines.Add(new LyricLineItem(l.Time, l.Text, i));
+        }
+        _m.HasLyrics = _m.LyricsLines.Count > 0;
+        _m.HasSyncedLyrics = _doc.IsSynced && _m.HasLyrics;
+        _m.LyricsSourceText = _m.HasLyrics ? (_doc.Source ?? "") : "";
+        _m.LyricsStatusText = _m.HasSyncedLyrics ? "" : (_m.HasLyrics ? "Plain lyrics (unsynced)" : "No lyrics found");
+        SyncLyrics();
+    }
+
+    /// <summary>Back to the empty defaults so a closed player does not keep its artwork or lyrics alive.</summary>
     void Clear()
     {
         _m.HasSession = false;
         _m.IsPlaying = false;
         _m.Title = _m.Artist = _m.Album = _m.AppName = "";
+        _hasRealTitle = false;
         _m.Artwork = null;
         _m.Position = _m.Duration = TimeSpan.Zero;
         _m.HasTimeline = _m.CanSeek = false;
         _canSeekCap = false;
         _m.SelectedSessionId = null;
+        ResetLyrics();
         RefreshProgress();
+    }
+
+    void ResetLyrics()
+    {
+        _lyricsCts?.Cancel();
+        _lyricsCts?.Dispose();
+        _lyricsCts = null;
+        _activeTrackKey = "";
+        _doc = null;
+        _lyricTimer.Stop();
+        _m.LyricsLines.Clear();
+        _m.HasLyrics = false;
+        _m.HasSyncedLyrics = false;
+        _m.IsLyricsLoading = false;
+        _m.CurrentLyricIndex = -1;
+        _m.CurrentLyricLine = "";
+        _m.NextLyricLine = "";
+        _m.LyricsSourceText = "";
+        _m.LyricsStatusText = "";
+    }
+
+    void RequestLyrics(bool force = false)
+    {
+        if (_ctx.Settings.ReadOnly) return;
+
+        var query = new TrackLookupKey(_m.Title, _m.Artist, _m.Album, _m.Duration, _hasRealTitle, _m.AppName);
+        if (!LyricsProvider.IsEligible(query))
+        {
+            if (_activeTrackKey.Length > 0 || _doc is not null) ResetLyrics();
+            return;
+        }
+
+        if (!force && query.CacheKey == _activeTrackKey) return;
+
+        ResetLyrics();
+        _activeTrackKey = query.CacheKey;
+        _m.IsLyricsLoading = true;
+        _m.LyricsStatusText = "Searching lyrics...";
+
+        var cts = _lyricsCts = new CancellationTokenSource();
+        var online = _cfg.OnlineLyricsEnabled;
+        var allowAutoCaptions = _cfg.AllowYouTubeAutoCaptions;
+        _ = Task.Run(() => _lyrics.LookupAsync(query, online, cts.Token, allowAutoCaptions), cts.Token);
     }
 
     void SyncSessions(IReadOnlyList<MediaSessionInfo> list)
@@ -160,7 +297,21 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         while (col.Count > list.Count) col.RemoveAt(col.Count - 1);
     }
 
-    // ---------- local progress ----------
+    // ---------- local progress & lyrics sync ----------
+
+    TimeSpan CurrentPosition()
+    {
+        if (!_m.HasSession || !_m.HasTimeline) return TimeSpan.Zero;
+        var pos = _m.Position;
+        if (_m.IsPlaying)
+        {
+            var dt = DateTimeOffset.Now - _m.LastTimelineUpdate;
+            if (dt > TimeSpan.Zero) pos += dt * _rate;
+        }
+        if (pos > _m.Duration) pos = _m.Duration;
+        if (pos < TimeSpan.Zero) pos = TimeSpan.Zero;
+        return pos;
+    }
 
     void RefreshProgress()
     {
@@ -170,18 +321,58 @@ public sealed class MediaModule : INotchModule, ICadenceAware
             _m.ElapsedText = _m.DurationText = "0:00";
             return;
         }
-        var pos = _m.Position;
-        if (_m.IsPlaying)
-        {
-            var dt = DateTimeOffset.Now - _m.LastTimelineUpdate;
-            if (dt > TimeSpan.Zero) pos += dt * _rate;
-        }
+        var pos = CurrentPosition();
         var dur = _m.Duration;
-        if (pos > dur) pos = dur;
-        if (pos < TimeSpan.Zero) pos = TimeSpan.Zero;
         _m.Progress = pos / dur;
         _m.ElapsedText = Fmt(pos);
         _m.DurationText = Fmt(dur);
+    }
+
+    void SyncLyrics()
+    {
+        if (!_m.HasSession || _doc is not { IsSynced: true } doc || doc.Lines.Count == 0)
+        {
+            _lyricTimer.Stop();
+            return;
+        }
+
+        var pos = CurrentPosition();
+        var idx = LrcParser.FindActiveIndex(doc.Lines, pos);
+        if (idx != _m.CurrentLyricIndex)
+        {
+            _m.CurrentLyricIndex = idx;
+            _m.CurrentLyricLine = idx >= 0 ? doc.Lines[idx].Text : "";
+
+            var nextText = "";
+            for (var i = idx + 1; i < doc.Lines.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(doc.Lines[i].Text)) { nextText = doc.Lines[i].Text; break; }
+            }
+            _m.NextLyricLine = nextText;
+
+            foreach (var item in _m.LyricsLines)
+            {
+                item.IsActive = item.SourceIndex == idx;
+                item.IsPast = idx >= 0 && item.SourceIndex < idx;
+            }
+        }
+
+        // Schedule a single one-shot wake-up for the next timestamp only when someone is looking at synced lyrics.
+        var needLive = _m.IsPlaying && _m.HasTimeline && _rate > 0
+            && ((_fast && _ctx.Shell.ActiveTab is "home" or "media") || _cfg.ShowLyricsInPill || _cfg.LyricsBarMode != LyricsBarMode.Off);
+        if (!needLive || idx + 1 >= doc.Lines.Count)
+        {
+            _lyricTimer.Stop();
+            return;
+        }
+
+        var remaining = (doc.Lines[idx + 1].Time - pos).TotalMilliseconds / _rate;
+        // Collapsed mode strictly honors the >= 1 s idle rule; expanded Home/Media gets crisp timestamp precision.
+        var minMs = _fast ? 50.0 : 1000.0;
+        var delayMs = Math.Clamp(remaining + 20, minMs, 60_000);
+        _lyricTimer.Stop();
+        _lyricTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
+        _lyricTimer.Start();
     }
 
     void UpdateTicker()

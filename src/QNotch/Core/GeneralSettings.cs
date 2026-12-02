@@ -5,6 +5,9 @@ namespace QNotch.Core;
 
 public enum ThemeChoice { System, Dark, Light }
 
+/// <summary>Floating bar style: detached rounded Dynamic Island (default) or top-attached Notch.</summary>
+public enum IslandStyle { DynamicIsland, Notch }
+
 /// <summary>What opens the panel from the pill: resting the pointer on it (with <see cref="GeneralSettings.HoverDwellMs"/>) or a click.</summary>
 public enum PanelOpenTrigger { Hover, Click }
 
@@ -26,6 +29,7 @@ public sealed partial class GeneralSettings : ObservableObject
     [ObservableProperty] string _gameModeHotkey = "Ctrl+Alt+G";
     [ObservableProperty] string _accentColor = "#5B9DFF";
     [ObservableProperty] ThemeChoice _theme = ThemeChoice.System;
+    [ObservableProperty] IslandStyle _islandStyle = IslandStyle.DynamicIsland;
     [ObservableProperty] bool _reduceMotion;
     [ObservableProperty] string _profileName = Environment.UserName;
     [ObservableProperty] string _profileImagePath = "";

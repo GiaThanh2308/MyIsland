@@ -1,8 +1,11 @@
 using System.Net.Http;
 using System.Text.Json;
+using System.Windows;
 using QNotch.Core;
 using QNotch.Modules;
+using QNotch.Modules.Media;
 using QNotch.Modules.Notifications;
+using QNotch.Modules.Stats;
 using QNotch.Shell;
 using QNotch.Shell.Onboarding;
 using QNotch.Shell.Settings;
@@ -12,9 +15,12 @@ var tests = new List<(string Name, Action Run)>
     ("Consumer CLI contracts, synthetic quota/transcripts, bounded pipes and WPF-free clients", ConsumerChecks.Run),
     ("Terminal defaults, local opt-in, bounded VT screen and input encoding", TerminalChecks.Deterministic),
     ("Taildrop LocalAPI parsing, escaped paths, safe inbox names and set-if-changed state", TaildropChecks.Deterministic),
-    ("Agent hooks: Claude Code exec form, the shell form still ours, another copy, the user's own hooks, and waiting or receiving text", AgentChecks.Run),
+    ("Agent hooks: Claude Code exec form, Codex Write-Output, Antigravity hooks.json, .bak backups, and waiting or receiving text", AgentChecks.Run),
+    ("Agent 2-way pipe round-trip, 700ms safety lock, AgentPriority over ChatPopup, and Antigravity hybrid fallback", AgentTwoWayChecks.Run),
+    ("AntigravityQuotaProvider: process/daemon parsing, GetUserStatus proto3 fallback, and local cache roundtrip", AntigravityQuotaChecks.Run),
     ("Drop screen targets: File tray and Taildrop tiles, and the reasons a tile is off", DropChecks.Run),
     ("Small and Medium bodies fit live, empty, loading and error states", CardRenderingChecks.Run),
+    ("Lyrics parsing, cache lookup, eligibility rules and chat notification matching", LyricsAndChatChecks.Run),
     ("Home sizes preserve defaults, reject unsupported choices and survive reload", () =>
     {
         var cards = new Registry<CardDescriptor>();
@@ -93,6 +99,7 @@ var tests = new List<(string Name, Action Run)>
         Require(ModuleList.All.Single(m => m.Id == "search").Create is not null);
         Require(ModuleList.TourGroups.Count(g => g.Ids.Contains("search")) == 1);
     }),
+    ("IslandStyle default, setup code round-trip, and Dynamic Island 3-state transitions", IslandStyleAndDynamicIslandChecks),
 };
 var failures = 0;
 foreach (var (name, run) in tests)
@@ -131,4 +138,79 @@ static void OpenOnSetupCode()
     Require(OpenOn(SetupCode.Read(SetupCode.Export(store, general), new SettingsStore { ReadOnly = true }, general, out _)) == "Click");
     Require(OpenOn(SetupCode.Read(Code("""{"general":{"OpenOn":"Click"}}"""), new SettingsStore { ReadOnly = true }, general, out _)) == "Click");
     Require(SetupCode.Read(Code("""{"general":{"OpenOn":1}}"""), new SettingsStore { ReadOnly = true }, general, out var error) is null && error.Contains("cannot use"));
+}
+
+static void IslandStyleAndDynamicIslandChecks()
+{
+    var gs = new GeneralSettings();
+    Require(gs.IslandStyle == IslandStyle.DynamicIsland);
+    var generalSec = new[] { SetupCode.ShellSections.Single(s => s.Id == "general") };
+    Require(generalSec[0].Shared.Fields.Contains("IslandStyle"));
+    var store = new SettingsStore { ReadOnly = true };
+    store.Get<GeneralSettings>("general").IslandStyle = IslandStyle.Notch;
+    var plan = SetupCode.Read(SetupCode.Export(store, generalSec), new SettingsStore { ReadOnly = true }, generalSec, out _);
+    Require(plan is not null && JsonDocument.Parse(plan.Files["general"]).RootElement.GetProperty("IslandStyle").GetString() == "Notch");
+
+    WpfTestApp.Run(app =>
+    {
+        var w = new NotchWindow();
+        var mediaState = new MediaState(new MediaModule()) { HasSession = true, IsPlaying = true, Title = "Midnight City", Artist = "M83" };
+        var compactMedia = MediaSegments.Compact(mediaState);
+        var compactClock = StatsSegments.CompactClock(new StatsState { Clock = "21:30" });
+        w.CompactLeftHost.Children.Add(compactMedia);
+        w.CompactFallbackLeft.Visibility = Visibility.Collapsed;
+        w.CompactRightHost.Children.Add(compactClock);
+        w.PillStrip.Children.Add(new System.Windows.Controls.Border { Width = 460, Height = 22 });
+
+        // State 1: Compact Dynamic Island
+        w.InitPill(IslandStyle.DynamicIsland);
+        Require(w.CurrentIslandStyle == IslandStyle.DynamicIsland);
+        Require(!w.IsHoverExpanded);
+        Require(w.IsCompactDynamicIsland);
+        Require(w.SurfaceTopOffset == NotchWindow.DynamicIslandTopGap);
+        Require(w.GlanceTopOffset == NotchWindow.DynamicIslandTopGap + NotchWindow.PillH + 6);
+        Require(w.Surface.Margin.Top == 8);
+        Require(w.Glance.Margin.Top == 52);
+        Require(w.Surface.CornerRadius == new CornerRadius(22));
+        Require(w.Surface.Width is >= NotchWindow.CompactMinW and <= NotchWindow.CompactMaxW);
+        Require(w.CompactPillStrip.Visibility == Visibility.Visible && w.PillStrip.Visibility == Visibility.Collapsed);
+
+        // State 2: HoverExpanded
+        w.SetHoverExpanded(true, animate: false);
+        Require(w.IsHoverExpanded);
+        Require(!w.IsCompactDynamicIsland);
+        Require(w.CompactPillStrip.Visibility == Visibility.Collapsed && w.PillStrip.Visibility == Visibility.Visible);
+        Require(w.Surface.Width > NotchWindow.CompactMaxW);
+        Require(w.Surface.CornerRadius == new CornerRadius(22));
+
+        // State 3: PanelOpen
+        w.SetOpen(true, animate: false);
+        Require(w.PanelLayer.Visibility == Visibility.Visible);
+        Require(w.Surface.Width == NotchWindow.PanelW);
+        Require(w.Surface.Height == NotchWindow.PanelH);
+        Require(w.Surface.CornerRadius == new CornerRadius(26));
+        Require(w.Surface.Margin.Top == 8);
+
+        // Close -> State 1 Compact
+        w.SetHoverExpanded(false, animate: false);
+        w.SetOpen(false, animate: false);
+        Require(w.PanelLayer.Visibility == Visibility.Collapsed);
+        Require(w.CompactPillStrip.Visibility == Visibility.Visible && w.PillStrip.Visibility == Visibility.Collapsed);
+        Require(w.Surface.CornerRadius == new CornerRadius(22));
+        Require(w.Surface.Width is >= NotchWindow.CompactMinW and <= NotchWindow.CompactMaxW);
+
+        // Switch immediately to classic Notch
+        w.SetIslandStyle(IslandStyle.Notch);
+        Require(w.CurrentIslandStyle == IslandStyle.Notch);
+        Require(w.SurfaceTopOffset == 0);
+        Require(w.GlanceTopOffset == 44);
+        Require(w.Surface.Margin.Top == 0);
+        Require(w.Glance.Margin.Top == 44);
+        Require(w.Surface.CornerRadius == new CornerRadius(0, 0, NotchWindow.PillR, NotchWindow.PillR));
+        Require(w.PillStrip.Visibility == Visibility.Visible && w.CompactPillStrip.Visibility == Visibility.Collapsed);
+
+        w.SetOpen(true, animate: false);
+        Require(w.Surface.CornerRadius == new CornerRadius(0, 0, NotchWindow.PanelR, NotchWindow.PanelR));
+        w.Close();
+    });
 }
