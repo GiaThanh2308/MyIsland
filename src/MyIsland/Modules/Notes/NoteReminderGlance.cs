@@ -66,9 +66,22 @@ internal static class NoteReminderGlance
         centerStack.Children.Add(line1);
         centerStack.Children.Add(bodyText);
 
-        var btnComplete = ActionButton("Hoàn thành", "Đánh dấu hoàn thành nhắc nhở", accent: true, () => { if (state.ActiveReminder is { } n) onComplete(n); });
-        var btnSnooze = ActionButton("Hoãn 10 phút", "Hoãn nhắc nhở thêm 10 phút", accent: false, () => { if (state.ActiveReminder is { } n) onSnooze(n); });
-        var btnOpen = ActionButton("Mở ghi chú", "Mở ghi chú này", accent: false, () => { if (state.ActiveReminder is { } n) onOpen(n); });
+        var btnComplete = ActionButton(Loc.T("glance.note.complete"), Loc.T("glance.note.complete_tip"), accent: true, () => { if (state.ActiveReminder is { } n) onComplete(n); });
+        var btnSnooze = ActionButton(Loc.T("glance.note.snooze"), Loc.T("glance.note.snooze_tip"), accent: false, () => { if (state.ActiveReminder is { } n) onSnooze(n); });
+        var btnOpen = ActionButton(Loc.T("glance.note.open"), Loc.T("glance.note.open_tip"), accent: false, () => { if (state.ActiveReminder is { } n) onOpen(n); });
+
+        void ApplyLang()
+        {
+            btnComplete.Content = Loc.T("glance.note.complete");
+            btnComplete.ToolTip = Loc.T("glance.note.complete_tip");
+            AutomationProperties.SetName(btnComplete, (string)btnComplete.Content);
+            btnSnooze.Content = Loc.T("glance.note.snooze");
+            btnSnooze.ToolTip = Loc.T("glance.note.snooze_tip");
+            AutomationProperties.SetName(btnSnooze, (string)btnSnooze.Content);
+            btnOpen.Content = Loc.T("glance.note.open");
+            btnOpen.ToolTip = Loc.T("glance.note.open_tip");
+            AutomationProperties.SetName(btnOpen, (string)btnOpen.Content);
+        }
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(btnComplete);
@@ -102,7 +115,7 @@ internal static class NoteReminderGlance
 
             var wasHidden = root.Visibility != Visibility.Visible;
             titleText.Text = n.DisplayTitle;
-            timeBadge.Text = n.ReminderText.Length > 0 ? $"· {n.ReminderText}" : "· Nhắc nhở";
+            timeBadge.Text = n.ReminderText.Length > 0 ? $"· {n.ReminderText}" : $"· {Loc.T("glance.note.badge")}";
             bodyText.Text = n.Snippet;
 
             GlanceSlot.SetPriority(root, GlancePriority.NoteReminder);
@@ -116,7 +129,7 @@ internal static class NoteReminderGlance
         {
             if (e.PropertyName == nameof(NoteState.ActiveReminder)) Sync();
         };
-        Sync();
+        UiKit.Localize(root, () => { ApplyLang(); Sync(); });
         return root;
     }
 

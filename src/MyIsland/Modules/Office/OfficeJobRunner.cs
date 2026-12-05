@@ -342,18 +342,18 @@ public sealed class OfficeJobRunner : IDisposable
         {
             var pct = (int)Math.Round((totalIn - totalOut) * 100.0 / totalIn);
             meta = pct >= 0
-                ? $"{okRows.Count} tệp · Giảm {pct}% ({OfficeOutputPaths.FormatBytes(totalOut)})"
-                : $"{okRows.Count} tệp · {OfficeOutputPaths.FormatBytes(totalOut)}";
+                ? Core.Loc.F("glance.office.reduced", okRows.Count, pct, OfficeOutputPaths.FormatBytes(totalOut))
+                : Core.Loc.F("glance.office.files_size", okRows.Count, OfficeOutputPaths.FormatBytes(totalOut));
         }
         else
         {
             meta = allOutputs.Length == 1
-                ? $"{Path.GetFileName(allOutputs[0])} · {OfficeOutputPaths.FormatBytes(totalOut)}"
-                : $"{allOutputs.Length} tệp · {OfficeOutputPaths.FormatBytes(totalOut)}";
+                ? Core.Loc.F("glance.office.one_file_size", Path.GetFileName(allOutputs[0]), OfficeOutputPaths.FormatBytes(totalOut))
+                : Core.Loc.F("glance.office.files_size", allOutputs.Length, OfficeOutputPaths.FormatBytes(totalOut));
         }
 
         _state.GlanceToolName = tool.Title;
-        _state.GlanceTitle = $"{tool.Title} hoàn tất";
+        _state.GlanceTitle = Core.Loc.F("glance.office.done", tool.Title);
         _state.GlanceMeta = meta;
         _state.GlanceGlyph = tool.Glyph;
         _state.GlancePrimaryFile = allOutputs[0];

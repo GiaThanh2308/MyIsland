@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using MyIsland.Core;
 using MyIsland.Shell;
+using MyIsland.Theme;
 
 namespace MyIsland.Modules.Media;
 
@@ -12,8 +14,19 @@ public partial class MediaCard : UserControl
         DataContext = m;
         InitializeComponent();
         MediaViews.WirePicker(Picker, m);
-        MediaViews.WireStates(m, Live, Empty, MediaViews.Nothing(true), MediaViews.Unavailable(true));
+        MediaViews.WireStates(m, Live, Empty, () => MediaViews.Nothing(true), () => MediaViews.Unavailable(true));
         Seek.SeekRequested += f => m.Seek(f);
+        UiKit.Localize(this, () =>
+        {
+            PrevBtn.ToolTip = Loc.T("media.prev");
+            NextBtn.ToolTip = Loc.T("media.next");
+            PlayBtn.ToolTip = Loc.T(m.IsPlaying ? "media.pause" : "media.play");
+        });
+        m.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MediaState.IsPlaying))
+                PlayBtn.ToolTip = Loc.T(m.IsPlaying ? "media.pause" : "media.play");
+        };
         SizeChanged += (_, _) =>
         {
             var small = ActualWidth < 300;

@@ -136,9 +136,11 @@ public sealed class ShellController : IShell
         BuildPill();
         BuildGlance();
         _w.PillStrip.SizeChanged += (_, _) => _w.InvalidatePill(); // content changed (segment data): re-measure once, coalesced
-        _w.CompactPillStrip.SizeChanged += (_, _) => _w.InvalidatePill();
+        _w.CompactLeftHost.SizeChanged += (_, _) => _w.InvalidatePill();
+        _w.CompactRightHost.SizeChanged += (_, _) => _w.InvalidatePill();
         _w.InitPill(_general.IslandStyle);
         _w.SetMonitor(_general.MonitorIndex);
+        _w.SetUiScale(_general.UiScale);
         Nudge.Start();
         LoadProfile();
         _ = RefreshBackgroundAsync();
@@ -173,10 +175,18 @@ public sealed class ShellController : IShell
         _w.DragEnded += () => { _fileDrag = false; HideDropScreen(); };
 
         _general.PropertyChanged += OnSetting;
+        Loc.LanguageChanged += RefreshLocalization;
+        _w.Closed += (_, _) =>
+        {
+            Loc.LanguageChanged -= RefreshLocalization;
+            _general.PropertyChanged -= OnSetting;
+        };
+        RefreshLocalization();
         _layout.Changed += () => _store.Save("general", _general);
         _vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName != nameof(ShellViewModel.IsEditMode)) return;
+            if (_built) SpaceTabs();
             EditModeChanged?.Invoke();
             if (!_vm.IsEditMode && !_hovering) StartLeave();
         };
@@ -288,6 +298,11 @@ public sealed class ShellController : IShell
             _w.CompactFallbackLeft.Visibility = anyLeftVisible ? Visibility.Collapsed : Visibility.Visible;
             var changed = maxPriority != _lastCompactPriority;
             _lastCompactPriority = maxPriority;
+            if (HasHighPriorityLiveActivity && _w.IsMorphAlertActive)
+            {
+                _w.ClearMorphAlert(animate: false);
+                UpdateGlance();
+            }
             if (changed) _w.InvalidatePill(exact: true);
         }
         else
@@ -295,6 +310,11 @@ public sealed class ShellController : IShell
             ApplyHostMargins(items, maxPriority, slot => slot == SegmentSlot.PillLeft ? 18 : 12);
             var changed = maxPriority != _lastPillPriority;
             _lastPillPriority = maxPriority;
+            if (HasHighPriorityLiveActivity && _w.IsMorphAlertActive)
+            {
+                _w.ClearMorphAlert(animate: false);
+                UpdateGlance();
+            }
             if (changed) _w.InvalidatePill(exact: true);
         }
     }
@@ -362,7 +382,6 @@ public sealed class ShellController : IShell
         foreach (var (id, button) in _tabButtons) button.Visibility = IsTabVisible(id) ? Visibility.Visible : Visibility.Collapsed;
         SpaceTabs();
         if (!IsTabVisible(_activeTab)) SelectTab("home");
-        else UpdateTabIndicator(false);
         if (!IsTabVisible(_general.LastTab)) _general.LastTab = "home";
     }
 
@@ -378,6 +397,14 @@ public sealed class ShellController : IShell
             if (p > maxPriority) maxPriority = p;
         }
 
+        // While the pill is morphed for an alert, temporarily suppress Default glance strips (e.g. LyricsBarMode), restoring immediately when collapsed.
+        if (_w.IsMorphAlertActive && maxPriority == GlancePriority.Default)
+        {
+            foreach (var (host, _, _) in _glanceSegments) host.Visibility = Visibility.Collapsed;
+            _vm.ShowGlance = false;
+            return;
+        }
+
         // The shell owns the gap between glance segments: only between visible ones.
         var any = false;
         foreach (var (host, inner, d) in _glanceSegments)
@@ -390,6 +417,21 @@ public sealed class ShellController : IShell
             any = true;
         }
         _vm.ShowGlance = _mode == ShellMode.Collapsed && any;
+
+        if (any && maxPriority == GlancePriority.ChatPopup)
+        {
+            _w.Glance.SetResourceReference(Border.BackgroundProperty, "SurfaceRaisedBrush");
+            _w.Glance.SetResourceReference(Border.BorderBrushProperty, "StrokeStrongBrush");
+            _w.Glance.CornerRadius = new CornerRadius(16);
+            _w.Glance.Padding = new Thickness(12, 9, 12, 9);
+        }
+        else
+        {
+            _w.Glance.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            _w.Glance.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
+            _w.Glance.CornerRadius = new CornerRadius(12);
+            _w.Glance.Padding = new Thickness(10, 0, 12, 0);
+        }
     }
 
     // ---------- panel open / close ----------
@@ -403,7 +445,7 @@ public sealed class ShellController : IShell
         StopTimers();
         MemoryTrim.Cancel();
         var now = DateTime.Now;
-        _vm.DateText = now.ToString("ddd, MMM d", UiCulture.Value);
+        _vm.DateText = now.ToString(Loc.T("panel.date_format"), UiCulture.Value);
         SetMode(ShellMode.Expanded);
         _w.SetOpen(true);
     }
@@ -519,7 +561,37 @@ public sealed class ShellController : IShell
         return new CaptureHide(this);
     }
 
+    bool HasHighPriorityLiveActivity => _lastCompactPriority >= 100 || _lastPillPriority >= 100;
+
     public void SetExcludeFromCapture(bool exclude) => _w.SetExcludeFromCapture(exclude);
+    public void InvalidatePill(bool exact = false) => _w.InvalidatePill(exact);
+
+    public bool SetMorphAlert(MorphAlertRequest? alert)
+    {
+        if (alert is null)
+        {
+            _w.SetMorphAlert(null);
+            UpdateGlance();
+            return false;
+        }
+        if (_mode != ShellMode.Collapsed || HasHighPriorityLiveActivity)
+        {
+            if (_w.IsMorphAlertActive)
+            {
+                _w.ClearMorphAlert(animate: false);
+                UpdateGlance();
+            }
+            return false;
+        }
+        _hoverCollapse?.Stop();
+        _dwell?.Stop();
+        _w.SetMorphAlert(alert);
+        UpdateGlance();
+        return true;
+    }
+
+    public void UpdateMorphAlertCountdown(bool paused, long remainingMs = 0) =>
+        _w.UpdateMorphAlertCountdown(paused, remainingMs);
 
     sealed class CaptureHide(ShellController s) : IDisposable
     {
@@ -591,7 +663,7 @@ public sealed class ShellController : IShell
     void OnSurfaceHoverEnter()
     {
         _hoverCollapse?.Stop();
-        if (_mode == ShellMode.Collapsed && !_hoverQuiet && _general.IslandStyle == IslandStyle.DynamicIsland)
+        if (_mode == ShellMode.Collapsed && !_hoverQuiet && !_w.IsMorphAlertActive && _general.IslandStyle == IslandStyle.DynamicIsland)
             _w.SetHoverExpanded(true);
     }
 
@@ -611,7 +683,7 @@ public sealed class ShellController : IShell
     {
         _hovering = true;
         _leave?.Stop();
-        if (_mode == ShellMode.Collapsed && !_hoverQuiet && !OpensOnClick && _general.IslandStyle == IslandStyle.Notch)
+        if (_mode == ShellMode.Collapsed && !_hoverQuiet && !_w.IsMorphAlertActive && !OpensOnClick && _general.IslandStyle == IslandStyle.Notch)
             Start(ref _dwell, _general.HoverDwellMs, OpenPanel);
     }
 
@@ -665,6 +737,7 @@ public sealed class ShellController : IShell
     /// <summary>Shows the drop screen for <paramref name="files"/> (built on first use). It shows inside the panel, so it is seen once the panel opens.</summary>
     internal void ShowDropScreen(IReadOnlyList<string> files)
     {
+        _leave?.Stop();
         EnsurePanelBuilt();
         if (_drop is null)
         {
@@ -759,14 +832,25 @@ public sealed class ShellController : IShell
         foreach (var t in OrderedTabs())
         {
             var id = t.Id;
-            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("TabButton"), Content = t.Glyph, ToolTip = t.Title, GroupName = "tabs", Tag = id };
+            var label = TabNavLabel(t);
+            var rb = new RadioButton
+            {
+                Style = (Style)Application.Current.FindResource("TabButton"),
+                Content = label,
+                ToolTip = label,
+                GroupName = "tabs",
+                Tag = id,
+            };
+            TabSlot.SetGlyph(rb, t.Glyph);
             System.Windows.Automation.AutomationProperties.SetAutomationId(rb, $"tab-{id}");
+            System.Windows.Automation.AutomationProperties.SetName(rb, label);
             rb.Click += (_, _) => SelectTab(id);
             rb.Checked += (_, _) => SelectTab(id);
             strip.Children.Add(rb);
             _tabButtons[id] = rb;
             rb.Visibility = IsTabVisible(id) ? Visibility.Visible : Visibility.Collapsed;
         }
+        RefreshLocalization();
         _tabs.Changed += UpdateTabBadges;
         UpdateTabBadges();
         SpaceTabs();
@@ -814,7 +898,7 @@ public sealed class ShellController : IShell
         }
         foreach (var (k, el) in _tabViews) el.Visibility = k == id ? Visibility.Visible : Visibility.Hidden;
         if (_tabButtons.TryGetValue(id, out var rb) && rb.IsChecked != true) rb.IsChecked = true;
-        UpdateTabIndicator(changed, id);
+        _vm.ActiveTabTitle = TabNavLabel(t);
         if (changed && _mode == ShellMode.Expanded && Motion.Enabled) FadeIn(slot);
         _vm.IsHomeSelected = id == "home";
         if (id != "home") IsEditMode = false;
@@ -846,24 +930,66 @@ public sealed class ShellController : IShell
             if (byId.ContainsKey(t.Id)) yield return t;
     }
 
-    void SpaceTabs()
+    static string TabNavLabel(TabDescriptor t) => Loc.TabTitle(t.Id, t.Title);
+
+    void RefreshLocalization()
     {
-        var count = _w.TabStrip.Children.OfType<FrameworkElement>().Count(b => b.Visibility == Visibility.Visible);
-        var width = count >= 14 ? 26d : count >= 12 ? 28d : count >= 8 ? 32d : NotchWindow.TabW;
-        var i = 0;
-        foreach (FrameworkElement child in _w.TabStrip.Children)
+        if (!_w.Dispatcher.CheckAccess()) { _w.Dispatcher.BeginInvoke(RefreshLocalization); return; }
+        _vm.DateText = DateTime.Now.ToString(Loc.T("panel.date_format"), UiCulture.Value);
+        _w.EditBtn.ToolTip = Loc.T("panel.edit_layout");
+        _w.PinBtn.ToolTip = Loc.T("panel.keep_open");
+        _w.SettingsBtn.ToolTip = Loc.T("panel.settings");
+        foreach (var (id, rb) in _tabButtons)
         {
-            child.Width = width;
-            child.Margin = new Thickness(child.Visibility != Visibility.Visible || i++ == 0 ? 0 : 2, 0, 0, 0);
+            var label = Loc.TabTitle(id, _tabs.Find(id)?.Title ?? id);
+            rb.Content = label;
+            rb.ToolTip = label;
+            System.Windows.Automation.AutomationProperties.SetName(rb, label);
         }
-        _w.TabIndicator.Width = width;
+        if (_tabs.Find(_activeTab) is { } active)
+            _vm.ActiveTabTitle = TabNavLabel(active);
+        else
+            _vm.ActiveTabTitle = Loc.TabTitle(_activeTab, _activeTab);
     }
 
-    void UpdateTabIndicator(bool animate, string? id = null)
+    static int TabGroup(string id) => id switch
     {
-        var visible = _w.TabStrip.Children.OfType<FrameworkElement>().Where(b => b.Visibility == Visibility.Visible).ToList();
-        var index = Math.Max(0, visible.FindIndex(b => (string)b.Tag == (id ?? _activeTab)));
-        _w.MoveTabIndicator(index * ((visible.FirstOrDefault()?.Width ?? NotchWindow.TabW) + NotchWindow.TabGap), animate);
+        "home" or "agents" or "media" => 0,
+        "clipboard" or "notes" or "bookmarks" or "ai" or "capture" or "search" => 1,
+        _ => 2,
+    };
+
+    void SpaceTabs()
+    {
+        var strip = _w.TabStrip.Children;
+        var buttons = strip.OfType<RadioButton>().ToList();
+        strip.Clear();
+
+        int? prevGroup = null;
+        foreach (var rb in buttons)
+        {
+            var id = (string)rb.Tag;
+            var visible = rb.Visibility == Visibility.Visible;
+            if (visible && !_vm.IsEditMode)
+            {
+                var group = TabGroup(id);
+                if (prevGroup is { } pg && pg != group)
+                {
+                    var sep = new Border
+                    {
+                        Tag = "nav-divider",
+                        Height = 1,
+                        Margin = new Thickness(6, 4, 6, 6),
+                        IsHitTestVisible = false,
+                    };
+                    sep.SetResourceReference(Border.BackgroundProperty, "StrokeBrush");
+                    strip.Add(sep);
+                }
+                prevGroup = group;
+            }
+            rb.Margin = new Thickness(0, 0, 0, 2);
+            strip.Add(rb);
+        }
     }
 
     /// <summary>Edit mode: moves tab <paramref name="id"/> into the slot held by <paramref name="targetId"/> and saves the order
@@ -928,6 +1054,8 @@ public sealed class ShellController : IShell
         _store.Save("general", _general);
         switch (e.PropertyName)
         {
+            case nameof(GeneralSettings.Language): Loc.SetLanguage(_general.Language); break;
+            case nameof(GeneralSettings.UiScale): _w.SetUiScale(_general.UiScale); break;
             case nameof(GeneralSettings.MonitorIndex): _w.SetMonitor(_general.MonitorIndex); break;
             case nameof(GeneralSettings.AccentColor) or nameof(GeneralSettings.Theme)
                 or nameof(GeneralSettings.VisualPreset) or nameof(GeneralSettings.UseWindowsAccent)
@@ -936,10 +1064,12 @@ public sealed class ShellController : IShell
                 _w.RefreshBackgroundTheme();
                 break;
             case nameof(GeneralSettings.BackgroundImagePath) or nameof(GeneralSettings.BackgroundBlur):
+                if (e.PropertyName == nameof(GeneralSettings.BackgroundImagePath)) ThemeManager.Apply(_general);
                 _ = RefreshBackgroundAsync();
                 break;
             case nameof(GeneralSettings.BackgroundScope) or nameof(GeneralSettings.BackgroundFocalX)
                 or nameof(GeneralSettings.BackgroundFocalY) or nameof(GeneralSettings.BackgroundScrimOpacity):
+                if (e.PropertyName == nameof(GeneralSettings.BackgroundScope)) ThemeManager.Apply(_general);
                 _w.SetBackground(_bgBitmap, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
                 break;
             case nameof(GeneralSettings.IslandStyle):

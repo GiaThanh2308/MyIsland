@@ -1,10 +1,10 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
 using Microsoft.Win32;
+using MyIsland.Core;
 using MyIsland.Shell;
 using MyIsland.Theme;
 
@@ -43,8 +43,51 @@ public partial class OfficeTab : UserControl
         _state.Queue.CollectionChanged += (_, _) => RefreshQueueUi();
         _state.Results.CollectionChanged += (_, _) => RefreshResultsUi();
 
-        RebuildCatalogCards();
+        UiKit.Localize(this, () =>
+        {
+            ApplyLocalization();
+            RebuildCatalogCards();
+            if (_state.IsToolView)
+                RefreshActiveToolStrings();
+            RefreshQueueUi();
+            RefreshResultsUi();
+        });
         SyncStateToUi();
+    }
+
+    void ApplyLocalization()
+    {
+        AutomationProperties.SetName(SearchBox, Loc.T("office.search_name"));
+        SearchPlaceholder.Text = Loc.T("office.search_placeholder");
+        ClearSearchBtn.ToolTip = Loc.T("office.clear_search_tip");
+        CatalogSettingsBtn.ToolTip = Loc.T("office.settings_tip");
+        FilterAll.Content = Loc.T("office.filter.all");
+        FilterConvert.Content = Loc.T("office.filter.convert");
+        FilterPdf.Content = Loc.T("office.filter.pdf");
+        FilterImage.Content = Loc.T("office.filter.image");
+        FilterWordExcel.Content = Loc.T("office.filter.word_excel");
+
+        BackBtn.ToolTip = Loc.T("office.back_tip");
+        AddFilesBtn.Content = Loc.T("office.add_files");
+        AutomationProperties.SetName(AddFilesBtn, Loc.T("office.add_files_name"));
+        ToolSettingsBtn.ToolTip = Loc.T("office.settings_tip");
+        ClearQueueBtn.Content = Loc.T("office.clear_all");
+        AutomationProperties.SetName(ClearQueueBtn, Loc.T("office.clear_all_name"));
+        DropHereText.Text = Loc.T("office.drop_here");
+        ResultsEmptyHint.Text = Loc.T("office.no_results");
+        CancelBtn.Content = Loc.T("office.cancel");
+        RunBtn.Content = Loc.T("office.run");
+    }
+
+    void RefreshActiveToolStrings()
+    {
+        var tool = OfficeToolRegistry.Get(_state.ActiveTool);
+        ToolHeaderIconHost.Content = OfficeIcons.Create(tool.Id, 30);
+        ToolHeaderTitle.Text = tool.LocalizedTitle;
+        ToolHeaderSubtitle.Text = tool.LocalizedSubtitle;
+        AcceptedExtHint.Text = Loc.F("office.supported_ext", string.Join(", ", tool.AcceptedExtensions));
+        BuildOptionsFor(tool.Id);
+        RefreshOutputDirLabel();
     }
 
     // ---------- Catalog View ----------
@@ -81,9 +124,10 @@ public partial class OfficeTab : UserControl
         var filtered = OfficeToolRegistry.All.Where(t =>
             (_filter == OfficeGroup.All || t.Group == _filter) &&
             (string.IsNullOrEmpty(query)
-             || t.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
-             || t.Subtitle.Contains(query, StringComparison.OrdinalIgnoreCase)
-             || t.GroupLabel.Contains(query, StringComparison.OrdinalIgnoreCase)));
+             || t.LocalizedTitle.Contains(query, StringComparison.OrdinalIgnoreCase)
+             || t.LocalizedSubtitle.Contains(query, StringComparison.OrdinalIgnoreCase)
+             || t.LocalizedGroupLabel.Contains(query, StringComparison.OrdinalIgnoreCase)
+             || t.Title.Contains(query, StringComparison.OrdinalIgnoreCase)));
 
         foreach (var tool in filtered)
             ToolsGrid.Children.Add(BuildToolCard(tool));
@@ -91,69 +135,58 @@ public partial class OfficeTab : UserControl
 
     FrameworkElement BuildToolCard(OfficeToolDescriptor tool)
     {
-        var icon = new TextBlock
-        {
-            Text = tool.Glyph,
-            Style = (Style)FindResource("Glyph"),
-            FontSize = 15,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        icon.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-
-        var iconTile = new Border
-        {
-            Width = 32,
-            Height = 32,
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 10, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = icon,
-        };
-        iconTile.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
-        iconTile.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
+        var iconTile = OfficeIcons.Create(tool.Id, 36);
+        iconTile.Margin = new Thickness(0, 0, 10, 0);
+        iconTile.VerticalAlignment = VerticalAlignment.Center;
 
         var title = new TextBlock
         {
-            Text = tool.Title,
+            Text = tool.LocalizedTitle,
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
 
-        var badgeText = tool.IsWorkspace ? "Workspace" : tool.GroupLabel;
+        var badgeText = tool.IsWorkspace ? Loc.T("office.tag.workspace") : tool.LocalizedGroupLabel;
         var badgeLabel = new TextBlock
         {
             Text = badgeText,
             FontSize = 10,
+            FontWeight = FontWeights.Medium,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        badgeLabel.SetResourceReference(TextBlock.ForegroundProperty, tool.IsWorkspace ? "AccentBrush" : "TextTertiaryBrush");
+        badgeLabel.SetResourceReference(TextBlock.ForegroundProperty, tool.IsWorkspace ? "AccentBrush" : "TextSecondaryBrush");
 
         var badge = new Border
         {
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(6, 1, 6, 1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 1.5, 6, 1.5),
             Margin = new Thickness(6, 0, 0, 0),
+            BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Child = badgeLabel,
         };
-        badge.SetResourceReference(Border.BackgroundProperty, tool.IsWorkspace ? "AccentSoftBrush" : "ControlBrush");
+        badge.SetResourceReference(Border.BackgroundProperty, tool.IsWorkspace ? "AccentSoftBrush" : "SurfaceRaisedBrush");
+        badge.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
 
-        var topRow = new StackPanel { Orientation = Orientation.Horizontal };
+        var topRow = new Grid();
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(title, 0);
+        Grid.SetColumn(badge, 1);
         topRow.Children.Add(title);
         topRow.Children.Add(badge);
 
         var sub = new TextBlock
         {
-            Text = tool.Subtitle,
-            Style = (Style)FindResource("Caption"),
+            Text = tool.LocalizedSubtitle,
             FontSize = 11,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 2, 0, 0),
         };
+        sub.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
 
         var textCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         textCol.Children.Add(topRow);
@@ -169,14 +202,15 @@ public partial class OfficeTab : UserControl
 
         var btn = new Button
         {
+            Style = (Style)FindResource("OfficeToolCardButton"),
             Content = grid,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(0, 0, 8, 8),
             Padding = new Thickness(10, 8, 10, 8),
-            ToolTip = tool.Subtitle,
+            ToolTip = $"{tool.LocalizedTitle}: {tool.LocalizedSubtitle}",
             AllowDrop = true,
         };
-        AutomationProperties.SetName(btn, tool.Title);
+        AutomationProperties.SetName(btn, tool.LocalizedTitle);
         btn.Click += (_, _) => ActivateTool(tool);
         btn.DragOver += (_, e) =>
         {
@@ -213,7 +247,7 @@ public partial class OfficeTab : UserControl
             {
                 var dlg = new OpenFileDialog
                 {
-                    Title = $"Chọn tệp PDF cho {tool.Title}",
+                    Title = Loc.F("office.pick_pdf_for", tool.LocalizedTitle),
                     Filter = tool.FileDialogFilter,
                     Multiselect = false,
                 };
@@ -253,14 +287,8 @@ public partial class OfficeTab : UserControl
         _state.HasError = false;
         _state.IsToolView = true;
 
-        ToolHeaderGlyph.Text = tool.Glyph;
-        ToolHeaderTitle.Text = tool.Title;
-        ToolHeaderSubtitle.Text = tool.Subtitle;
-        AcceptedExtHint.Text = $"Hỗ trợ: {string.Join(", ", tool.AcceptedExtensions)}";
         QueueTabBtn.IsChecked = true;
-
-        BuildOptionsFor(tool.Id);
-        RefreshOutputDirLabel();
+        RefreshActiveToolStrings();
         RefreshQueueUi();
         RefreshResultsUi();
     }
@@ -302,7 +330,7 @@ public partial class OfficeTab : UserControl
         {
             var dlg = new OpenFileDialog
             {
-                Title = $"Chọn tệp cho {tool.Title}",
+                Title = Loc.F("office.pick_files_for", tool.LocalizedTitle),
                 Filter = tool.FileDialogFilter,
                 Multiselect = true,
             };
@@ -397,12 +425,13 @@ public partial class OfficeTab : UserControl
                 FontSize = 10.5,
                 Margin = new Thickness(0, 1, 0, 0),
             };
+            System.Windows.Documents.Typography.SetNumeralAlignment(sizeBlock, FontNumeralAlignment.Tabular);
 
             var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             infoStack.Children.Add(nameBlock);
             infoStack.Children.Add(sizeBlock);
 
-            var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            var row = new Grid();
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Grid.SetColumn(infoStack, 0);
@@ -417,10 +446,10 @@ public partial class OfficeTab : UserControl
                     Padding = new Thickness(6, 3, 6, 3),
                     FontSize = 11,
                     Text = item.PageRange,
-                    ToolTip = "Khoảng trang (trống = tất cả, ví dụ 1-3, 5)",
+                    ToolTip = Loc.T("office.page_range_tip"),
                     Margin = new Thickness(0, 0, 4, 0),
                 };
-                AutomationProperties.SetName(rangeBox, $"Khoảng trang cho {item.FileName}");
+                AutomationProperties.SetName(rangeBox, Loc.T("office.page_range_tip"));
                 rangeBox.TextChanged += (_, _) => item.PageRange = rangeBox.Text;
                 right.Children.Add(rangeBox);
             }
@@ -433,7 +462,7 @@ public partial class OfficeTab : UserControl
                     Width = 22,
                     Height = 22,
                     Content = "\uE70E",
-                    ToolTip = "Di chuyển lên",
+                    ToolTip = Loc.T("office.move_up"),
                     IsEnabled = idx > 0 && !_state.IsRunning,
                 };
                 upBtn.Click += (_, _) => MoveQueueItem(idx, idx - 1);
@@ -444,7 +473,7 @@ public partial class OfficeTab : UserControl
                     Width = 22,
                     Height = 22,
                     Content = "\uE70D",
-                    ToolTip = "Di chuyển xuống",
+                    ToolTip = Loc.T("office.move_down"),
                     IsEnabled = idx < _state.Queue.Count - 1 && !_state.IsRunning,
                 };
                 downBtn.Click += (_, _) => MoveQueueItem(idx, idx + 1);
@@ -459,7 +488,7 @@ public partial class OfficeTab : UserControl
                 Width = 22,
                 Height = 22,
                 Content = Glyphs.Close,
-                ToolTip = "Xóa khỏi hàng đợi",
+                ToolTip = Loc.T("office.remove_item"),
                 IsEnabled = !_state.IsRunning,
             };
             delBtn.Click += (_, _) =>
@@ -489,7 +518,7 @@ public partial class OfficeTab : UserControl
         bool hasItems = _state.Queue.Count > 0;
         DropEmptyHint.Visibility = hasItems ? Visibility.Collapsed : Visibility.Visible;
         QueueScroll.Visibility = hasItems ? Visibility.Visible : Visibility.Collapsed;
-        QueueTabBtn.Content = hasItems ? $"Hàng đợi ({_state.Queue.Count})" : "Hàng đợi";
+        QueueTabBtn.Content = hasItems ? Loc.F("office.queue_count", _state.Queue.Count) : Loc.T("office.queue");
         ClearQueueBtn.Visibility = hasItems && QueueTabBtn.IsChecked == true && !_state.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         RunBtn.IsEnabled = hasItems && !_state.IsRunning;
     }
@@ -527,6 +556,7 @@ public partial class OfficeTab : UserControl
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 1, 0, 0),
             };
+            System.Windows.Documents.Typography.SetNumeralAlignment(detail, FontNumeralAlignment.Tabular);
 
             var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             textStack.Children.Add(title);
@@ -548,7 +578,7 @@ public partial class OfficeTab : UserControl
                     Width = 24,
                     Height = 24,
                     Content = "\uE8A7",
-                    ToolTip = "Mở tệp kết quả",
+                    ToolTip = Loc.T("office.open_file"),
                 };
                 openBtn.Click += (_, _) => OfficeJobRunner.OpenFile(r.PrimaryOutputPath);
 
@@ -558,7 +588,7 @@ public partial class OfficeTab : UserControl
                     Width = 24,
                     Height = 24,
                     Content = Glyphs.Folder,
-                    ToolTip = "Mở thư mục chứa tệp",
+                    ToolTip = Loc.T("office.open_folder"),
                 };
                 folderBtn.Click += (_, _) => OfficeJobRunner.OpenFolderFor(r.PrimaryOutputPath);
 
@@ -568,7 +598,7 @@ public partial class OfficeTab : UserControl
                     Width = 24,
                     Height = 24,
                     Content = "\uE8EA",
-                    ToolTip = "Gửi sang Transfer",
+                    ToolTip = Loc.T("office.send_transfer"),
                 };
                 transferBtn.Click += (_, _) => _runner.SendFilesToTransfer(r.AllOutputPaths.ToArray());
 
@@ -593,7 +623,7 @@ public partial class OfficeTab : UserControl
         }
 
         bool hasResults = _state.Results.Count > 0;
-        ResultsTabBtn.Content = hasResults ? $"Kết quả ({_state.Results.Count})" : "Kết quả";
+        ResultsTabBtn.Content = hasResults ? Loc.F("office.results_count", _state.Results.Count) : Loc.T("office.results");
         ResultsEmptyHint.Visibility = hasResults ? Visibility.Collapsed : Visibility.Visible;
         ResultsScroll.Visibility = hasResults ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -603,137 +633,139 @@ public partial class OfficeTab : UserControl
     void BuildOptionsFor(OfficeToolId toolId)
     {
         OptionsHost.Children.Clear();
-        OptionsHost.Children.Add(new TextBlock
+        var heading = new TextBlock
         {
-            Text = "Tùy chọn xử lý",
+            Text = Loc.T("office.options_title"),
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 0, 0, 8),
-        });
+        };
+        heading.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        OptionsHost.Children.Add(heading);
 
         switch (toolId)
         {
             case OfficeToolId.ToPdf:
             {
-                var cb = MakeCheck("Ưu tiên MS Office / LibreOffice", _options.PreferExternalOffice, v => _options.PreferExternalOffice = v);
+                var cb = MakeCheck(Loc.T("office.opt.prefer_office"), _options.PreferExternalOffice, v => _options.PreferExternalOffice = v);
                 OptionsHost.Children.Add(cb);
-                OptionsHost.Children.Add(MakeHint("Tự động chuyển bằng engine thuần .NET offline nếu máy không cài Office."));
+                OptionsHost.Children.Add(MakeHint(Loc.T("office.opt.prefer_office_hint")));
                 break;
             }
             case OfficeToolId.ImagesToPdf:
             {
-                var sizeBox = MakeCombo(["Tự khớp ảnh", "A4 dọc", "A4 ngang"], (int)_options.ImagePdfPageSize, i => _options.ImagePdfPageSize = (ImagePdfPageSize)i, "Khổ giấy PDF");
-                var marginBox = MakeCombo(["Không lề (0 pt)", "Lề nhỏ (18 pt)", "Lề vừa (36 pt)"],
+                var sizeBox = MakeCombo([Loc.T("office.opt.page_size_fit"), Loc.T("office.opt.page_size_a4p"), Loc.T("office.opt.page_size_a4l")], (int)_options.ImagePdfPageSize, i => _options.ImagePdfPageSize = (ImagePdfPageSize)i, Loc.T("office.opt.page_size"));
+                var marginBox = MakeCombo([Loc.T("office.opt.margin_0"), Loc.T("office.opt.margin_18"), Loc.T("office.opt.margin_36")],
                     _options.ImagePdfMarginPt <= 1 ? 0 : _options.ImagePdfMarginPt >= 30 ? 2 : 1,
-                    i => _options.ImagePdfMarginPt = i == 0 ? 0 : i == 2 ? 36 : 18, "Lề trang PDF");
-                OptionsHost.Children.Add(MakeLabeled("Khổ giấy", sizeBox));
-                OptionsHost.Children.Add(MakeLabeled("Lề trang", marginBox));
+                    i => _options.ImagePdfMarginPt = i == 0 ? 0 : i == 2 ? 36 : 18, Loc.T("office.opt.margin"));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.page_size"), sizeBox));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.margin"), marginBox));
                 break;
             }
             case OfficeToolId.PdfToImages:
             {
-                var fmtBox = MakeCombo(["PNG (nét nhất)", "JPG (nhẹ hơn)"], _options.PdfToImagesUseJpg ? 1 : 0, i => _options.PdfToImagesUseJpg = i == 1, "Định dạng ảnh xuất");
+                var fmtBox = MakeCombo([Loc.T("office.opt.png_sharp"), Loc.T("office.opt.jpg_small")], _options.PdfToImagesUseJpg ? 1 : 0, i => _options.PdfToImagesUseJpg = i == 1, Loc.T("office.opt.format"));
                 var dpiBox = MakeCombo(["150 DPI", "200 DPI", "300 DPI"], _options.PdfToImagesDpi switch { 150 => 0, 300 => 2, _ => 1 },
-                    i => _options.PdfToImagesDpi = i switch { 0 => 150, 2 => 300, _ => 200 }, "Độ phân giải DPI");
-                var rangeBox = MakeTextBox(_options.PdfToImagesPageRange, "Để trống = tất cả (hoặc 1-3, 5)", v => _options.PdfToImagesPageRange = v, "Khoảng trang PDF sang Ảnh");
-                OptionsHost.Children.Add(MakeLabeled("Định dạng", fmtBox));
-                OptionsHost.Children.Add(MakeLabeled("Độ phân giải", dpiBox));
-                OptionsHost.Children.Add(MakeLabeled("Khoảng trang", rangeBox));
+                    i => _options.PdfToImagesDpi = i switch { 0 => 150, 2 => 300, _ => 200 }, Loc.T("office.opt.dpi"));
+                var rangeBox = MakeTextBox(_options.PdfToImagesPageRange, Loc.T("office.opt.range_tip"), v => _options.PdfToImagesPageRange = v, Loc.T("office.opt.range"));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.format"), fmtBox));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.dpi"), dpiBox));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.range"), rangeBox));
                 break;
             }
             case OfficeToolId.PdfToWord:
             {
-                var scanCb = MakeCheck("Nhúng ảnh cho trang dạng scan", _options.PdfToWordEmbedScanImages, v => _options.PdfToWordEmbedScanImages = v);
-                var allImgCb = MakeCheck("Xuất tất cả trang dạng ảnh", _options.PdfToWordAllPagesAsImages, v => _options.PdfToWordAllPagesAsImages = v);
+                var scanCb = MakeCheck(Loc.T("office.opt.scan_img"), _options.PdfToWordEmbedScanImages, v => _options.PdfToWordEmbedScanImages = v);
+                var allImgCb = MakeCheck(Loc.T("office.opt.all_img"), _options.PdfToWordAllPagesAsImages, v => _options.PdfToWordAllPagesAsImages = v);
                 OptionsHost.Children.Add(scanCb);
                 OptionsHost.Children.Add(allImgCb);
-                OptionsHost.Children.Add(MakeHint("Giữ chuẩn Unicode UTF-8 tiếng Việt khi mở trên Word."));
+                OptionsHost.Children.Add(MakeHint(Loc.T("office.opt.utf8_hint")));
                 break;
             }
             case OfficeToolId.PdfMerge:
             {
-                OptionsHost.Children.Add(MakeHint("Dùng mũi tên lên/xuống ở danh sách bên trái để sắp xếp thứ tự tệp, và nhập khoảng trang (nếu cần) cho từng tệp."));
+                OptionsHost.Children.Add(MakeHint(Loc.T("office.opt.merge_hint")));
                 break;
             }
             case OfficeToolId.PdfSplit:
             {
-                var modeBox = MakeCombo(["Khoảng trang tùy chỉnh", "Mỗi N trang thành 1 tệp", "Tách từng trang đơn lẻ"], (int)_options.SplitMode, i =>
+                var modeBox = MakeCombo([Loc.T("office.opt.split_custom"), Loc.T("office.opt.split_every_n"), Loc.T("office.opt.split_single")], (int)_options.SplitMode, i =>
                 {
                     _options.SplitMode = (PdfSplitMode)i;
                     BuildOptionsFor(OfficeToolId.PdfSplit);
-                }, "Chế độ tách PDF");
-                OptionsHost.Children.Add(MakeLabeled("Chế độ tách", modeBox));
+                }, Loc.T("office.opt.split_mode"));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.split_mode"), modeBox));
 
                 if (_options.SplitMode == PdfSplitMode.CustomRanges)
                 {
-                    var rangeBox = MakeTextBox(_options.SplitCustomRanges, "Ví dụ: 1-3, 5, 8-10", v => _options.SplitCustomRanges = v, "Khoảng trang tách PDF");
-                    var combineCb = MakeCheck("Gộp các khoảng vào 1 tệp", _options.SplitCombineCustomRanges, v => _options.SplitCombineCustomRanges = v);
-                    OptionsHost.Children.Add(MakeLabeled("Khoảng trang", rangeBox));
+                    var rangeBox = MakeTextBox(_options.SplitCustomRanges, Loc.T("office.opt.range_example"), v => _options.SplitCustomRanges = v, Loc.T("office.opt.range"));
+                    var combineCb = MakeCheck(Loc.T("office.opt.combine_ranges"), _options.SplitCombineCustomRanges, v => _options.SplitCombineCustomRanges = v);
+                    OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.range"), rangeBox));
                     OptionsHost.Children.Add(combineCb);
                 }
                 else if (_options.SplitMode == PdfSplitMode.EveryNPages)
                 {
-                    var nBox = MakeTextBox(_options.SplitEveryNPages.ToString(), "Số trang mỗi tệp", v =>
+                    var nBox = MakeTextBox(_options.SplitEveryNPages.ToString(), Loc.T("office.opt.pages_per_file"), v =>
                     {
                         if (int.TryParse(v, out int n) && n >= 1) _options.SplitEveryNPages = n;
-                    }, "Số trang mỗi tệp");
-                    OptionsHost.Children.Add(MakeLabeled("Số trang mỗi tệp (N)", nBox));
+                    }, Loc.T("office.opt.pages_per_file"));
+                    OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.pages_per_file"), nBox));
                 }
                 break;
             }
             case OfficeToolId.PdfCompress:
             {
-                var levelBox = MakeCombo(["Nhẹ (ưu tiên nét)", "Cân bằng", "Mạnh (giảm sâu)"], (int)_options.PdfCompression,
-                    i => _options.PdfCompression = (PdfCompressionLevel)i, "Mức nén PDF");
-                OptionsHost.Children.Add(MakeLabeled("Mức nén", levelBox));
-                OptionsHost.Children.Add(MakeHint("Tối ưu luồng nội dung và tái nén ảnh nhúng theo mức đã chọn."));
+                var levelBox = MakeCombo([Loc.T("settings.office.pdf_light"), Loc.T("settings.office.pdf_balanced"), Loc.T("settings.office.pdf_strong")], (int)_options.PdfCompression,
+                    i => _options.PdfCompression = (PdfCompressionLevel)i, Loc.T("office.opt.compress_level"));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.compress_level"), levelBox));
+                OptionsHost.Children.Add(MakeHint(Loc.T("office.opt.compress_hint")));
                 break;
             }
             case OfficeToolId.ImageConvert:
             {
                 var fmtBox = MakeCombo(["PNG", "JPG", "WebP", "BMP", "ICO"], (int)_options.ImageFormat,
-                    i => _options.ImageFormat = (ImageTargetFormat)i, "Định dạng ảnh đích");
-                OptionsHost.Children.Add(MakeLabeled("Định dạng đích", fmtBox));
+                    i => _options.ImageFormat = (ImageTargetFormat)i, Loc.T("office.opt.target_fmt"));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.target_fmt"), fmtBox));
                 OptionsHost.Children.Add(MakeQualitySlider());
-                OptionsHost.Children.Add(MakeHint("Ảnh trong suốt chuyển sang JPG tự động lót nền trắng."));
+                OptionsHost.Children.Add(MakeHint(Loc.T("office.opt.jpg_white_hint")));
                 break;
             }
             case OfficeToolId.ImageCompress:
             {
                 OptionsHost.Children.Add(MakeQualitySlider());
-                var maxWBox = MakeTextBox(_options.ImageMaxWidth?.ToString() ?? "", "Ví dụ: 1920 (trống = giữ nguyên)", v =>
+                var maxWBox = MakeTextBox(_options.ImageMaxWidth?.ToString() ?? "", Loc.T("office.opt.max_px_tip"), v =>
                 {
                     _options.ImageMaxWidth = int.TryParse(v, out int w) && w > 0 ? w : null;
                     _options.ImageMaxHeight = _options.ImageMaxWidth;
-                }, "Giới hạn chiều rộng hoặc cao tối đa");
-                var exifCb = MakeCheck("Giữ siêu dữ liệu EXIF", _options.ImageKeepExif, v => _options.ImageKeepExif = v);
-                OptionsHost.Children.Add(MakeLabeled("Kích thước tối đa (px)", maxWBox));
+                }, Loc.T("office.opt.max_px"));
+                var exifCb = MakeCheck(Loc.T("office.opt.keep_exif"), _options.ImageKeepExif, v => _options.ImageKeepExif = v);
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.max_px"), maxWBox));
                 OptionsHost.Children.Add(exifCb);
                 break;
             }
             case OfficeToolId.WordMerge:
             {
-                var breakCb = MakeCheck("Ngắt trang giữa các tệp (Page Break)", _options.WordInsertPageBreak, v => _options.WordInsertPageBreak = v);
+                var breakCb = MakeCheck(Loc.T("office.opt.page_break"), _options.WordInsertPageBreak, v => _options.WordInsertPageBreak = v);
                 OptionsHost.Children.Add(breakCb);
-                OptionsHost.Children.Add(MakeHint("Bảo toàn chữ tiếng Việt, định dạng, bảng biểu và hình ảnh nhúng."));
+                OptionsHost.Children.Add(MakeHint(Loc.T("office.opt.word_hint")));
                 break;
             }
             case OfficeToolId.ExcelMerge:
             {
-                var modeBox = MakeCombo(["Mỗi tệp/sheet thành Sheet riêng", "Nối tiếp vào chung 1 Sheet"], (int)_options.ExcelMergeMode, i =>
+                var modeBox = MakeCombo([Loc.T("office.opt.excel_sep"), Loc.T("office.opt.excel_append")], (int)_options.ExcelMergeMode, i =>
                 {
                     _options.ExcelMergeMode = (ExcelMergeMode)i;
                     BuildOptionsFor(OfficeToolId.ExcelMerge);
-                }, "Chế độ gộp Excel");
-                OptionsHost.Children.Add(MakeLabeled("Chế độ gộp", modeBox));
+                }, Loc.T("office.opt.excel_mode"));
+                OptionsHost.Children.Add(MakeLabeled(Loc.T("office.opt.excel_mode"), modeBox));
                 if (_options.ExcelMergeMode == ExcelMergeMode.AppendRowsSingleSheet)
                 {
-                    var hdrCb = MakeCheck("Giữ 1 dòng tiêu đề đầu tiên", _options.ExcelKeepFirstHeaderOnly, v => _options.ExcelKeepFirstHeaderOnly = v);
+                    var hdrCb = MakeCheck(Loc.T("office.opt.keep_header"), _options.ExcelKeepFirstHeaderOnly, v => _options.ExcelKeepFirstHeaderOnly = v);
                     OptionsHost.Children.Add(hdrCb);
                 }
                 else
                 {
-                    OptionsHost.Children.Add(MakeHint("Tự xử lý trùng tên sheet và giới hạn 31 ký tự."));
+                    OptionsHost.Children.Add(MakeHint(Loc.T("office.opt.excel_hint")));
                 }
                 break;
             }
@@ -742,8 +774,9 @@ public partial class OfficeTab : UserControl
 
     FrameworkElement MakeQualitySlider()
     {
-        var label = new TextBlock { Text = $"Chất lượng: {_options.ImageQuality}%", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 2) };
+        var label = new TextBlock { Text = Loc.F("office.opt.quality", _options.ImageQuality), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 2) };
         label.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        System.Windows.Documents.Typography.SetNumeralAlignment(label, FontNumeralAlignment.Tabular);
         var slider = new Slider
         {
             Minimum = 30,
@@ -751,11 +784,11 @@ public partial class OfficeTab : UserControl
             Value = Math.Clamp(_options.ImageQuality, 30, 95),
             Margin = new Thickness(0, 0, 0, 8),
         };
-        AutomationProperties.SetName(slider, "Chất lượng nén ảnh");
+        AutomationProperties.SetName(slider, Loc.F("office.opt.quality", _options.ImageQuality));
         slider.ValueChanged += (_, e) =>
         {
             _options.ImageQuality = (int)Math.Round(e.NewValue);
-            label.Text = $"Chất lượng: {_options.ImageQuality}%";
+            label.Text = Loc.F("office.opt.quality", _options.ImageQuality);
         };
         var sp = new StackPanel();
         sp.Children.Add(label);
@@ -804,11 +837,11 @@ public partial class OfficeTab : UserControl
         var tb = new TextBlock
         {
             Text = text,
-            Style = (Style)FindResource("Muted"),
             FontSize = 10.5,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 4),
         };
+        tb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         return tb;
     }
 
@@ -816,7 +849,9 @@ public partial class OfficeTab : UserControl
     {
         var sample = _state.Queue.FirstOrDefault()?.FullPath;
         var dir = OfficeOutputPaths.ResolveOutputDir(_settings, sample);
-        OutputDirLabel.Text = $"Lưu vào: {dir}";
+        OutputDirLabel.Text = _settings.OutputFolderMode == OfficeOutputFolderMode.NextToSource
+            ? Loc.T("office.output_next")
+            : Loc.F("office.output_docs", dir);
         OutputDirLabel.ToolTip = dir;
     }
 

@@ -258,7 +258,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         _consumerIdentity = new Core.Consumers.ConsumerIdentity(ctx.Settings);
         ctx.Consumers.Register("agents", CaptureAgents);
         ctx.Tabs.Register(new TabDescriptor(
-            TabId, "Agents", Icon, 35,
+            TabId, "Agents", Icon, 5,
             () => new AgentsTab(this, _st),
             () => _st.Sessions.Count == 0 && !_st.Groups.Any(g => g.LeftRunning),
             HasBadge: () => _st.HasUnseenDone));

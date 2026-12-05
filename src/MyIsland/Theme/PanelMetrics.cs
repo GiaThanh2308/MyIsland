@@ -11,6 +11,10 @@ public static class PanelMetrics
 {
     /// <summary>Bottom corner radius of the open panel.</summary>
     public const double Radius = 26;
+    /// <summary>Width of the left vertical navigation sidebar inside the open panel.</summary>
+    public const double SidebarWidth = 136;
+    /// <summary>Width of the tab host inside the right content column (864 - 136 - 2 * 4 = 720 DIPs).</summary>
+    public const double ContentWidth = 720;
     /// <summary>Gap from a tab's filling surface to the panel's sides and bottom, and between Home cards.</summary>
     public const double Gap = 12;
     /// <summary>Radius of a surface that sits in the panel's bottom corners, and of every Home card.</summary>

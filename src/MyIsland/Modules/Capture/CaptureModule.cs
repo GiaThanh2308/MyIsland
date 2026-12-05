@@ -147,7 +147,7 @@ public sealed class CaptureModule : INotchModule, ISnapshotViews, IDisposable
         int n = _library.Items.Count;
         _st.HasRecentItems = n > 0;
         _st.HasNoRecentItems = n == 0;
-        _st.RecentCountText = n == 1 ? "1 mục" : $"{n} mục";
+        _st.RecentCountText = Loc.F("glance.capture.items_count", n);
     }
 
     // ---------- Mic & Camera ----------
@@ -631,7 +631,7 @@ public sealed class CaptureModule : INotchModule, ISnapshotViews, IDisposable
         if (string.IsNullOrWhiteSpace(_st.GlanceFilePath)) return;
         try { System.Windows.Clipboard.SetText(_st.GlanceFilePath); } catch { }
         DismissGlance();
-        _ctx.Shell.Peek(Glyphs.Copy, "Đã sao chép đường dẫn", "SuccessBrush", 2000);
+        _ctx.Shell.Peek(Glyphs.Copy, Loc.T("glance.capture.copied_path"), "SuccessBrush", 2000);
     }
 
     // ---------- Recent items actions ----------

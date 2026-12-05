@@ -6,7 +6,7 @@
     <UserControl.Resources>
         <ResourceDictionary Source="AiStyles.xaml"/>
     </UserControl.Resources>
-    <Grid>
+    <Grid Typography.NumeralAlignment="Tabular">
         <ItemsControl ItemsSource="{Binding Providers}" VerticalAlignment="Top" Visibility="{Binding HasProviders, Converter={StaticResource BoolToVis}}">
             <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="{x:Type ai:AiProviderItem}">
@@ -45,7 +45,7 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <TextBlock Text="No usage providers enabled.&#10;Turn them on in Settings." Style="{StaticResource Muted}" TextAlignment="Center"
+        <TextBlock x:Name="NoProvidersText" Text="No usage providers enabled.&#10;Turn them on in Settings." Style="{StaticResource Muted}" TextAlignment="Center"
                    VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding NoProviders, Converter={StaticResource BoolToVis}}"/>
     </Grid>
 </UserControl>

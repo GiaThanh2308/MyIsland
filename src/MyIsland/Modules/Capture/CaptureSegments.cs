@@ -153,7 +153,7 @@ internal static class CaptureSegments
         };
         UiKit.Bind(pauseBtn, ContentControl.ContentProperty, st, nameof(CaptureState.PauseResumeGlyph));
         UiKit.Bind(pauseBtn, FrameworkElement.ToolTipProperty, st, nameof(CaptureState.PauseResumeToolTip));
-        AutomationProperties.SetName(pauseBtn, "Tạm dừng hoặc tiếp tục quay");
+        AutomationProperties.SetName(pauseBtn, Loc.T("glance.capture.pause_resume_acc"));
         pauseBtn.PreviewMouseLeftButtonDown += (_, e) => e.Handled = false;
         pauseBtn.Click += (_, e) => { e.Handled = true; onPauseResume(); };
         UiKit.BindVisible(pauseBtn, st, nameof(CaptureState.CanPauseResume));
@@ -174,15 +174,21 @@ internal static class CaptureSegments
             Width = btnSize,
             Height = btnSize,
             Content = stopIcon,
-            ToolTip = "Dừng quay",
+            ToolTip = Loc.T("glance.capture.stop"),
         };
-        AutomationProperties.SetName(stopBtn, "Dừng quay màn hình");
+        AutomationProperties.SetName(stopBtn, Loc.T("glance.capture.stop_acc"));
         stopBtn.Template = BuildStopButtonTemplate();
         stopBtn.Click += (_, e) => { e.Handled = true; onStop(); };
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(pauseBtn);
         row.Children.Add(stopBtn);
+        UiKit.Localize(row, () =>
+        {
+            AutomationProperties.SetName(pauseBtn, Loc.T("glance.capture.pause_resume_acc"));
+            stopBtn.ToolTip = Loc.T("glance.capture.stop");
+            AutomationProperties.SetName(stopBtn, Loc.T("glance.capture.stop_acc"));
+        });
         UiKit.Bind(row, PillSlot.PriorityProperty, st, nameof(CaptureState.PillPriority));
         return UiKit.BindVisible(row, st, nameof(CaptureState.IsLiveActivityVisible));
     }
@@ -311,10 +317,10 @@ internal static class CaptureSegments
         textCol.Children.Add(title);
         textCol.Children.Add(meta);
 
-        var openFileBtn = MakeGlanceButton("Mở tệp", "Mở ảnh/video", onOpenFile, accent: true);
-        var openFolderBtn = MakeGlanceButton("Thư mục", "Mở thư mục chứa tệp", onOpenFolder);
-        var copyPathBtn = MakeGlanceButton("Đường dẫn", "Sao chép đường dẫn tệp", onCopyPath);
-        var saveBtn = MakeGlanceButton("Lưu PNG", "Lưu ảnh chụp ra tệp PNG", onSaveUnsaved, accent: true);
+        var openFileBtn = MakeGlanceButton(Loc.T("glance.open_file"), Loc.T("glance.open_file_tip"), onOpenFile, accent: true);
+        var openFolderBtn = MakeGlanceButton(Loc.T("glance.folder"), Loc.T("glance.open_folder_tip"), onOpenFolder);
+        var copyPathBtn = MakeGlanceButton(Loc.T("glance.copy_path"), Loc.T("glance.copy_path_tip"), onCopyPath);
+        var saveBtn = MakeGlanceButton(Loc.T("glance.save_png"), Loc.T("glance.save_png_tip"), onSaveUnsaved, accent: true);
 
         UiKit.BindVisible(openFileBtn, st, nameof(CaptureState.GlanceHasFile));
         UiKit.BindVisible(openFolderBtn, st, nameof(CaptureState.GlanceHasFile));
@@ -334,10 +340,10 @@ internal static class CaptureSegments
             Width = 24,
             Height = 24,
             Content = Glyphs.Close,
-            ToolTip = "Đóng thông báo",
+            ToolTip = Loc.T("glance.dismiss"),
             Margin = new Thickness(4, 0, 0, 0),
         };
-        AutomationProperties.SetName(dismissBtn, "Đóng thông báo Capture");
+        AutomationProperties.SetName(dismissBtn, Loc.T("glance.dismiss"));
         dismissBtn.Click += (_, e) => { e.Handled = true; onDismiss(); };
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -360,6 +366,24 @@ internal static class CaptureSegments
 
         row.MouseLeftButtonDown += (_, e) => e.Handled = true;
         row.MouseLeftButtonUp += (_, e) => e.Handled = true;
+
+        UiKit.Localize(row, () =>
+        {
+            openFileBtn.Content = Loc.T("glance.open_file");
+            openFileBtn.ToolTip = Loc.T("glance.open_file_tip");
+            AutomationProperties.SetName(openFileBtn, Loc.T("glance.open_file_tip"));
+            openFolderBtn.Content = Loc.T("glance.folder");
+            openFolderBtn.ToolTip = Loc.T("glance.open_folder_tip");
+            AutomationProperties.SetName(openFolderBtn, Loc.T("glance.open_folder_tip"));
+            copyPathBtn.Content = Loc.T("glance.copy_path");
+            copyPathBtn.ToolTip = Loc.T("glance.copy_path_tip");
+            AutomationProperties.SetName(copyPathBtn, Loc.T("glance.copy_path_tip"));
+            saveBtn.Content = Loc.T("glance.save_png");
+            saveBtn.ToolTip = Loc.T("glance.save_png_tip");
+            AutomationProperties.SetName(saveBtn, Loc.T("glance.save_png_tip"));
+            dismissBtn.ToolTip = Loc.T("glance.dismiss");
+            AutomationProperties.SetName(dismissBtn, Loc.T("glance.dismiss"));
+        });
 
         GlanceSlot.SetSuppressHoverOpen(row, true);
         UiKit.Bind(row, GlanceSlot.PriorityProperty, st, nameof(CaptureState.GlancePriority));

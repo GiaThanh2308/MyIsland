@@ -11,26 +11,26 @@ internal static class MediaViews
 {
     /// <summary>Shows <paramref name="live"/> while a session exists, otherwise a placeholder: "nothing playing" (also while the first
     /// query is still running) or "unavailable" when the OS media API failed.</summary>
-    public static void WireStates(MediaState m, UIElement live, ContentControl host, FrameworkElement nothing, FrameworkElement unavailable)
+    public static void WireStates(MediaState m, UIElement live, ContentControl host, Func<FrameworkElement> nothing, Func<FrameworkElement> unavailable)
     {
         void Refresh()
         {
             live.Visibility = m.HasSession ? Visibility.Visible : Visibility.Collapsed;
             host.Visibility = m.HasSession ? Visibility.Collapsed : Visibility.Visible;
-            host.Content = m.IsAvailable || !m.IsReady ? nothing : unavailable;
+            host.Content = m.IsAvailable || !m.IsReady ? nothing() : unavailable();
         }
         m.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(MediaState.HasSession) or nameof(MediaState.IsAvailable) or nameof(MediaState.IsReady)) Refresh();
         };
-        Refresh();
+        UiKit.Localize(host, Refresh);
     }
 
-    public static FrameworkElement Nothing(bool compact) => Placeholder.Create(Glyphs.Music, "Nothing playing",
-        compact ? "Play something and it shows up here." : "Start music or a video in any app and it shows up here.");
+    public static FrameworkElement Nothing(bool compact) => Placeholder.Create(Glyphs.Music, Loc.T("media.nothing_title"),
+        compact ? Loc.T("media.nothing_compact") : Loc.T("media.nothing_full"));
 
-    public static FrameworkElement Unavailable(bool compact) => Placeholder.Create(Glyphs.Warning, "Media controls unavailable",
-        compact ? "Windows did not provide media sessions." : "Windows did not provide media sessions, so now playing cannot be shown.");
+    public static FrameworkElement Unavailable(bool compact) => Placeholder.Create(Glyphs.Warning, Loc.T("media.unavailable_title"),
+        compact ? Loc.T("media.unavailable_compact") : Loc.T("media.unavailable_full"));
 
     /// <summary>Source switcher for choosing a session. Hidden unless more than one session exists.</summary>
     public static void WirePicker(ListBox box, MediaState m)

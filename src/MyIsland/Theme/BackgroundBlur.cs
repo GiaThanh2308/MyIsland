@@ -49,13 +49,25 @@ public static class BackgroundBlur
             try
             {
                 ct.ThrowIfCancellationRequested();
+                int targetWidth = blurRadius == 0 ? 1728 : (blurRadius >= 8 ? 720 : 1080);
+                int naturalWidth = 0;
+                using (var probe = File.OpenRead(path))
+                {
+                    var decoder = BitmapDecoder.Create(probe, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+                    if (decoder.Frames.Count > 0) naturalWidth = decoder.Frames[0].PixelWidth;
+                }
+
                 var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.UriSource = new Uri(path);
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-                bmp.DecodePixelWidth = blurRadius >= 8 ? 540 : 960;
-                bmp.EndInit();
+                using (var stream = File.OpenRead(path))
+                {
+                    bmp.BeginInit();
+                    bmp.StreamSource = stream;
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                    if (naturalWidth == 0 || naturalWidth > targetWidth)
+                        bmp.DecodePixelWidth = targetWidth;
+                    bmp.EndInit();
+                }
                 bmp.Freeze();
 
                 if (blurRadius == 0) return (BitmapSource)bmp;

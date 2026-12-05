@@ -44,7 +44,7 @@ public sealed partial class NoteItem : ObservableObject
                 var trimmed = line.Trim();
                 if (trimmed.Length > 0) return trimmed.Length <= 42 ? trimmed : trimmed[..42].TrimEnd() + "…";
             }
-            return "Ghi chú mới";
+            return Loc.T("notes.new_default");
         }
     }
 
@@ -53,7 +53,7 @@ public sealed partial class NoteItem : ObservableObject
         get
         {
             var collapsed = string.Join(' ', Content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            if (collapsed.Length == 0) return HasImages ? $"{Images.Count} hình ảnh" : "Trống";
+            if (collapsed.Length == 0) return HasImages ? Loc.F("notes.images_snippet", Images.Count) : Loc.T("notes.empty_snippet");
             return collapsed.Length <= 56 ? collapsed : collapsed[..56].TrimEnd() + "…";
         }
     }
@@ -68,16 +68,31 @@ public sealed partial class NoteItem : ObservableObject
         {
             if (ReminderAt is not { } r) return "";
             return r.Date == DateTime.Today
-                ? $"Hôm nay {r:HH:mm}"
+                ? Loc.F("notes.today_at", r.ToString("HH:mm", UiCulture.Value))
                 : r.Date == DateTime.Today.AddDays(1)
-                    ? $"Ngày mai {r:HH:mm}"
+                    ? Loc.F("notes.tomorrow_at", r.ToString("HH:mm", UiCulture.Value))
                     : r.ToString("dd/MM HH:mm", UiCulture.Value);
         }
+    }
+
+    public bool HasAnyBadge => HasReminder || HasImages;
+    public string ThumbToolTip => Loc.T("notes.thumb_tip");
+    public string DeleteThumbToolTip => Loc.T("notes.del_img");
+
+    public void RefreshLocalizedProperties()
+    {
+        OnPropertyChanged(nameof(DisplayTitle));
+        OnPropertyChanged(nameof(Snippet));
+        OnPropertyChanged(nameof(UpdatedText));
+        OnPropertyChanged(nameof(ReminderText));
+        OnPropertyChanged(nameof(ThumbToolTip));
+        OnPropertyChanged(nameof(DeleteThumbToolTip));
     }
 
     public void NotifyImagesChanged()
     {
         OnPropertyChanged(nameof(HasImages));
+        OnPropertyChanged(nameof(HasAnyBadge));
         OnPropertyChanged(nameof(ImageCountText));
         OnPropertyChanged(nameof(Snippet));
     }
@@ -119,6 +134,6 @@ public sealed partial class NoteState : ObservableObject
     public void Recount()
     {
         var n = Notes.Count;
-        CountText = n == 1 ? "1 ghi chú" : $"{n} ghi chú";
+        CountText = n == 1 ? Loc.T("notes.count_one") : Loc.F("notes.count_n", n);
     }
 }

@@ -49,10 +49,11 @@ public sealed class OfficeModule : INotchModule, ISnapshotViews, IDisposable
 
         ctx.Search.Register(new SearchSource("office", "Office", "\uE8A5", 25, q =>
             OfficeToolRegistry.All
-                .Where(t => t.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
-                         || t.Subtitle.Contains(q, StringComparison.OrdinalIgnoreCase)
-                         || t.GroupLabel.Contains(q, StringComparison.OrdinalIgnoreCase))
-                .Select(t => new SearchHit(t.Title, t.Subtitle, () =>
+                .Where(t => t.LocalizedTitle.Contains(q, StringComparison.OrdinalIgnoreCase)
+                         || t.LocalizedSubtitle.Contains(q, StringComparison.OrdinalIgnoreCase)
+                         || t.LocalizedGroupLabel.Contains(q, StringComparison.OrdinalIgnoreCase)
+                         || t.Title.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .Select(t => new SearchHit(t.LocalizedTitle, t.LocalizedSubtitle, () =>
                 {
                     ctx.Shell.SelectTab(TabId);
                     GetOrCreateTab().ActivateToolById(t.Id);

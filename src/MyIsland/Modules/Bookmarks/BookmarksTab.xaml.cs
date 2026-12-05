@@ -1,7 +1,9 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using MyIsland.Core;
+using MyIsland.Theme;
 
 namespace MyIsland.Modules.Bookmarks;
 
@@ -22,6 +24,54 @@ public partial class BookmarksTab : UserControl
         _store = store;
         InitializeComponent();
         DataContext = state;
+        UiKit.Localize(this, ApplyLocalization);
+    }
+
+    void ApplyLocalization()
+    {
+        AddBookmarkBtn.Content = Loc.T("bookmarks.add_btn");
+        AddBookmarkBtn.ToolTip = Loc.T("bookmarks.add_tip");
+        AutomationProperties.SetName(AddBookmarkBtn, Loc.T("bookmarks.add_tip"));
+
+        AddFolderBtn.Content = Loc.T("bookmarks.add_folder_btn");
+        AddFolderBtn.ToolTip = Loc.T("bookmarks.add_folder_tip");
+        AutomationProperties.SetName(AddFolderBtn, Loc.T("bookmarks.add_folder_tip"));
+
+        SearchHint.Text = Loc.T("bookmarks.search_hint");
+        AutomationProperties.SetName(SearchBox, Loc.T("bookmarks.search_name"));
+
+        RenameFolderBtn.ToolTip = Loc.T("bookmarks.rename_folder_tip");
+        AutomationProperties.SetName(RenameFolderBtn, Loc.T("bookmarks.rename_folder_tip"));
+        DeleteFolderBtn.ToolTip = Loc.T("bookmarks.delete_folder_tip");
+        AutomationProperties.SetName(DeleteFolderBtn, Loc.T("bookmarks.delete_folder_tip"));
+
+        BmTitleHint.Text = Loc.T("bookmarks.title_hint");
+        AutomationProperties.SetName(BmTitleBox, Loc.T("bookmarks.title_hint"));
+        AutomationProperties.SetName(BmUrlBox, "URL");
+        AutomationProperties.SetName(BmFolderCombo, Loc.T("bookmarks.menu_move"));
+        BmSaveBtn.Content = Loc.T("bookmarks.save");
+        BmCancelBtn.Content = Loc.T("bookmarks.cancel");
+
+        FolderHint.Text = Loc.T("bookmarks.folder_hint");
+        AutomationProperties.SetName(FolderNameBox, Loc.T("bookmarks.folder_hint"));
+        FolderSaveBtn.Content = Loc.T("bookmarks.save_folder");
+        FolderCancelBtn.Content = Loc.T("bookmarks.cancel");
+
+        DelMoveDefaultBtn.Content = Loc.T("bookmarks.move_default");
+        DelWithChildrenBtn.Content = Loc.T("bookmarks.del_all");
+        DelCancelBtn.Content = Loc.T("bookmarks.cancel");
+
+        EmptyTitleText.Text = Loc.T("bookmarks.empty_title");
+        EmptyHintText.Text = Loc.T("bookmarks.empty_hint");
+
+        foreach (var f in _st.Folders)
+        {
+            if (f.IsAll) f.Name = Loc.T("office.filter.all");
+            else if (f.IsDefault) f.Name = Loc.T("settings.transfer.default_btn");
+        }
+        foreach (var bm in _st.Bookmarks)
+            bm.RefreshLocalizedProperties();
+        _st.Recount();
     }
 
     // ---------- Folder chips ----------
@@ -34,16 +84,22 @@ public partial class BookmarksTab : UserControl
         {
             IDisposable? hold = null;
             var menu = new ContextMenu();
-            var rename = new MenuItem { Header = "Đổi tên thư mục" };
+            var rename = new MenuItem { Header = Loc.T("bookmarks.menu_rename_folder") };
             rename.Click += (_, _) => OpenFolderEditor(f);
-            var delMove = new MenuItem { Header = "Xóa (chuyển bookmark về Mặc định)" };
+            var delMove = new MenuItem { Header = Loc.T("bookmarks.menu_del_move") };
             delMove.Click += (_, _) => _store.DeleteFolder(f, deleteBookmarks: false);
-            var delAll = new MenuItem { Header = "Xóa thư mục và tất cả bookmark" };
+            var delAll = new MenuItem { Header = Loc.T("bookmarks.menu_del_all") };
             delAll.Click += (_, _) => PromptDeleteFolder(f);
             menu.Items.Add(rename);
             menu.Items.Add(delMove);
             menu.Items.Add(delAll);
-            menu.Opened += (_, _) => hold ??= _ctx.Shell.HoldOpen();
+            menu.Opened += (_, _) =>
+            {
+                hold ??= _ctx.Shell.HoldOpen();
+                rename.Header = Loc.T("bookmarks.menu_rename_folder");
+                delMove.Header = Loc.T("bookmarks.menu_del_move");
+                delAll.Header = Loc.T("bookmarks.menu_del_all");
+            };
             menu.Closed += (_, _) => { hold?.Dispose(); hold = null; };
             rb.ContextMenu = menu;
         }
@@ -105,7 +161,7 @@ public partial class BookmarksTab : UserControl
         BookmarkEditorBar.Visibility = Visibility.Collapsed;
         FolderEditorBar.Visibility = Visibility.Collapsed;
         _deletingFolder = folder;
-        DeleteFolderPrompt.Text = $"Xóa thư mục \"{folder.Name}\"?";
+        DeleteFolderPrompt.Text = Loc.F("bookmarks.del_prompt", folder.Name);
         DeleteFolderBar.Visibility = Visibility.Visible;
     }
 
@@ -183,7 +239,7 @@ public partial class BookmarksTab : UserControl
 
         if (!ok)
         {
-            BmErrorText.Text = "URL không hợp lệ (hỗ trợ http:// hoặc https://).";
+            BmErrorText.Text = Loc.T("bookmarks.url_invalid");
             return;
         }
         BookmarkEditorBar.Visibility = Visibility.Collapsed;
@@ -196,7 +252,7 @@ public partial class BookmarksTab : UserControl
         _editingBookmark = null;
     }
 
-    // ---------- Row interactions ----------
+    // ---------- Card interactions ----------
 
     static BookmarkItem? Item(object sender) => (sender as FrameworkElement)?.DataContext as BookmarkItem;
 
@@ -211,29 +267,35 @@ public partial class BookmarksTab : UserControl
         IDisposable? hold = null;
         var menu = new ContextMenu();
 
-        var open = new MenuItem { Header = "Mở trong trình duyệt" };
+        var open = new MenuItem();
         open.Click += (_, _) => _store.OpenInBrowser(b);
         menu.Items.Add(open);
 
-        var copy = new MenuItem { Header = "Sao chép URL" };
+        var copy = new MenuItem();
         copy.Click += (_, _) => CopyUrl(b);
         menu.Items.Add(copy);
 
-        var edit = new MenuItem { Header = "Chỉnh sửa" };
+        var edit = new MenuItem();
         edit.Click += (_, _) => OpenBookmarkEditor(b);
         menu.Items.Add(edit);
 
-        var moveMenu = new MenuItem { Header = "Di chuyển vào thư mục" };
+        var moveMenu = new MenuItem();
         menu.Items.Add(moveMenu);
 
         menu.Items.Add(new Separator());
-        var del = new MenuItem { Header = "Xóa bookmark" };
+        var del = new MenuItem();
         del.Click += (_, _) => _store.DeleteBookmark(b);
         menu.Items.Add(del);
 
         menu.Opened += (_, _) =>
         {
             hold ??= _ctx.Shell.HoldOpen();
+            open.Header = Loc.T("bookmarks.menu_open");
+            copy.Header = Loc.T("bookmarks.copy_url");
+            edit.Header = Loc.T("bookmarks.menu_edit");
+            moveMenu.Header = Loc.T("bookmarks.menu_move");
+            del.Header = Loc.T("bookmarks.menu_delete");
+
             moveMenu.Items.Clear();
             foreach (var f in _st.Folders.Where(x => !x.IsAll))
             {

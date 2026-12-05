@@ -1,8 +1,9 @@
 <UserControl x:Class="MyIsland.Modules.Media.MediaTab"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:MyIsland.Modules.Media">
-    <!-- Media tab (body 712 x 322, 19 DIP side inset). DataContext: MediaState. -->
+             xmlns:local="clr-namespace:MyIsland.Modules.Media"
+             xmlns:theme="clr-namespace:MyIsland.Theme">
+    <!-- Media tab (flexible 2-mode layout inside CardBrush surface). DataContext: MediaState. -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -11,12 +12,10 @@
 
             <Style x:Key="LyricsToggleChip" TargetType="ToggleButton">
                 <Setter Property="Height" Value="26"/>
-                <Setter Property="Padding" Value="9,0"/>
+                <Setter Property="Padding" Value="10,0"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="FocusVisualStyle" Value="{StaticResource MediaFocus}"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                <Setter Property="ToolTip" Value="Toggle full lyrics"/>
-                <Setter Property="AutomationProperties.Name" Value="Lyrics"/>
                 <Setter Property="AutomationProperties.AutomationId" Value="media-lyrics-toggle"/>
                 <Setter Property="Template">
                     <Setter.Value>
@@ -26,7 +25,7 @@
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="&#xE90B;" FontFamily="{DynamicResource IconFont}" FontSize="12"
                                                Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                    <TextBlock Text="Lyrics" FontSize="11.5" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontSize="11.5" FontWeight="SemiBold"
                                                Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
@@ -47,15 +46,15 @@
             </Style>
 
             <Style x:Key="LyricRowText" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="FontSize" Value="13"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                <Setter Property="Opacity" Value="0.45"/>
+                <Setter Property="Opacity" Value="0.52"/>
                 <Setter Property="TextWrapping" Value="Wrap"/>
                 <Setter Property="Margin" Value="0,5"/>
                 <Style.Triggers>
                     <DataTrigger Binding="{Binding IsActive}" Value="True">
                         <Setter Property="FontSize" Value="15"/>
-                        <Setter Property="FontWeight" Value="Bold"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
                         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
                         <Setter Property="Opacity" Value="1"/>
                     </DataTrigger>
@@ -63,56 +62,15 @@
             </Style>
         </ResourceDictionary>
     </UserControl.Resources>
-    <Grid Margin="19,0">
-        <Grid x:Name="Live" Margin="0,12,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <local:ArtworkTile Width="220" Height="220" Radius="16" FontSize="56" VerticalAlignment="Center"/>
 
-            <Grid Grid.Column="1" Margin="32,0,0,0">
-                <Grid.Style>
-                    <Style TargetType="Grid">
-                        <Setter Property="VerticalAlignment" Value="Center"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsFullLyricsOpen}" Value="True">
-                                <Setter Property="VerticalAlignment" Value="Stretch"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Grid.Style>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-
-                <!-- Source app, Lyrics toggle and session picker -->
-                <DockPanel Height="32">
-                    <ToggleButton x:Name="LyricsToggle" DockPanel.Dock="Right" Style="{StaticResource LyricsToggleChip}"
-                                  IsChecked="{Binding IsFullLyricsOpen, Mode=TwoWay}" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                    <ListBox x:Name="Picker" DockPanel.Dock="Right" Style="{StaticResource SourceSwitcher}"/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource SourceIcon}" IsTabStop="False"
-                                        VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock Text="{Binding AppName}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
-                        <TextBlock Text="  Paused" VerticalAlignment="Center">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsPlaying}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </StackPanel>
-                </DockPanel>
-
-                <!-- Default compact playback view -->
-                <StackPanel Grid.Row="1">
-                    <StackPanel.Style>
-                        <Style TargetType="StackPanel">
+    <Grid Margin="19,6,19,12">
+        <Border x:Name="Live" CornerRadius="14" Background="{DynamicResource CardBrush}"
+                BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" Padding="20,16">
+            <Grid>
+                <!-- Mode 1: Default (Lyrics Closed) -->
+                <Grid x:Name="DefaultLayout">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
                             <Setter Property="Visibility" Value="Visible"/>
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsFullLyricsOpen}" Value="True">
@@ -120,47 +78,87 @@
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
-                    </StackPanel.Style>
+                    </Grid.Style>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
 
-                    <StackPanel Margin="0,10,0,0">
-                        <TextBlock Text="{Binding Title}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Artist}" FontSize="14" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        <TextBlock Text="{Binding Album}" Style="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
+                    <local:ArtworkTile Width="200" Height="200" Radius="14" FontSize="52" VerticalAlignment="Center"/>
 
-                    <StackPanel Margin="0,12,0,0" Visibility="{Binding HasTimeline, Converter={StaticResource BoolToVis}}">
-                        <local:SeekBar x:Name="Seek" Progress="{Binding Progress}" IsSeekable="{Binding CanSeek}"/>
-                        <DockPanel Margin="0,2,0,0">
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding DurationText}" Style="{StaticResource Caption}"/>
-                            <TextBlock Text="{Binding ElapsedText}" Style="{StaticResource Caption}"/>
+                    <Grid Grid.Column="1" Margin="22,0,0,0" VerticalAlignment="Center">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Source app, session picker & Lyrics toggle -->
+                        <DockPanel Grid.Row="0" Height="30">
+                            <ToggleButton x:Name="LyricsToggle" DockPanel.Dock="Right" Style="{StaticResource LyricsToggleChip}"
+                                          IsChecked="{Binding IsFullLyricsOpen, Mode=TwoWay}" Tag="Lyrics"
+                                          ToolTip="Toggle synced lyrics" AutomationProperties.Name="Lyrics"
+                                          Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <ListBox x:Name="Picker" DockPanel.Dock="Right" Style="{StaticResource SourceSwitcher}"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource SourceIcon}" IsTabStop="False"
+                                                VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock Text="{Binding AppName}" Style="{StaticResource Caption}" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="PausedTag" Text="  Paused" VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
                         </DockPanel>
-                    </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
-                        <Button Style="{StaticResource TransportButton}" Content="&#xE892;" Width="44" Height="44" FontSize="18"
-                                Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}" ToolTip="Previous"/>
-                        <Button Style="{StaticResource PlayButton}" Width="56" Height="56" FontSize="22" Margin="8,0"
-                                Command="{Binding PlayPauseCommand}" IsEnabled="{Binding CanPlayPause}"/>
-                        <Button Style="{StaticResource TransportButton}" Content="&#xE893;" Width="44" Height="44" FontSize="18"
-                                Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}" ToolTip="Next"/>
-                    </StackPanel>
+                        <!-- Track info (Title up to 2 lines) -->
+                        <StackPanel Grid.Row="1" Margin="0,10,0,0">
+                            <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="20" FontWeight="SemiBold"
+                                       TextWrapping="Wrap" MaxHeight="52" LineHeight="25" LineStackingStrategy="BlockLineHeight"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Artist}" ToolTip="{Binding Artist}" FontSize="13.5" Margin="0,4,0,0"
+                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <TextBlock Text="{Binding Album}" ToolTip="{Binding Album}" Style="{StaticResource Muted}" FontSize="11.5"
+                                       Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
 
-                    <!-- Compact 1-2 line synced lyrics below transport controls -->
-                    <StackPanel Margin="0,8,0,0" MaxHeight="40" Visibility="{Binding ShowCompactLyrics, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding CurrentLyricLine}" FontSize="12.5" FontWeight="SemiBold"
+                        <!-- SeekBar + Tabular timestamps -->
+                        <StackPanel Grid.Row="2" Margin="0,14,0,0" Typography.NumeralAlignment="Tabular"
+                                    Visibility="{Binding HasTimeline, Converter={StaticResource BoolToVis}}">
+                            <local:SeekBar x:Name="Seek" Progress="{Binding Progress}" IsSeekable="{Binding CanSeek}"/>
+                            <DockPanel Margin="0,3,0,0">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding DurationText}" Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding ElapsedText}" Style="{StaticResource Caption}"/>
+                            </DockPanel>
+                        </StackPanel>
+
+                        <!-- Large centered transport controls -->
+                        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                            <Button x:Name="PrevBtnDefault" Style="{StaticResource TransportButton}" Content="&#xE892;" Width="44" Height="44" FontSize="18"
+                                    Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}" ToolTip="Previous"/>
+                            <Button x:Name="PlayBtnDefault" Style="{StaticResource PlayButton}" Width="54" Height="54" FontSize="21" Margin="12,0"
+                                    Command="{Binding PlayPauseCommand}" IsEnabled="{Binding CanPlayPause}"/>
+                            <Button x:Name="NextBtnDefault" Style="{StaticResource TransportButton}" Content="&#xE893;" Width="44" Height="44" FontSize="18"
+                                    Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}" ToolTip="Next"/>
+                        </StackPanel>
+
+                        <!-- Compact 1-line synced lyric preview -->
+                        <TextBlock Grid.Row="4" Text="{Binding CurrentLyricLine}" FontSize="12" FontWeight="SemiBold"
                                    Foreground="{DynamicResource AccentBrush}" TextAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   Visibility="{Binding HasSyncedLyricLine, Converter={StaticResource BoolToVis}}"/>
-                        <TextBlock Text="{Binding NextLyricLine}" FontSize="11" Margin="0,2,0,0"
-                                   Foreground="{DynamicResource TextTertiaryBrush}" TextAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   Visibility="{Binding HasNextLyricLine, Converter={StaticResource BoolToVis}}"/>
-                        <TextBlock Text="{Binding LyricsStatusText}" Style="{StaticResource Muted}" TextAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" Visibility="{Binding ShowLyricsFallback, Converter={StaticResource BoolToVis}}"/>
-                    </StackPanel>
-                </StackPanel>
+                                   Margin="0,10,0,0" Visibility="{Binding HasSyncedLyricLine, Converter={StaticResource BoolToVis}}"/>
+                    </Grid>
+                </Grid>
 
-                <!-- Full Lyrics view -->
-                <Grid Grid.Row="1" Margin="0,8,0,0">
+                <!-- Mode 2: Balanced 2-Column Lyrics Open Layout (~42% / ~58%) -->
+                <Grid x:Name="LyricsLayout">
                     <Grid.Style>
                         <Style TargetType="Grid">
                             <Setter Property="Visibility" Value="Collapsed"/>
@@ -171,61 +169,110 @@
                             </Style.Triggers>
                         </Style>
                     </Grid.Style>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="42*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="58*"/>
+                    </Grid.ColumnDefinitions>
 
-                    <DockPanel Margin="0,0,0,8">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding LyricsSourceText}" Style="{StaticResource Muted}"
-                                   FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"
-                                   Visibility="{Binding HasLyricsSource, Converter={StaticResource BoolToVis}}"/>
-                        <TextBlock Text="{Binding NowPlayingText}" FontSize="13" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                    </DockPanel>
+                    <!-- Left Column (~42%): Compact Artwork, Metadata, SeekBar & Centered Controls -->
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                        <DockPanel Margin="0,0,0,10" Height="24">
+                            <ListBox x:Name="PickerLyrics" DockPanel.Dock="Right" Style="{StaticResource SourceSwitcher}"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource SourceIcon}" IsTabStop="False"
+                                                VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBlock Text="{Binding AppName}" Style="{StaticResource Caption}" FontSize="11.5" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </DockPanel>
 
-                    <ScrollViewer x:Name="LyricsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled" PreviewMouseWheel="OnLyricsWheel"
-                                  Visibility="{Binding HasLyrics, Converter={StaticResource BoolToVis}}">
-                        <ItemsControl x:Name="LyricsList" ItemsSource="{Binding LyricsLines}" Margin="0,4,10,16">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="{x:Type local:LyricLineItem}">
-                                    <Border Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnLyricLineClick" Padding="2,1">
-                                        <TextBlock Text="{Binding Text}" Style="{StaticResource LyricRowText}"/>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                        <local:ArtworkTile Width="112" Height="112" Radius="12" FontSize="34" HorizontalAlignment="Center"/>
 
-                    <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
-                        <StackPanel.Style>
-                            <Style TargetType="StackPanel">
-                                <Setter Property="Visibility" Value="Visible"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasLyrics}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </StackPanel.Style>
-                        <TextBlock Text="&#xE90B;" Style="{StaticResource Glyph}" FontSize="22" Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center"/>
-                        <TextBlock Margin="0,8,0,0" HorizontalAlignment="Center" FontSize="12.5">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
-                                    <Setter Property="Text" Value="{Binding LyricsStatusText}"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding LyricsStatusText}" Value="">
-                                            <Setter Property="Text" Value="No lyrics available"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
+                        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="14.5" FontWeight="SemiBold"
+                                   TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxHeight="38" TextWrapping="Wrap"
+                                   Margin="0,10,0,0"/>
+                        <TextBlock Text="{Binding Artist}" ToolTip="{Binding Artist}" FontSize="12"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+
+                        <StackPanel Margin="0,10,0,0" Typography.NumeralAlignment="Tabular"
+                                    Visibility="{Binding HasTimeline, Converter={StaticResource BoolToVis}}">
+                            <local:SeekBar x:Name="SeekLyrics" Progress="{Binding Progress}" IsSeekable="{Binding CanSeek}"/>
+                            <DockPanel Margin="0,2,0,0">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding DurationText}" Style="{StaticResource Muted}"/>
+                                <TextBlock Text="{Binding ElapsedText}" Style="{StaticResource Muted}"/>
+                            </DockPanel>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+                            <Button x:Name="PrevBtnLyrics" Style="{StaticResource TransportButton}" Content="&#xE892;" Width="36" Height="36" FontSize="15"
+                                    Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}" ToolTip="Previous"/>
+                            <Button x:Name="PlayBtnLyrics" Style="{StaticResource PlayButton}" Width="46" Height="46" FontSize="18" Margin="8,0"
+                                    Command="{Binding PlayPauseCommand}" IsEnabled="{Binding CanPlayPause}"/>
+                            <Button x:Name="NextBtnLyrics" Style="{StaticResource TransportButton}" Content="&#xE893;" Width="36" Height="36" FontSize="15"
+                                    Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}" ToolTip="Next"/>
+                        </StackPanel>
                     </StackPanel>
+
+                    <!-- Right Column (~58%): Dedicated Synced Lyrics Panel -->
+                    <Border Grid.Column="2" CornerRadius="10" Background="{DynamicResource ControlBrush}"
+                            BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" Padding="14,10">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                                <Button x:Name="CloseLyricsBtn" DockPanel.Dock="Right" Style="{StaticResource IconButton}"
+                                        Width="24" Height="24" Content="{x:Static theme:Glyphs.Close}"
+                                        ToolTip="Close lyrics" Click="OnCloseLyricsClick"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="LyricsHeaderLabel" Text="Lyrics" FontSize="12.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <Border CornerRadius="5" Padding="6,1" Margin="8,0,0,0" Background="{DynamicResource AccentSoftBrush}"
+                                            Visibility="{Binding HasLyricsSource, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding LyricsSourceText}" FontSize="10" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
+                                </StackPanel>
+                            </DockPanel>
+
+                            <ScrollViewer x:Name="LyricsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled" PreviewMouseWheel="OnLyricsWheel"
+                                          Visibility="{Binding HasLyrics, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl x:Name="LyricsList" ItemsSource="{Binding LyricsLines}" Margin="0,4,10,20">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type local:LyricLineItem}">
+                                            <Border Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnLyricLineClick" Padding="2,1">
+                                                <TextBlock Text="{Binding Text}" Style="{StaticResource LyricRowText}"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+
+                            <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasLyrics}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="&#xE90B;" Style="{StaticResource Glyph}" FontSize="22"
+                                           Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="NoLyricsText" Margin="0,8,0,0" HorizontalAlignment="Center" FontSize="12.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                 </Grid>
             </Grid>
-        </Grid>
+        </Border>
         <ContentControl x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" IsTabStop="False"/>
     </Grid>
 </UserControl>

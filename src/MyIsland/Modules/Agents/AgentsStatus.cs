@@ -1,3 +1,5 @@
+using MyIsland.Core;
+
 namespace MyIsland.Modules.Agents;
 
 /// <summary>
@@ -7,25 +9,25 @@ namespace MyIsland.Modules.Agents;
 /// </summary>
 internal static class AgentsStatus
 {
-    public const string Receiving = "Connected. Receiving events.";
-    const string Added = "Hooks added. ";
+    public static string Receiving => Loc.T("agents.receiving");
+    static string Added => Loc.T("agents.added");
 
     /// <summary>The analytics target of an agent kind (the fixed catalog), null for anything else.</summary>
     public static string? Target(string? kind) => kind switch { "claude" => "agents_claude", "codex" => "agents_codex", "antigravity" => "agents_antigravity", _ => null };
 
     static string Rest(string kind) => kind switch
     {
-        "codex" => "Codex runs them once you trust them: /hooks in the CLI, or Settings, Hooks in the Codex app.",
-        "antigravity" => "Waiting for the first event: run a prompt in Antigravity.",
-        _ => "Waiting for the first event: start a new Claude Code session.",
+        "codex" => Loc.T("agents.rest_codex"),
+        "antigravity" => Loc.T("agents.rest_agy"),
+        _ => Loc.T("agents.rest_claude"),
     };
 
     /// <summary>What the empty tab says each waiting kind needs: the hooks are added, so this is what is left to do.</summary>
     static string Next(string kind) => kind switch
     {
-        "codex" => "Trust the hooks in Codex: /hooks in the CLI, or Settings, Hooks in the Codex app.",
-        "antigravity" => "Run a prompt in Antigravity.",
-        _ => "Start a new Claude Code session.",
+        "codex" => Loc.T("agents.next_codex"),
+        "antigravity" => Loc.T("agents.next_agy"),
+        _ => Loc.T("agents.next_claude"),
     };
 
     /// <summary>What a connected hook file says while no event of these kinds has arrived since it was connected.</summary>
@@ -37,11 +39,10 @@ internal static class AgentsStatus
     /// <summary>The Agents tab's placeholder when no session shows. <paramref name="connected"/> is each connected hook file's kind and whether an event arrived.</summary>
     public static (string Title, string Detail) Empty(IReadOnlyCollection<(string Kind, bool Seen)> connected)
     {
-        const string Sessions = "Sessions appear here when Claude Code or Codex is working. Antigravity and T3 Code sessions appear automatically.";
         if (connected.Count == 0)
-            return ("No agents running", "T3 Code sessions appear automatically. For Claude Code, Codex and Antigravity outside T3, connect them in Settings, Agents, then start a session.");
-        if (connected.Any(c => c.Seen)) return ("No agents running", Sessions);
+            return (Loc.T("agents.empty_title"), Loc.T("agents.empty_none_detail"));
+        if (connected.Any(c => c.Seen)) return (Loc.T("agents.empty_title"), Loc.T("agents.empty_connected_detail"));
         var kinds = connected.Select(c => c.Kind).Distinct().Order().ToList();
-        return ("Waiting for the first event", string.Join(" ", kinds.Select(Next)));
+        return (Loc.T("agents.empty_wait_title"), string.Join(" ", kinds.Select(Next)));
     }
 }

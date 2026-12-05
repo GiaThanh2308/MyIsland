@@ -12,7 +12,7 @@ namespace MyIsland.Modules.Notifications;
 /// or Windows chat toast notifications (<see cref="WindowsChatNotificationListener"/>).
 /// Priority order on Glance: Game mode &gt; Agent/Priority &gt; Chat Message Popup &gt; Default Glance.
 /// </summary>
-public sealed partial class NotificationsModule : INotchModule, ICadenceAware, IDisposable
+public sealed partial class NotificationsModule : INotchModule, ICadenceAware, ISnapshotViews, IDisposable
 {
     internal const string TabId = "notifications";
     const string SettingsFile = "notifications", HistoryFile = "notifications.history";
@@ -29,17 +29,19 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
     WindowsChatNotificationListener? _chatListener;
     CaptureWatch? _micWatch; // only while Quiet during calls is on
     DispatcherTimer? _toastTimer, _ageTimer;
-    FrameworkElement? _glance;
+    FrameworkElement? _morphView;
     Sound _sound = null!;
     Note? _transient;       // the toast that is on its timer; waiting notifications show without one
     volatile string _token = "";
     bool _fast, _autoOpened, _openingForError, _saveQueued, _inCall, _toastPaused, _disposed;
-    long _toastDeadlineMs, _toastRemainingMs;
+    long _toastTotalMs, _toastDeadlineMs, _toastRemainingMs;
     int _chatTestSeq;
 
     internal NotificationSettings Config => _cfg;
     internal NotificationsState State => _st;
     internal string Token => _token;
+    internal bool IsToastPausedForTest => _toastPaused;
+    internal long ToastRemainingMsForTest => _toastRemainingMs;
 
     public void Initialize(ModuleContext ctx)
     {
@@ -54,12 +56,11 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
             () => NotificationMuteViews.Button(this, _st, compact: true), () => NotificationMuteViews.Tray(this, _st)));
 
         ctx.Tabs.Register(new TabDescriptor(TabId, "Notifications", NotifyIcons.Bell, 50, () => new NotificationsTab(this, _st), () => _st.IsEmpty));
-        ctx.Cards.Register(new CardDescriptor("notifications", "Notifications", 60, () => new NotificationsCard(_st, ctx.Shell)));
+        ctx.Cards.Register(new CardDescriptor("notifications", "Notifications", 60, () => new NotificationsCard(_st, ctx.Shell), DefaultVisible: false));
         ctx.SettingsSections.Register(new SettingsSectionDescriptor("notifications", "Notifications", NotifyIcons.Bell, 60, () => NotificationsSettingsSection.Create(this, _st)));
         _sound = ctx.Sounds.Add("notifications.toast", "New notification", "A notification shows a toast. Turn it on in Settings, Notifications.", "Notification.Default", 10);
         ctx.Segments.Register(new SegmentDescriptor("notifications.pill", SegmentSlot.PillRight, 5, () => NotificationSegments.Unread(_st)));
-        ctx.Segments.Register(new SegmentDescriptor("notifications.glance", SegmentSlot.Glance, 20,
-            () => _glance = NotificationSegments.Glance(_st, ActivateChatPopup, DismissTransientToast)));
+        _morphView = NotificationSegments.MorphAlert(_st, ActivateMorphToast, DismissTransientToast, Invoke, SyncMorphShell);
         ctx.Segments.Register(new SegmentDescriptor("notifications.game", SegmentSlot.GameBar, 15, () => NotificationSegments.Unread(_st),
             "Notifications", "Unread count, only while something is unread."));
         ctx.Search.Register(new SearchSource("notifications", "Notifications", NotifyIcons.Bell, 40, q => _st.Items
@@ -116,8 +117,6 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
             _ageTimer.Start();
         }
         else _ageTimer?.Stop();
-        // The panel opened because the pointer rested on a regular toast: show what the toast was about.
-        if (opened && _glance?.IsMouseOver == true && _st.Toast is not { IsChatMessage: true }) _ctx.Shell.SelectTab(TabId);
         MarkReadIfVisible();
     }
 
@@ -161,11 +160,33 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
             var appName = ev.AppName;
             var exePath = ev.ExePath;
             var terms = rule?.MatchTerms.ToArray();
-            _ = Task.Run(async () =>
+            var isChatBrand = NotificationFormatter.IsChatBrand(note.Brand);
+            if (!string.IsNullOrWhiteSpace(iconSpec))
             {
-                if (await NotifyIcons.ResolveChatIconAsync(iconSpec, rawAppId, appId, appName, exePath, terms) is { } img)
-                    _ctx.Bus.Run(() => note.Icon = img);
-            });
+                _ = Task.Run(async () =>
+                {
+                    if (await NotifyIcons.LoadAsync(iconSpec) is { } img)
+                    {
+                        _ctx.Bus.Run(() =>
+                        {
+                            note.HasSenderAvatar = true;
+                            note.Icon = img;
+                        });
+                    }
+                    else if (!isChatBrand && await NotifyIcons.ResolveChatIconAsync(null, rawAppId, appId, appName, exePath, terms) is { } appImg)
+                    {
+                        _ctx.Bus.Run(() => note.Icon = appImg);
+                    }
+                });
+            }
+            else if (!isChatBrand)
+            {
+                _ = Task.Run(async () =>
+                {
+                    if (await NotifyIcons.ResolveChatIconAsync(null, rawAppId, appId, appName, exePath, terms) is { } appImg)
+                        _ctx.Bus.Run(() => note.Icon = appImg);
+                });
+            }
         }
     }
 
@@ -228,6 +249,7 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         }
         note.Actions = actions;
         note.Icon = await NotifyIcons.LoadAsync(note.IconSpec);
+        note.HasSenderAvatar = note.Icon is not null && NotificationFormatter.IsChatBrand(note.Brand) && NotifyIcons.IsImageFileSpec(note.IconSpec);
 
         TaskCompletionSource<WaitResult>? waiter = null;
         if (r.Wait)
@@ -316,6 +338,8 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         if (n.Pending)
         {
             _transient = null;
+            _toastTotalMs = 0;
+            _toastRemainingMs = 0;
             _toastPaused = false;
             _st.ChatBurstCount = 0;
             _toastTimer?.Stop();
@@ -357,14 +381,17 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
             {
                 _toastTimer.Stop();
                 _transient = null;
+                _toastTotalMs = 0;
+                _toastRemainingMs = 0;
                 _toastPaused = false;
                 _st.ChatBurstCount = 0;
                 UpdateToast();
             };
         }
 
-        _toastRemainingMs = (long)(seconds * 1000);
-        if (n.IsChatMessage && _ctx.Shell.IsIslandHovered)
+        _toastTotalMs = (long)(seconds * 1000);
+        _toastRemainingMs = _toastTotalMs;
+        if (_ctx.Shell.IsIslandHovered)
         {
             _toastTimer.Stop();
             _toastPaused = true;
@@ -378,9 +405,9 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         _toastTimer.Start();
     }
 
-    void OnIslandHoverChanged(bool hovered)
+    internal void OnIslandHoverChanged(bool hovered)
     {
-        if (_transient is not { IsChatMessage: true }) return;
+        if (_transient is null) return;
         if (hovered)
         {
             if (_toastTimer?.IsEnabled == true)
@@ -388,6 +415,7 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
                 _toastRemainingMs = Math.Max(500, _toastDeadlineMs - Environment.TickCount64);
                 _toastTimer.Stop();
                 _toastPaused = true;
+                _ctx.Shell.UpdateMorphAlertCountdown(paused: true, _toastRemainingMs);
             }
         }
         else if (_toastPaused)
@@ -396,17 +424,39 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
             _toastDeadlineMs = Environment.TickCount64 + _toastRemainingMs;
             _toastTimer!.Interval = TimeSpan.FromMilliseconds(_toastRemainingMs);
             _toastTimer.Start();
+            _ctx.Shell.UpdateMorphAlertCountdown(paused: false, _toastRemainingMs);
         }
     }
 
     internal void DismissTransientToast(Note n)
     {
         if (_transient != n && _st.Toast != n) return;
+        if (n.Pending && _transient != n)
+        {
+            n.AlertSuppressed = true;
+            UpdateToast();
+            return;
+        }
         _toastTimer?.Stop();
         _transient = null;
+        _toastTotalMs = 0;
+        _toastRemainingMs = 0;
         _toastPaused = false;
         _st.ChatBurstCount = 0;
         UpdateToast();
+    }
+
+    internal void ActivateMorphToast(Note n)
+    {
+        if (n.IsChatMessage)
+        {
+            ActivateChatPopup(n);
+            return;
+        }
+        n.Read = true;
+        if (!n.Pending) DismissTransientToast(n);
+        Changed();
+        _ctx.Shell.OpenPanelWithKeyboard(TabId);
     }
 
     internal void ActivateChatPopup(Note n)
@@ -428,6 +478,24 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
     {
         var pending = _st.Muted ? null : _st.Items.FirstOrDefault(n => n.Pending && !n.AlertSuppressed && !IsMuted(n.App));
         _st.Toast = _st.Muted ? null : pending ?? _transient;
+        SyncMorphShell();
+    }
+
+    void SyncMorphShell()
+    {
+        if (_morphView is null) return;
+        var toast = _st.Toast;
+        if (toast is null)
+        {
+            _ctx.Shell.SetMorphAlert(null);
+            return;
+        }
+
+        var accent = NotificationFormatter.ResolveMorphAccentHex(toast.Brand, toast.ChatAccentHex);
+        var totalMs = toast.Pending ? 0 : _toastTotalMs;
+        var remMs = toast.Pending ? 0 : _toastRemainingMs;
+        var paused = !toast.Pending && _toastPaused;
+        _ctx.Shell.SetMorphAlert(new MorphAlertRequest(_morphView, accent, totalMs, remMs, paused));
     }
 
     internal void SetMuted(bool muted)
@@ -437,6 +505,8 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         if (muted)
         {
             _transient = null;
+            _toastTotalMs = 0;
+            _toastRemainingMs = 0;
             _toastPaused = false;
             _st.ChatBurstCount = 0;
             _toastTimer?.Stop();
@@ -472,6 +542,8 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         if (_inCall)
         {
             _transient = null;
+            _toastTotalMs = 0;
+            _toastRemainingMs = 0;
             _toastPaused = false;
             _st.ChatBurstCount = 0;
             _toastTimer?.Stop();
@@ -504,7 +576,7 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         else if (a.Hwnd != 0) WindowFinder.Focus(a.Hwnd);
         Close(n, $"Answered: {a.Label}", new WaitResult("clicked", a.Id));
         n.Read = true;
-        if (_transient == n) { _transient = null; _toastPaused = false; _st.ChatBurstCount = 0; }
+        if (_transient == n) { _toastTimer?.Stop(); _transient = null; _toastTotalMs = 0; _toastRemainingMs = 0; _toastPaused = false; _st.ChatBurstCount = 0; }
         Changed();
         UpdateToast();
         if (!a.AnswersOnly) _ctx.Shell.ClosePanel();
@@ -514,7 +586,7 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
     {
         Close(n, "", new WaitResult("dismissed"));
         _st.Items.Remove(n);
-        if (_transient == n) { _transient = null; _toastPaused = false; _st.ChatBurstCount = 0; }
+        if (_transient == n) { _toastTimer?.Stop(); _transient = null; _toastTotalMs = 0; _toastRemainingMs = 0; _toastPaused = false; _st.ChatBurstCount = 0; }
         Changed();
         UpdateToast();
     }
@@ -525,6 +597,8 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         for (var i = _st.Items.Count - 1; i >= 0; i--) if (!_st.Items[i].Pending) _st.Items.RemoveAt(i);
         _toastTimer?.Stop();
         _transient = null;
+        _toastTotalMs = 0;
+        _toastRemainingMs = 0;
         _toastPaused = false;
         _st.ChatBurstCount = 0;
         Changed();
@@ -625,7 +699,22 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         Task.Run(async () =>
         {
             foreach (var notes in byIcon)
-                if (await NotifyIcons.LoadAsync(notes[0].IconSpec) is { } img) _ctx.Bus.Run(() => { foreach (var n in notes) n.Icon = img; });
+            {
+                var spec = notes[0].IconSpec;
+                if (await NotifyIcons.LoadAsync(spec) is { } img)
+                {
+                    var isImg = NotifyIcons.IsImageFileSpec(spec);
+                    _ctx.Bus.Run(() =>
+                    {
+                        foreach (var n in notes)
+                        {
+                            if (isImg && NotificationFormatter.IsChatBrand(n.Brand))
+                                n.HasSenderAvatar = true;
+                            n.Icon = img;
+                        }
+                    });
+                }
+            }
         });
     }
 
@@ -655,11 +744,11 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
 
     internal void SendChatTest()
     {
-        var samples = new (string AppId, string App, string Hex, string Sender, string Body)[]
+        var samples = new (string AppId, string App, string Hex, string Title, string Body, bool WithAvatar)[]
         {
-            ("zalo", "Zalo", "#0068FF", "Minh Anh", "Chiều nay 5h họp nhóm chốt giao diện MyIsland nha bạn! Có gì nhắn mình trước 4h30 nhé."),
-            ("telegram", "Telegram", "#26A5E4", "Design Team", "Đã cập nhật bản vẽ theme Sáng/Tối cho pop-up tin nhắn và đồng bộ lời bài hát."),
-            ("messenger", "Messenger", "#0084FF", "Hoàng Nam", "Tối nay đi cà phê không? Mình gửi file thiết kế mới qua rồi đó."),
+            ("messenger", "Messenger", "#0084FF", "Messenger", "cr7 đến thần đằng Cầu Lông: Bn tôi đâu r", false),
+            ("zalo", "Zalo", "#0068FF", "Minh Anh", "xong rồi\nb", false),
+            ("discord", "Discord", "#5865F2", "Hoàng Nam", "Đã đẩy bản cập nhật nhánh main, mọi người pull về test nhé.", true),
         };
         var idx = _chatTestSeq++ % samples.Length;
         var s = samples[idx];
@@ -667,20 +756,17 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         {
             Id = $"chat-test-{_chatTestSeq}",
             App = s.App,
-            Title = s.Sender,
+            Title = s.Title,
             Body = s.Body,
             Glyph = NotifyIcons.Glyphs["chat"],
             IsChatMessage = true,
             ChatAppId = s.AppId,
             ChatAccentHex = s.Hex,
+            HasSenderAvatar = s.WithAvatar,
+            Icon = s.WithAvatar ? CreateDemoAvatar() : null,
             Priority = GlancePriority.ChatPopup,
         };
         Post(note, Math.Clamp(_cfg.ChatPopupSeconds, 3, 10));
-        _ = Task.Run(async () =>
-        {
-            if (await NotifyIcons.ResolveChatIconAsync(null, null, s.AppId, s.App, null, null) is { } img)
-                _ctx.Bus.Run(() => note.Icon = img);
-        });
     }
 
     public void Dispose()
@@ -701,19 +787,303 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         _st.PipeStatus = $@"Listening on \\.\pipe\{Wire.PipeName}";
         _st.HttpStatus = $"Listening on http://127.0.0.1:{_cfg.HttpPort}";
         _token = "0123456789abcdef0123456789abcdef0123456789abcdef";
-        var deploy = new Note { Id = "demo-3", App = "Deploy", Title = "Deploy to production failed", Body = "Health check timed out after 60 s.", Level = NoteLevel.Error, Glyph = NotifyIcons.LevelGlyph(NoteLevel.Error), Created = DateTime.Today.AddHours(9).AddMinutes(12), Read = true };
-        var build = new Note { Id = "demo-2", App = "Build", Title = "Build finished", Body = "142 tests passed in 38 s.", Level = NoteLevel.Success, Glyph = NotifyIcons.LevelGlyph(NoteLevel.Success), Created = DateTime.Today.AddHours(9).AddMinutes(35) };
-        build.Actions = [new NoteAction { Owner = build, Id = "open", Label = "Open report", Url = "https://example.com/" }];
-        var ask = new Note { Id = "demo-1", App = "Claude Code", Title = "Permission needed", Body = "Run the test suite in F:\\Code\\app?", Glyph = NotifyIcons.Glyphs["chat"], Created = DateTime.Today.AddHours(9).AddMinutes(41), Pending = true, Status = "Waiting for your answer", Priority = GlancePriority.AgentPriority };
+
+        var messenger = new Note
+        {
+            Id = "demo-msg",
+            App = "Messenger",
+            Title = "Messenger",
+            Body = "cr7 đến thần đằng Cầu Lông: Bn tôi đâu r",
+            Glyph = NotifyIcons.Glyphs["chat"],
+            Created = DateTime.Today.AddHours(17).AddMinutes(23),
+            Read = false,
+            IsChatMessage = true,
+            ChatAppId = "messenger",
+            ChatAccentHex = "#0084FF",
+            Priority = GlancePriority.ChatPopup,
+        };
+        var zalo = new Note
+        {
+            Id = "demo-zalo",
+            App = "Zalo",
+            Title = "Minh Anh",
+            Body = "xong rồi\nb",
+            Glyph = NotifyIcons.Glyphs["chat"],
+            Created = DateTime.Today.AddHours(17).AddMinutes(18),
+            Read = false,
+            IsChatMessage = true,
+            ChatAppId = "zalo",
+            ChatAccentHex = "#0068FF",
+            Priority = GlancePriority.ChatPopup,
+        };
+        var discord = new Note
+        {
+            Id = "demo-discord",
+            App = "Discord",
+            Title = "Hoàng Nam",
+            Body = "Đã đẩy bản cập nhật nhánh main, mọi người pull về test nhé.",
+            Glyph = NotifyIcons.Glyphs["chat"],
+            Created = DateTime.Today.AddHours(16).AddMinutes(45),
+            Read = true,
+            IsChatMessage = true,
+            ChatAppId = "discord",
+            ChatAccentHex = "#5865F2",
+            HasSenderAvatar = true,
+            Icon = CreateDemoAvatar(),
+            Priority = GlancePriority.ChatPopup,
+        };
+        var ask = new Note
+        {
+            Id = "demo-1",
+            App = "Claude Code",
+            Title = "Permission needed",
+            Body = "Run the test suite in F:\\Code\\app?",
+            Glyph = NotifyIcons.Glyphs["chat"],
+            Created = DateTime.Today.AddHours(9).AddMinutes(41),
+            Pending = true,
+            Status = "Waiting for your answer",
+            Priority = GlancePriority.AgentPriority,
+        };
         ask.Actions = [new NoteAction { Owner = ask, Id = "approve", Label = "Approve" }, new NoteAction { Owner = ask, Id = "deny", Label = "Deny" }];
-        foreach (var n in new[] { ask, build, deploy }) _st.Items.Add(n);
+        var build = new Note
+        {
+            Id = "demo-2",
+            App = "Build",
+            Title = "Build finished",
+            Body = "142 tests passed in 38 s.",
+            Level = NoteLevel.Success,
+            Glyph = NotifyIcons.LevelGlyph(NoteLevel.Success),
+            Created = DateTime.Today.AddHours(9).AddMinutes(35),
+            Read = true,
+        };
+        build.Actions = [new NoteAction { Owner = build, Id = "open", Label = "Open report", Url = "https://example.com/" }];
+        var deploy = new Note
+        {
+            Id = "demo-3",
+            App = "Deploy",
+            Title = "Deploy to production failed",
+            Body = "Health check timed out after 60 s.",
+            Level = NoteLevel.Error,
+            Glyph = NotifyIcons.LevelGlyph(NoteLevel.Error),
+            Created = DateTime.Today.AddHours(9).AddMinutes(12),
+            Read = true,
+        };
+
+        foreach (var n in new[] { messenger, zalo, discord, ask, build, deploy }) _st.Items.Add(n);
         _st.Recount();
         UpdateToast();
+        _ctx.Demos.Register(new DemoState("notifications.idle", "idle", 10, () =>
+        {
+            var prev = _st.Toast;
+            var prevBurst = _st.ChatBurstCount;
+            _st.ChatBurstCount = 0;
+            _st.Toast = null;
+            SyncMorphShell();
+            return () =>
+            {
+                _st.ChatBurstCount = prevBurst;
+                _st.Toast = prev;
+                SyncMorphShell();
+            };
+        }));
+        _ctx.Demos.Register(new DemoState("notifications.chat", "chat", 10, () =>
+        {
+            var prev = _st.Toast;
+            var prevBurst = _st.ChatBurstCount;
+            var prevTotal = _toastTotalMs;
+            var prevRem = _toastRemainingMs;
+            var prevPaused = _toastPaused;
+            _toastTotalMs = 5000;
+            _toastRemainingMs = 3600;
+            _toastPaused = true;
+            _st.ChatBurstCount = 2;
+            _st.Toast = discord;
+            SyncMorphShell();
+            return () =>
+            {
+                _toastTotalMs = prevTotal;
+                _toastRemainingMs = prevRem;
+                _toastPaused = prevPaused;
+                _st.ChatBurstCount = prevBurst;
+                _st.Toast = prev;
+                SyncMorphShell();
+            };
+        }));
         _ctx.Demos.Register(new DemoState("notifications.waiting", "waiting", 10, () =>
         {
             var prev = _st.Toast;
             _st.Toast = null;
-            return () => _st.Toast = prev;
+            SyncMorphShell();
+            return () =>
+            {
+                _st.Toast = prev;
+                SyncMorphShell();
+            };
         }));
+    }
+
+    public void RenderSnapshots(Action<FrameworkElement, string> save)
+    {
+        var prevToast = _st.Toast;
+        var prevBurst = _st.ChatBurstCount;
+
+        void CapturePopup(Note demoNote, int burstCount, string name)
+        {
+            var demoSt = new NotificationsState { Toast = demoNote, ChatBurstCount = burstCount };
+            var morphView = NotificationSegments.MorphAlert(demoSt);
+            var barColor = NotificationFormatter.ResolveMorphAccentHex(demoNote.Brand, demoNote.ChatAccentHex);
+            var barBrush = Theme.ThemeManager.TryParseHex(barColor, out var c)
+                ? CreateFrozenBrush(c)
+                : (System.Windows.Media.Brush)Application.Current.FindResource("AccentBrush");
+
+            morphView.Measure(new Size(NotchWindow.MorphMaxW - 2, double.PositiveInfinity));
+            var targetW = Math.Clamp(Math.Ceiling(morphView.DesiredSize.Width + 2), NotchWindow.MorphMinW, NotchWindow.MorphMaxW);
+            morphView.Measure(new Size(targetW - 2, double.PositiveInfinity));
+            var targetH = Math.Max(NotchWindow.MorphMinH, Math.Ceiling(morphView.DesiredSize.Height + 2));
+
+            var innerW = targetW - 2;
+            var innerH = targetH - 2;
+            var clip = new System.Windows.Media.RectangleGeometry(new Rect(0, 0, innerW, innerH), NotchWindow.MorphCornerR - 1, NotchWindow.MorphCornerR - 1);
+            clip.Freeze();
+
+            var bar = new System.Windows.Controls.Border
+            {
+                Height = 2,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Background = barBrush,
+                IsHitTestVisible = false,
+                RenderTransformOrigin = new Point(0, 0.5),
+                RenderTransform = new System.Windows.Media.ScaleTransform(demoNote.Pending ? 0 : 0.72, 1),
+                Visibility = demoNote.Pending ? Visibility.Collapsed : Visibility.Visible,
+            };
+            var rim = new System.Windows.Controls.Border
+            {
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                IsHitTestVisible = false,
+            };
+            rim.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "SpecularRimBrush");
+
+            var layer = new System.Windows.Controls.Grid { Clip = clip };
+            layer.Children.Add(rim);
+            layer.Children.Add(morphView);
+            layer.Children.Add(bar);
+
+            var host = new System.Windows.Controls.Border
+            {
+                Width = targetW,
+                Height = targetH,
+                CornerRadius = new CornerRadius(NotchWindow.MorphCornerR),
+                BorderThickness = new Thickness(1),
+                Child = layer,
+            };
+            host.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "SurfaceBrush");
+            host.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "StrokeBrush");
+
+            var win = new Window
+            {
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = System.Windows.Media.Brushes.Transparent,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                SizeToContent = SizeToContent.WidthAndHeight,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000,
+                Top = 0,
+                Content = host,
+            };
+            win.Show();
+            try
+            {
+                win.UpdateLayout();
+                save((FrameworkElement)win.Content, name);
+            }
+            finally
+            {
+                win.Close();
+            }
+        }
+
+        static System.Windows.Media.SolidColorBrush CreateFrozenBrush(System.Windows.Media.Color c)
+        {
+            var b = new System.Windows.Media.SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
+        try
+        {
+            var msgNote = _st.Items.FirstOrDefault(i => i.Id == "demo-msg") ?? new Note
+            {
+                Id = "snap-msg",
+                App = "Messenger",
+                Title = "Messenger",
+                Body = "cr7 đến thần đằng Cầu Lông: Bn tôi đâu r",
+                IsChatMessage = true,
+                ChatAppId = "messenger",
+                ChatAccentHex = "#0084FF",
+                Priority = GlancePriority.ChatPopup,
+                Created = DateTime.Now,
+            };
+            CapturePopup(msgNote, 2, "notifications-popup-messenger");
+
+            var discordNote = _st.Items.FirstOrDefault(i => i.Id == "demo-discord") ?? new Note
+            {
+                Id = "snap-discord",
+                App = "Discord",
+                Title = "Hoàng Nam",
+                Body = "Đã đẩy bản cập nhật nhánh main, mọi người pull về test nhé.",
+                IsChatMessage = true,
+                ChatAppId = "discord",
+                ChatAccentHex = "#5865F2",
+                HasSenderAvatar = true,
+                Icon = CreateDemoAvatar(),
+                Priority = GlancePriority.ChatPopup,
+                Created = DateTime.Today.AddHours(16).AddMinutes(45),
+            };
+            CapturePopup(discordNote, 0, "notifications-popup-discord");
+
+            var shortNote = new Note
+            {
+                Id = "snap-short",
+                App = "Zalo",
+                Title = "Minh Anh",
+                Body = ":))",
+                IsChatMessage = true,
+                ChatAppId = "zalo",
+                ChatAccentHex = "#0068FF",
+                Priority = GlancePriority.ChatPopup,
+                Created = DateTime.Now,
+            };
+            CapturePopup(shortNote, 0, "notifications-popup-short");
+        }
+        finally
+        {
+            _st.Toast = prevToast;
+            _st.ChatBurstCount = prevBurst;
+        }
+    }
+
+    internal static System.Windows.Media.ImageSource CreateDemoAvatar()
+    {
+        const int sz = 72;
+        var dv = new System.Windows.Media.DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            var bg = new System.Windows.Media.LinearGradientBrush(
+                System.Windows.Media.Color.FromRgb(0x3B, 0x82, 0xF6),
+                System.Windows.Media.Color.FromRgb(0x1D, 0x4E, 0xD8),
+                new Point(0, 0),
+                new Point(1, 1));
+            dc.DrawRectangle(bg, null, new Rect(0, 0, sz, sz));
+            var head = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0xEE, 0xFF, 0xFF, 0xFF));
+            dc.DrawEllipse(head, null, new Point(sz / 2.0, 26), 13, 13);
+            dc.DrawEllipse(head, null, new Point(sz / 2.0, 62), 23, 20);
+        }
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(sz, sz, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bmp.Render(dv);
+        bmp.Freeze();
+        return bmp;
     }
 }

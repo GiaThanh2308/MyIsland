@@ -208,10 +208,10 @@ internal sealed class DebugCommands : IDisposable
         {
             case "panel":
                 if (_h.Shell.Mode != ShellMode.Expanded) throw new DebugException("the panel is not open (use open or select-tab)");
-                return (w.RootElement, new Rect(0, 0, NotchWindow.WinW, NotchWindow.PanelH + 8), Desk);
+                return (w.RootElement, new Rect(0, 0, w.ScaledWinW, Math.Ceiling((NotchWindow.PanelH + w.SurfaceTopOffset + 8) * w.EffectiveUiScale)), Desk);
             case "pill":
                 if (_h.Shell.Mode == ShellMode.Expanded) throw new DebugException("the pill is hidden while the panel is open (use close)");
-                return (w.RootElement, new Rect(0, 0, NotchWindow.WinW, 84), Desk);
+                return (w.RootElement, new Rect(0, 0, w.ScaledWinW, Math.Ceiling(84 * w.EffectiveUiScale)), Desk);
             case "settings":
                 if (SettingsWindow.Current is not { IsVisible: true, Content: FrameworkElement sc }) throw new DebugException("Settings is not open (use settings)");
                 return (sc, new Rect(0, 0, sc.ActualWidth, sc.ActualHeight), null);

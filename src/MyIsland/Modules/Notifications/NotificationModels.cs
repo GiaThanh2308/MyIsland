@@ -209,16 +209,30 @@ public sealed partial class Note : ObservableObject
     public string ChatAccentHex { get; init; } = "";
     public GlancePriority Priority { get; init; } = GlancePriority.Default;
 
+    FormattedNotification? _formatted;
+    public FormattedNotification Formatted => _formatted ??= NotificationFormatter.Format(ChatAppId, App, Title, Body);
+    public NotificationBrand Brand => Formatted.Brand;
+    public string DisplayApp => Formatted.DisplayApp;
+    public string DisplayTitle => Formatted.DisplayTitle;
+    public string DisplayBody => Formatted.DisplayBody;
+    public bool HasDisplayBody => Formatted.HasDisplayBody;
+
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasIcon))] ImageSource? _icon;
-    [ObservableProperty] bool _read;
+    [ObservableProperty] bool _hasSenderAvatar;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsUnread))] bool _read;
+    public bool IsUnread => !Read;
     /// <summary>Waiting for an answer from the user.</summary>
     [ObservableProperty] bool _pending;
     /// <summary>"Waiting for your answer", "Answered: Approve", "Expired", or empty.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(Meta))] string _status = "";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasActions))] IReadOnlyList<NoteAction> _actions = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Meta)), NotifyPropertyChangedFor(nameof(HasStatus)), NotifyPropertyChangedFor(nameof(HasStatusOrActions))] string _status = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasActions)), NotifyPropertyChangedFor(nameof(HasStatusOrActions))] IReadOnlyList<NoteAction> _actions = [];
 
     public bool HasIcon => Icon is not null;
     public bool HasActions => Actions.Count > 0;
+    public bool HasStatus => Status.Length > 0;
+    public bool HasStatusOrActions => HasStatus || HasActions;
+    public string CardMeta => NotificationFormatter.FormatHeaderMeta(DisplayApp, Created, preferJustNow: false);
+    public string PopupMeta => NotificationFormatter.FormatHeaderMeta(DisplayApp, Created, preferJustNow: true);
     /// <summary>"Claude Code · 5 min ago · Waiting for your answer". Relative for the first 30 minutes (the module refreshes it while the panel is open), then "14:32".</summary>
     public string Meta
     {
@@ -232,7 +246,12 @@ public sealed partial class Note : ObservableObject
         }
     }
 
-    internal void RefreshMeta() => OnPropertyChanged(nameof(Meta));
+    internal void RefreshMeta()
+    {
+        OnPropertyChanged(nameof(Meta));
+        OnPropertyChanged(nameof(CardMeta));
+        OnPropertyChanged(nameof(PopupMeta));
+    }
 
     internal TaskCompletionSource<WaitResult>? Waiter;
     internal bool AlertSuppressed;
@@ -268,6 +287,6 @@ public sealed partial class NotificationsState : ObservableObject
         UnreadText = unread > 99 ? "99+" : unread.ToString(Core.UiCulture.Value);
         IsEmpty = n == 0;
         CanClear = Items.Any(i => !i.Pending);
-        CountText = n == 1 ? "1 notification" : $"{n} notifications";
+        CountText = $"{n} thông báo";
     }
 }

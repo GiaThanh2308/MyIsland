@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Modules.Notifications;
@@ -21,17 +22,17 @@ internal static class NotificationMuteViews
         {
             button.IsChecked = state.Muted;
             if (compact) button.Content = state.Muted ? MutedGlyph : NotifyIcons.Bell;
-            button.ToolTip = state.Muted ? "Notifications muted. Click to unmute." : "Mute notifications";
-            System.Windows.Automation.AutomationProperties.SetName(button, compact && state.Muted ? "Unmute notifications (muted)" : "Mute notifications");
+            button.ToolTip = Loc.T(state.Muted ? "glance.notif.unmute_tip" : "glance.notif.mute_tip");
+            System.Windows.Automation.AutomationProperties.SetName(button, Loc.T(compact && state.Muted ? "glance.notif.unmute_name" : "glance.notif.mute_tip"));
         }
         System.ComponentModel.PropertyChangedEventManager.AddHandler(state, (_, _) => Sync(), nameof(NotificationsState.Muted));
-        Sync();
+        UiKit.Localize(button, Sync);
         return button;
     }
 
     public static MenuItem Tray(NotificationsModule module, NotificationsState state)
     {
-        var item = new MenuItem { Header = "Mute notifications", IsCheckable = true, IsChecked = state.Muted };
+        var item = new MenuItem { Header = Loc.T("tray.mute_notifications"), IsCheckable = true, IsChecked = state.Muted };
         item.Click += (_, _) => module.SetMuted(!state.Muted);
         return item;
     }

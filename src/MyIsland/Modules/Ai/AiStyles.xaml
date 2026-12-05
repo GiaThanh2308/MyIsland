@@ -39,22 +39,32 @@
         </Setter>
     </Style>
 
-    <!-- App tile button: raised chip with hover and pressed states. -->
-    <Style x:Key="AiTile" TargetType="Button">
+    <!-- Direct icon-only button: no nested frame box, clipped to uniform CornerRadius, subtle hover lift. -->
+    <Style x:Key="AiIconButton" TargetType="Button">
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{DynamicResource ControlBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" CornerRadius="10">
+                    <Grid x:Name="Root" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <ScaleTransform ScaleX="1" ScaleY="1"/>
+                        </Grid.RenderTransform>
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource StrokeStrongBrush}"/>
+                            <Setter TargetName="Root" Property="RenderTransform">
+                                <Setter.Value><ScaleTransform ScaleX="1.08" ScaleY="1.08"/></Setter.Value>
+                            </Setter>
                         </Trigger>
-                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlPressedBrush}"/></Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.85"/>
+                            <Setter TargetName="Root" Property="RenderTransform">
+                                <Setter.Value><ScaleTransform ScaleX="0.95" ScaleY="0.95"/></Setter.Value>
+                            </Setter>
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -62,81 +72,53 @@
     </Style>
 
     <!-- First letter shown only while an app has no icon. -->
-    <Style x:Key="AiInitial" TargetType="TextBlock" BasedOn="{StaticResource Title}">
+    <Style x:Key="AiInitialBg" TargetType="Border">
         <Setter Property="Visibility" Value="Collapsed"/>
-        <Setter Property="HorizontalAlignment" Value="Center"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
         <Style.Triggers>
             <DataTrigger Binding="{Binding Icon}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
         </Style.Triggers>
     </Style>
-
-    <!-- Slot number badge: accent normally, warning when Alt+N is taken by another app. -->
-    <Style x:Key="AiBadge" TargetType="Border">
-        <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
-        <Setter Property="CornerRadius" Value="7"/>
-        <Setter Property="MinWidth" Value="14"/>
-        <Setter Property="Height" Value="14"/>
-        <Setter Property="IsHitTestVisible" Value="False"/>
-        <Style.Triggers>
-            <DataTrigger Binding="{Binding Slot}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-            <DataTrigger Binding="{Binding HotkeyConflict}" Value="True"><Setter Property="Background" Value="{DynamicResource WarningBrush}"/></DataTrigger>
-        </Style.Triggers>
-    </Style>
-    <Style x:Key="AiBadgeText" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="9"/>
-        <Setter Property="FontWeight" Value="Bold"/>
-        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    <Style x:Key="AiInitial" TargetType="TextBlock" BasedOn="{StaticResource Title}">
         <Setter Property="HorizontalAlignment" Value="Center"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
-        <Style.Triggers>
-            <DataTrigger Binding="{Binding HotkeyConflict}" Value="True"><Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/></DataTrigger>
-        </Style.Triggers>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
     </Style>
 
-    <!-- Compact tile for the Home card. -->
+    <!-- Compact icon-only tile for the Home card (40x40, CornerRadius 10). -->
     <DataTemplate x:Key="AppTileSmall" DataType="{x:Type ai:AiAppItem}">
-        <Button Style="{StaticResource AiTile}" Width="40" Height="40" Margin="0,0,6,6" ToolTip="{Binding Tooltip}"
+        <Button Style="{StaticResource AiIconButton}" Width="40" Height="40" Margin="0,0,10,8" ToolTip="{Binding Tooltip}"
+                AutomationProperties.Name="{Binding Name}" UseLayoutRounding="True" SnapsToDevicePixels="True"
                 Command="{Binding DataContext.LaunchCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}">
-            <Grid>
-                <Image Source="{Binding Icon}" Width="24" Height="24" RenderOptions.BitmapScalingMode="HighQuality"/>
-                <TextBlock Text="{Binding Initial}" Style="{StaticResource AiInitial}"/>
-                <Border Style="{StaticResource AiBadge}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-8,-8">
-                    <TextBlock Text="{Binding Slot}" Style="{StaticResource AiBadgeText}"/>
+            <Grid Width="40" Height="40">
+                <Grid.Clip>
+                    <RectangleGeometry Rect="0,0,40,40" RadiusX="10" RadiusY="10"/>
+                </Grid.Clip>
+                <Border Style="{StaticResource AiInitialBg}" CornerRadius="10">
+                    <TextBlock Text="{Binding Initial}" Style="{StaticResource AiInitial}" FontSize="18"/>
                 </Border>
+                <Image Source="{Binding Icon}" Width="40" Height="40" Stretch="UniformToFill"
+                       RenderOptions.BitmapScalingMode="HighQuality" UseLayoutRounding="True" SnapsToDevicePixels="True"/>
             </Grid>
         </Button>
     </DataTemplate>
 
-    <!-- Larger tile with name for the AI tab. -->
-    <DataTemplate x:Key="AppTileLarge" DataType="{x:Type ai:AiAppItem}">
-        <Button Style="{StaticResource AiTile}" Width="96" Height="78" Margin="0,0,8,8" ToolTip="{Binding Tooltip}"
-                Command="{Binding DataContext.LaunchCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}">
-            <Grid Width="96" Height="78">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <Grid Width="32" Height="32" HorizontalAlignment="Center">
-                        <Image Source="{Binding Icon}" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality"/>
-                        <TextBlock Text="{Binding Initial}" Style="{StaticResource AiInitial}" FontSize="18"/>
-                    </Grid>
-                    <TextBlock Text="{Binding Name}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" MaxWidth="80" Margin="0,8,0,0" HorizontalAlignment="Center"/>
-                </StackPanel>
-                <Border Style="{StaticResource AiBadge}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0">
-                    <TextBlock Text="{Binding Slot}" Style="{StaticResource AiBadgeText}"/>
-                </Border>
-            </Grid>
-        </Button>
-    </DataTemplate>
-    <!-- Compact horizontal tile for the 2x2 AI tab Apps card: large crisp centered logo only (tooltip carries name + hotkey). -->
+    <!-- Icon-only tile for the 2x2 AI tab Apps card (48x48, CornerRadius 12, 12 DIP spacing). -->
     <DataTemplate x:Key="AppTileGrid" DataType="{x:Type ai:AiAppItem}">
-        <Button Style="{StaticResource AiTile}" Width="78" Height="78" Margin="5,0" ToolTip="{Binding Tooltip}"
+        <Button Style="{StaticResource AiIconButton}" Width="48" Height="48" Margin="6,4" ToolTip="{Binding Tooltip}"
                 AutomationProperties.Name="{Binding Name}" UseLayoutRounding="True" SnapsToDevicePixels="True"
                 Command="{Binding DataContext.LaunchCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}">
-            <Grid Width="78" Height="78" UseLayoutRounding="True" SnapsToDevicePixels="True">
-                <Image Source="{Binding Icon}" Width="48" Height="48"
+            <Grid Width="48" Height="48" UseLayoutRounding="True" SnapsToDevicePixels="True">
+                <Grid.Clip>
+                    <RectangleGeometry Rect="0,0,48,48" RadiusX="12" RadiusY="12"/>
+                </Grid.Clip>
+                <Border Style="{StaticResource AiInitialBg}" CornerRadius="12">
+                    <TextBlock Text="{Binding Initial}" Style="{StaticResource AiInitial}" FontSize="22"/>
+                </Border>
+                <Image Source="{Binding Icon}" Width="48" Height="48" Stretch="UniformToFill"
                        HorizontalAlignment="Center" VerticalAlignment="Center"
                        RenderOptions.BitmapScalingMode="HighQuality"
                        UseLayoutRounding="True" SnapsToDevicePixels="True"/>
-                <TextBlock Text="{Binding Initial}" Style="{StaticResource AiInitial}" FontSize="22"/>
             </Grid>
         </Button>
     </DataTemplate>

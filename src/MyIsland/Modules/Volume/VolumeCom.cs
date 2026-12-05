@@ -14,7 +14,7 @@ internal sealed class VolumeCom : VolumeCom.IAudioEndpointVolumeCallback
     public event Action<float, bool>? Changed;
 
     /// <summary>(Re)opens the default device, which may have changed, and reads it. Null without a playback device. Thread pool.</summary>
-    public (float Level, bool Muted)? Open()
+    public (float Level, bool Muted, string DeviceName)? Open()
     {
         lock (_gate)
         {
@@ -24,6 +24,7 @@ internal sealed class VolumeCom : VolumeCom.IAudioEndpointVolumeCallback
                 _vol = null;
                 var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
                 if (en.GetDefaultAudioEndpoint(0 /* render */, 1 /* multimedia */, out var dev) != 0) return null;
+                var deviceName = ReadDeviceName(dev);
                 var iid = typeof(IAudioEndpointVolume).GUID;
                 if (dev.Activate(ref iid, 23 /* CLSCTX_ALL */, 0, out var o) != 0) return null;
                 var vol = (IAudioEndpointVolume)o;
@@ -31,10 +32,26 @@ internal sealed class VolumeCom : VolumeCom.IAudioEndpointVolumeCallback
                 vol.GetMute(out var muted);
                 vol.RegisterControlChangeNotify(this);
                 _vol = vol;
-                return (level, muted);
+                return (level, muted, deviceName);
             }
             catch (Exception ex) { Log.Warn("Volume endpoint unavailable", ex); return null; }
         }
+    }
+
+    static string ReadDeviceName(IMMDevice dev)
+    {
+        try
+        {
+            if (dev.OpenPropertyStore(0 /* STGM_READ */, out var store) != 0 || store is null) return "";
+            var key = new PROPERTYKEY(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 14); // PKEY_Device_FriendlyName
+            if (store.GetValue(ref key, out var pv) != 0) return "";
+            try
+            {
+                return pv.vt == 31 && pv.ptr1 != 0 ? Marshal.PtrToStringUni(pv.ptr1) ?? "" : "";
+            }
+            finally { PropVariantClear(ref pv); }
+        }
+        catch { return ""; }
     }
 
     public void SetLevel(float level) => Try(v => v.SetMasterVolumeLevelScalar(Math.Clamp(level, 0, 1), ref _self));
@@ -66,10 +83,28 @@ internal sealed class VolumeCom : VolumeCom.IAudioEndpointVolumeCallback
         [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
     }
 
+    [DllImport("ole32.dll")]
+    static extern int PropVariantClear(ref PropVariant pvar);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROPERTYKEY(Guid fmtid, uint pid) { public Guid fmtid = fmtid; public uint pid = pid; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropVariant { public ushort vt, r1, r2, r3; public nint ptr1, ptr2; }
+
+    [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore
+    {
+        [PreserveSig] int GetCount(out uint cProps);
+        [PreserveSig] int GetAt(uint iProp, out PROPERTYKEY pkey);
+        [PreserveSig] int GetValue(ref PROPERTYKEY key, out PropVariant pv);
+    }
+
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDevice
     {
         [PreserveSig] int Activate(ref Guid iid, int clsCtx, nint activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+        [PreserveSig] int OpenPropertyStore(int stgmAccess, out IPropertyStore? properties);
     }
 
     // Vtable order matters: the unused slots stay as placeholders.

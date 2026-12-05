@@ -10,12 +10,12 @@ namespace MyIsland.Shell;
 public sealed class HomeView : ScrollViewer
 {
     /// <summary>Column width, gap between cards, row height (DIPs). A card spanning n columns is n * Unit + (n - 1) * Gap wide.
-    /// The grid keeps <see cref="PanelMetrics.Gap"/> to the panel's sides, between cards and, with two rows, to the bottom.</summary>
-    public const double Gap = PanelMetrics.Gap, Unit = (NotchWindow.PanelW - 4 * Gap) / 3, RowHeight = 149;
+    /// Two rows fit cleanly inside the 392 DIP tab host with no vertical scrollbar.</summary>
+    public const double Gap = PanelMetrics.Gap, Unit = (PanelMetrics.ContentWidth - 4 * Gap) / 3, RowHeight = 176;
 
     readonly CardLayout _layout;
     readonly ShellController _shell;
-    readonly WrapPanel _panel = new() { Width = 3 * (Unit + Gap), HorizontalAlignment = HorizontalAlignment.Center };
+    readonly WrapPanel _panel = new() { Width = 3 * (Unit + Gap), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
     readonly Dictionary<string, CardHost> _hosts = new();
     readonly StackPanel _root = new();
 
@@ -30,7 +30,7 @@ public sealed class HomeView : ScrollViewer
         Content = _root;
         layout.Changed += Rebuild;
         shell.EditModeChanged += () => { foreach (var h in _hosts.Values) h.IsEditMode = shell.IsEditMode; };
-        Rebuild();
+        UiKit.Localize(this, Rebuild);
     }
 
     void Rebuild()
@@ -49,6 +49,7 @@ public sealed class HomeView : ScrollViewer
                 };
                 _hosts[d.Id] = host;
             }
+            host.Title = Loc.CardTitle(d.Id, d.Title);
             host.Width = (int)_layout.SizeOf(d.Id) * (Unit + Gap) - Gap;
             host.SyncSize();
             host.OrderNumber = _layout.OrderNumber(d.Id);
@@ -67,8 +68,8 @@ public sealed class HomeView : ScrollViewer
         }
         if (shown.Count == 0)
         {
-            _root.Children.Add(Placeholder.Create(Glyphs.Apps, "Your Home is empty", "Choose what appears here in Settings, Features."));
-            var recover = new Button { Content = "Open Features", HorizontalAlignment = HorizontalAlignment.Center };
+            _root.Children.Add(Placeholder.Create(Glyphs.Apps, Loc.T("home.empty_title"), Loc.T("home.empty_hint")));
+            var recover = new Button { Content = Loc.T("home.open_features"), HorizontalAlignment = HorizontalAlignment.Center };
             recover.Click += (_, _) => _shell.OpenSettings("features");
             _root.Children.Add(recover);
         }

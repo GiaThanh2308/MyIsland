@@ -13,6 +13,8 @@ public enum LyricsBarMode
 
 public sealed partial class MediaSettings : ObservableObject
 {
+    [ObservableProperty] bool _showTitleInPill = true;
+    [ObservableProperty] bool _showArtistInPill = true;
     [ObservableProperty] bool _showLyricsInPill = true;
     [ObservableProperty] bool _onlineLyricsEnabled = true;
     [ObservableProperty] bool _allowYouTubeAutoCaptions = false;

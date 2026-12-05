@@ -122,9 +122,9 @@ public sealed class BookmarkStore
     public void EnsureCoreFolders()
     {
         if (_s.Folders.All(f => f.Id != BookmarkFolder.AllId))
-            _s.Folders.Add(new BookmarkFolder { Id = BookmarkFolder.AllId, Name = "Tất cả" });
+            _s.Folders.Add(new BookmarkFolder { Id = BookmarkFolder.AllId, Name = Loc.T("office.filter.all") });
         if (_s.Folders.All(f => f.Id != BookmarkFolder.DefaultId))
-            _s.Folders.Add(new BookmarkFolder { Id = BookmarkFolder.DefaultId, Name = "Mặc định" });
+            _s.Folders.Add(new BookmarkFolder { Id = BookmarkFolder.DefaultId, Name = Loc.T("settings.transfer.default_btn") });
     }
 
     public BookmarkFolder? CreateFolder(string name)

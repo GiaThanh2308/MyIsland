@@ -26,23 +26,28 @@ internal static class MediaSegments
         tile.Children.Add(placeholder);
         tile.Children.Add(new Border { CornerRadius = new CornerRadius(6), Background = art });
 
-        var title = new TextBlock { FontWeight = FontWeights.SemiBold, MaxWidth = 120, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        var title = new TextBlock { FontWeight = FontWeights.SemiBold, MaxWidth = 112, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
         UiKit.Bind(title, TextBlock.TextProperty, m, nameof(MediaState.PillTitleText));
-        var artist = new TextBlock { MaxWidth = 80, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
-        artist.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        var artist = new TextBlock { MaxWidth = 72, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+        artist.SetResourceReference(TextBlock.ForegroundProperty, "PillSecondaryBrush");
         UiKit.Bind(artist, TextBlock.TextProperty, m, nameof(MediaState.Artist));
 
-        void SyncLyricSlot()
+        void SyncPillSlots()
         {
             var lyric = m.ShowPillLyrics;
-            title.MaxWidth = lyric ? 200 : 120;
-            artist.Visibility = lyric || m.Artist.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var showTitle = m.ShowPillTitle;
+            var showArtist = m.ShowPillArtist;
+            title.MaxWidth = lyric ? 180 : 112;
+            title.Visibility = showTitle ? Visibility.Visible : Visibility.Collapsed;
+            artist.Visibility = showArtist ? Visibility.Visible : Visibility.Collapsed;
+            artist.Margin = new Thickness(showTitle ? 6 : 8, 0, 0, 0);
         }
         m.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(MediaState.ShowPillLyrics) or nameof(MediaState.Artist)) SyncLyricSlot();
+            if (e.PropertyName is nameof(MediaState.ShowPillLyrics) or nameof(MediaState.ShowPillTitle) or nameof(MediaState.ShowPillArtist))
+                SyncPillSlots();
         };
-        SyncLyricSlot();
+        SyncPillSlots();
 
         var p = new StackPanel { Orientation = Orientation.Horizontal };
         p.Children.Add(tile);
@@ -51,7 +56,7 @@ internal static class MediaSegments
         return UiKit.BindVisible(p, m, nameof(MediaState.HasSession));
     }
 
-    /// <summary>Compact Dynamic Island pill (left): configurable music visualizer when playing + truncated song title only.</summary>
+    /// <summary>Compact Dynamic Island pill (left): configurable music visualizer when playing + optional truncated song title.</summary>
     public static FrameworkElement Compact(MediaState m, GeneralSettings? gs = null)
     {
         var vis = MusicVisualizer.Create(m, gs ?? new GeneralSettings());
@@ -66,6 +71,18 @@ internal static class MediaSegments
         };
         title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         UiKit.Bind(title, TextBlock.TextProperty, m, nameof(MediaState.Title));
+
+        void SyncCompactSlots()
+        {
+            var showTitle = m.ShowCompactTitle;
+            title.Visibility = showTitle ? Visibility.Visible : Visibility.Collapsed;
+            vis.Margin = new Thickness(0, 0, showTitle ? 8 : 0, 0);
+        }
+        m.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MediaState.ShowCompactTitle)) SyncCompactSlots();
+        };
+        SyncCompactSlots();
 
         var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         p.Children.Add(vis);

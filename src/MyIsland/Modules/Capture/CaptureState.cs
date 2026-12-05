@@ -1,5 +1,6 @@
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Modules.Capture;
@@ -23,9 +24,9 @@ internal sealed partial class CaptureState : ObservableObject
     [ObservableProperty] int _pillPriority;
     [ObservableProperty] string _liveBadgeText = "REC";
     [ObservableProperty] string _liveElapsedText = "00:00";
-    [ObservableProperty] string _liveModeText = "Toàn màn hình";
+    [ObservableProperty] string _liveModeText = Loc.T("glance.capture.fullscreen");
     [ObservableProperty] string _pauseResumeGlyph = Glyphs.Pause;
-    [ObservableProperty] string _pauseResumeToolTip = "Tạm dừng quay";
+    [ObservableProperty] string _pauseResumeToolTip = Loc.T("glance.capture.pause_tip");
 
     // Audio toggles synced between tab and settings
     [ObservableProperty] bool _systemAudioEnabled = true;
@@ -43,7 +44,7 @@ internal sealed partial class CaptureState : ObservableObject
     // Recent list indicators
     [ObservableProperty] bool _hasRecentItems;
     [ObservableProperty] bool _hasNoRecentItems = true;
-    [ObservableProperty] string _recentCountText = "0 mục";
+    [ObservableProperty] string _recentCountText = Loc.F("glance.capture.items_count", 0);
 
     public void ApplyPhase(RecordingPhase phase, RecordingMode mode, int countdownRemaining, TimeSpan elapsed)
     {
@@ -56,16 +57,16 @@ internal sealed partial class CaptureState : ObservableObject
         CanPauseResume = phase is RecordingPhase.Recording or RecordingPhase.Paused;
         PillPriority = IsLiveActivityVisible ? 100 : 0;
 
-        LiveModeText = mode == RecordingMode.Region ? "Vùng chọn" : "Toàn màn hình";
+        LiveModeText = Loc.T(mode == RecordingMode.Region ? "glance.capture.region" : "glance.capture.fullscreen");
         LiveElapsedText = RecordingStateMachine.FormatDuration(elapsed);
         LiveBadgeText = phase switch
         {
             RecordingPhase.Countdown => $"{Math.Max(1, countdownRemaining)}",
-            RecordingPhase.Paused => "TẠM DỪNG",
-            RecordingPhase.Finalizing => "ĐANG LƯU",
+            RecordingPhase.Paused => Loc.T("glance.capture.paused"),
+            RecordingPhase.Finalizing => Loc.T("glance.capture.saving"),
             _ => "REC",
         };
         PauseResumeGlyph = IsPaused ? Glyphs.Play : Glyphs.Pause;
-        PauseResumeToolTip = IsPaused ? "Tiếp tục quay" : "Tạm dừng quay";
+        PauseResumeToolTip = Loc.T(IsPaused ? "glance.capture.resume_tip" : "glance.capture.pause_tip");
     }
 }

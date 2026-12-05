@@ -24,7 +24,8 @@ public static class ModuleList
     [
         new("stats", "System stats", "CPU, memory, network, battery and clock in the pill, the System card and the game bar.", () => new StatsModule(), Early: true,
             Glyph: ""),
-        new("media", "Now playing", "Track, artwork and controls for anything that plays media.", () => new MediaModule(), Early: true, Glyph: Glyphs.Music),
+        new("media", "Now playing", "Track, artwork and controls for anything that plays media.", () => new MediaModule(), Early: true,
+            Shared: new(typeof(MediaSettings), "ShowTitleInPill", "ShowArtistInPill", "ShowLyricsInPill", "OnlineLyricsEnabled", "AllowYouTubeAutoCaptions", "LyricsBarMode"), Glyph: Glyphs.Music),
         new("clipboard", "Clipboard history", "Smart clipboard history with DPAPI encryption, filters, direct paste and Quick Paste.", () => new ClipboardModule(), Glyph: Glyphs.Clipboard),
         new("ai", "AI apps and usage", "Alt+1 to Alt+6 shortcuts, usage limits for Claude Code and Codex, and local Antigravity status.", () => new AiModule(), Shared: new(typeof(AiSettings), "RefreshMinutes:5..60"),
             Glyph: Glyphs.Robot),

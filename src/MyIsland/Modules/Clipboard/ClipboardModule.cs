@@ -70,14 +70,15 @@ public sealed class ClipboardModule : INotchModule, ICadenceAware, ISnapshotView
         _hold.HoldDurationMs = _cfg.QuickPasteHoldMs;
 
         ctx.Tabs.Register(new TabDescriptor("clipboard", "Clipboard", Glyphs.Clipboard, 20, () => new ClipboardTab(this, _st), () => _st.Entries.Count == 0));
-        ctx.Cards.Register(new CardDescriptor("clipboard", "Clipboard", 30, () => new ClipboardCard(this, _st)));
+        ctx.Cards.Register(new CardDescriptor("clipboard", "Clipboard", 30, () => new ClipboardCard(this, _st), DefaultVisible: false));
         ctx.SettingsSections.Register(new SettingsSectionDescriptor("clipboard", "Clipboard", Glyphs.Clipboard, 30, BuildSettings));
         ctx.Search.Register(new SearchSource("clipboard", "Clipboard", Glyphs.Clipboard, 10, q => _st.Entries
             .Where(e => e.Text.Contains(q, StringComparison.OrdinalIgnoreCase))
-            .Select(e => new SearchHit(SearchHit.Snippet(e.Text, q), $"{e.Meta} · dán ngay", () => PasteIntoLastWindow(e, _st.PlainTextMode)))));
+            .Select(e => new SearchHit(SearchHit.Snippet(e.Text, q), Loc.F("clipboard.search_paste", e.Meta), () => PasteIntoLastWindow(e, _st.PlainTextMode)))));
 
         ctx.Bus.Subscribe<ClipReady>(e => Add(e.Entry));
         ctx.Shell.TabChanged += _ => UpdateAgeTimer();
+        Loc.LanguageChanged += OnLanguageChanged;
 
         if (ctx.Settings.ReadOnly) { Seed(); return; }
 
@@ -570,7 +571,10 @@ public sealed class ClipboardModule : INotchModule, ICadenceAware, ISnapshotView
     static string Subtitle(ClipEntry e)
     {
         var d = DateTime.Now - e.Created;
-        var age = d.TotalSeconds < 60 ? "Vừa xong" : d.TotalMinutes < 60 ? $"{(int)d.TotalMinutes} phút trước" : d.TotalHours < 24 ? $"{(int)d.TotalHours} giờ trước" : $"{(int)d.TotalDays} ngày trước";
+        var age = d.TotalSeconds < 60 ? Loc.T("clipboard.age.now")
+            : d.TotalMinutes < 60 ? Loc.F("clipboard.age.min", (int)d.TotalMinutes)
+            : d.TotalHours < 24 ? Loc.F("clipboard.age.hour", (int)d.TotalHours)
+            : Loc.F("clipboard.age.day", (int)d.TotalDays);
         return $"{e.Meta} · {age}";
     }
 
@@ -605,7 +609,7 @@ public sealed class ClipboardModule : INotchModule, ICadenceAware, ISnapshotView
 
     FrameworkElement BuildSettings()
     {
-        var page = UiKit.Page("Clipboard");
+        var page = UiKit.Page(Loc.T("settings.clipboard.title"));
 
         var keep = UiKit.Toggle(_cfg.Persist, on =>
         {
@@ -613,8 +617,7 @@ public sealed class ClipboardModule : INotchModule, ICadenceAware, ISnapshotView
             SaveConfig();
             if (on) Persist(); else _store.ClearPersisted();
         });
-        page.Children.Add(UiKit.Row("Lưu lịch sử được mã hóa (DPAPI)",
-            "Lưu tại %LocalAppData%\\MyIsland\\clipboard.dat (mã hóa ProtectedData CurrentUser) và clipboard_images\\. Tự bỏ qua dữ liệu nhạy cảm từ trình quản lý mật khẩu.", keep));
+        page.Children.Add(UiKit.Row(Loc.T("settings.clipboard.persist"), Loc.T("settings.clipboard.persist_hint"), keep));
 
         var plainDefault = UiKit.Toggle(_cfg.PasteAsPlainTextDefault, on =>
         {
@@ -622,8 +625,7 @@ public sealed class ClipboardModule : INotchModule, ICadenceAware, ISnapshotView
             _st.PlainTextMode = on;
             SaveConfig();
         });
-        page.Children.Add(UiKit.Row("Mặc định dán văn bản thuần",
-            "Loại bỏ ký tự định dạng ẩn và chuẩn hóa xuống dòng khi dán nhanh.", plainDefault));
+        page.Children.Add(UiKit.Row(Loc.T("settings.clipboard.plain_default"), Loc.T("settings.clipboard.plain_default_hint"), plainDefault));
 
         var qpToggle = UiKit.Toggle(_cfg.QuickPasteEnabled, on =>
         {
@@ -631,16 +633,20 @@ public sealed class ClipboardModule : INotchModule, ICadenceAware, ISnapshotView
             SaveConfig();
             SyncMouseHook();
         });
-        page.Children.Add(UiKit.Row("Quick Paste (nhấn giữ chuột)",
-            "Dùng low-level mouse hook (WH_MOUSE_LL) để mở bảng dán nhanh ngay cạnh con trỏ. Tự hủy nếu kéo chuột quá 8 px, đang ở toàn màn hình hoặc trong ô mật khẩu.", qpToggle));
+        page.Children.Add(UiKit.Row(Loc.T("settings.clipboard.quickpaste"), Loc.T("settings.clipboard.quickpaste_hint"), qpToggle));
 
-        var triggerCombo = new ComboBox { Width = 180, Items = { "Chuột giữa (Middle)", "Chuột phải (Right)" }, SelectedIndex = _cfg.QuickPasteTrigger == QuickPasteButton.RightButton ? 1 : 0 };
+        var triggerCombo = new ComboBox
+        {
+            Width = 180,
+            Items = { Loc.T("settings.clipboard.middle"), Loc.T("settings.clipboard.right") },
+            SelectedIndex = _cfg.QuickPasteTrigger == QuickPasteButton.RightButton ? 1 : 0
+        };
         triggerCombo.SelectionChanged += (_, _) =>
         {
             _cfg.QuickPasteTrigger = triggerCombo.SelectedIndex == 1 ? QuickPasteButton.RightButton : QuickPasteButton.MiddleButton;
             SaveConfig();
         };
-        page.Children.Add(UiKit.Row("Nút kích hoạt Quick Paste", "Chọn nút chuột nhấn giữ để mở Quick Paste Flyout.", triggerCombo));
+        page.Children.Add(UiKit.Row(Loc.T("settings.clipboard.trigger"), Loc.T("settings.clipboard.trigger_hint"), triggerCombo));
 
         var holdSlider = GeneralSection.SliderBox(
             QuickPasteHoldTracker.MinHoldMs,
@@ -654,16 +660,16 @@ public sealed class ClipboardModule : INotchModule, ICadenceAware, ISnapshotView
                 SaveConfig();
             },
             "ms");
-        page.Children.Add(UiKit.Row("Thời gian nhấn giữ", "Từ 400 ms đến 800 ms để tránh chạm nhầm khi thao tác thông thường.", holdSlider));
+        page.Children.Add(UiKit.Row(Loc.T("settings.clipboard.hold_ms"), Loc.T("settings.clipboard.hold_ms_hint"), holdSlider));
 
-        var clear = new Button { Content = "Xóa lịch sử", Padding = new Thickness(12, 5, 12, 5) };
+        var clear = new Button { Content = Loc.T("settings.clipboard.clear_btn"), Padding = new Thickness(12, 6, 12, 6) };
         clear.SetBinding(UIElement.IsEnabledProperty, new System.Windows.Data.Binding(nameof(ClipboardState.HasUnpinned)) { Source = _st });
         clear.Click += (_, _) => Clear();
-        page.Children.Add(UiKit.Row("Xóa lịch sử chưa ghim", "Xóa toàn bộ mục không ghim và dọn tệp ảnh rác trong clipboard_images\\.", clear));
+        page.Children.Add(UiKit.Row(Loc.T("settings.clipboard.clear"), Loc.T("settings.clipboard.clear_hint"), clear));
 
         if (!_st.IsAvailable)
         {
-            var w = UiKit.Text("Không thể giám sát Clipboard: hệ thống từ chối đăng ký lắng nghe.", "Muted");
+            var w = UiKit.Text(Loc.T("settings.clipboard.unavailable"), "Muted");
             w.Margin = new Thickness(0, 8, 0, 0);
             page.Children.Add(w);
         }
@@ -718,10 +724,16 @@ public sealed class ClipboardModule : INotchModule, ICadenceAware, ISnapshotView
         return dib;
     }
 
+    void OnLanguageChanged()
+    {
+        _ctx?.Dispatcher.BeginInvoke(() => { UpdateAges(); _st.Recount(); });
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        Loc.LanguageChanged -= OnLanguageChanged;
         _holdTimer?.Stop();
         _capTimer?.Stop();
         _ageTimer?.Stop();

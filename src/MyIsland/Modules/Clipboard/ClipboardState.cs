@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows.Data;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using MyIsland.Core;
 
 namespace MyIsland.Modules.Clipboard;
 
@@ -40,14 +41,29 @@ public sealed partial class ClipEntry : ObservableObject
     {
         ClipKind.Code => "\uE943",
         ClipKind.Link => "\uE71B",
-        ClipKind.Path => "\uE8B7",
+        ClipKind.Path => "\uE838",
         ClipKind.Image => "\uEB9F",
-        _ => "\uE8A5",
+        _ => "\uE8E4",
     };
 
     [ObservableProperty] bool _pinned;
     [ObservableProperty] bool _justCopied;
     [ObservableProperty] string _subtitle = "";
+
+    public string PinToolTip => Pinned ? Loc.T("clipboard.unpin") : Loc.T("clipboard.pin");
+    public string CopyToolTip => Loc.T("clipboard.copy_again");
+    public string PastePlainToolTip => Loc.T("clipboard.paste_plain");
+    public string RemoveToolTip => Loc.T("clipboard.remove");
+
+    partial void OnPinnedChanged(bool value) => OnPropertyChanged(nameof(PinToolTip));
+
+    public void RefreshLocalizedProperties()
+    {
+        OnPropertyChanged(nameof(PinToolTip));
+        OnPropertyChanged(nameof(CopyToolTip));
+        OnPropertyChanged(nameof(PastePlainToolTip));
+        OnPropertyChanged(nameof(RemoveToolTip));
+    }
 }
 
 /// <summary>Clipboard history model. Only touched on the UI thread; the Clipboard module mutates it.</summary>
@@ -103,26 +119,26 @@ public sealed partial class ClipboardState : ObservableObject
     {
         int n = Entries.Count;
         HasUnpinned = Entries.Any(e => !e.Pinned);
-        CountText = n == 1 ? "1 mục" : $"{n} mục";
+        CountText = n == 1 ? Loc.T("clipboard.count_one") : Loc.F("clipboard.count_n", n);
         bool empty = n == 0 || View.IsEmpty;
         ShowUnavailable = !IsAvailable;
         ShowEmpty = IsAvailable && empty;
         ShowList = IsAvailable && !empty;
         if (n == 0)
         {
-            EmptyTitle = "Chưa có mục nào";
-            EmptyMessage = "Văn bản, đường dẫn và hình ảnh bạn sao chép sẽ hiển thị tại đây.";
+            EmptyTitle = Loc.T("clipboard.empty_title");
+            EmptyMessage = Loc.T("clipboard.empty_all");
         }
         else
         {
-            EmptyTitle = "Không tìm thấy";
+            EmptyTitle = Loc.T("clipboard.empty_not_found");
             EmptyMessage = SearchQuery.Trim().Length > 0
-                ? $"Không có mục nào khớp với \"{SearchQuery.Trim()}\"."
+                ? Loc.F("clipboard.empty_search", SearchQuery.Trim())
                 : Filter switch
                 {
-                    ClipFilter.Images => "Hình ảnh bạn sao chép sẽ hiển thị tại đây.",
-                    ClipFilter.Paths => "Đường dẫn tệp hoặc liên kết URL bạn sao chép sẽ hiển thị tại đây.",
-                    _ => "Văn bản bạn sao chép sẽ hiển thị tại đây.",
+                    ClipFilter.Images => Loc.T("clipboard.empty_images"),
+                    ClipFilter.Paths => Loc.T("clipboard.empty_paths"),
+                    _ => Loc.T("clipboard.empty_text"),
                 };
         }
     }

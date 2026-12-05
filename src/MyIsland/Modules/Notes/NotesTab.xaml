@@ -3,18 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:MyIsland.Modules.Notes">
     <UserControl.Resources>
-        <Style x:Key="NoteListItem" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource ControlBrush}"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="9,7"/>
-            <Setter Property="Margin" Value="0,0,0,4"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
         <Style x:Key="ImageThumbBorder" TargetType="Border">
             <Setter Property="CornerRadius" Value="6"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -26,150 +14,218 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="19,2,19,8">
+    <Grid Margin="19,6,19,10">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="216"/>
+            <ColumnDefinition Width="0.34*"/>
             <ColumnDefinition Width="10"/>
-            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="0.66*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- Left pane: Search + New + Notes list -->
-        <Grid Grid.Column="0">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
+        <!-- Left pane (~34%): Search + New + Slim Notes list -->
+        <Border Grid.Column="0" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                BorderThickness="1" CornerRadius="12" Padding="8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-            <DockPanel Margin="0,0,0,6">
-                <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Content="+" Width="28" Height="28" Padding="0"
-                        ToolTip="Tạo ghi chú mới" AutomationProperties.Name="Tạo ghi chú mới" Margin="6,0,0,0" Click="OnNewNote"/>
-                <Grid>
-                    <TextBox x:Name="SearchBox" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                             FontSize="12" Padding="24,4,8,4" MaxLength="80" AutomationProperties.Name="Tìm kiếm ghi chú"/>
-                    <TextBlock Text="&#xE721;" Style="{StaticResource Glyph}" FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}"
-                               Margin="8,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                    <TextBlock Text="Tìm ghi chú..." FontSize="11" Margin="26,0,6,0"
-                               VerticalAlignment="Center" IsHitTestVisible="False">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                </Grid>
-            </DockPanel>
+                <DockPanel Margin="0,0,0,7">
+                    <Button x:Name="NewNoteBtn" DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Content="+" Width="28" Height="28" Padding="0"
+                            Margin="6,0,0,0" Click="OnNewNote"/>
+                    <Grid>
+                        <TextBox x:Name="SearchBox" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                 FontSize="12" Padding="24,4,8,4" MaxLength="80"/>
+                        <TextBlock Text="&#xE721;" Style="{StaticResource Glyph}" FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}"
+                                   Margin="8,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <TextBlock x:Name="SearchHint" FontSize="11" Margin="26,0,6,0"
+                                   VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </DockPanel>
 
-            <ListBox x:Name="NotesList" Grid.Row="1" ItemsSource="{Binding NotesView}" SelectedItem="{Binding SelectedNote, Mode=TwoWay}"
-                     Padding="0" ScrollViewer.VerticalScrollBarVisibility="Auto">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-                        <Setter Property="Padding" Value="8,6"/>
-                        <Setter Property="Margin" Value="0,0,0,3"/>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
-                    <DataTemplate DataType="{x:Type local:NoteItem}">
-                        <StackPanel>
-                            <DockPanel>
-                                <TextBlock DockPanel.Dock="Right" Text="{Binding UpdatedText}" Style="{StaticResource Muted}" FontSize="10.5" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                                <TextBlock DockPanel.Dock="Left" Text="&#xE718;" FontSize="10.5"
-                                           Foreground="{DynamicResource AccentBrush}" Margin="0,0,4,0" VerticalAlignment="Center">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Pinned}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                                <TextBlock Text="{Binding DisplayTitle}" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
-                            </DockPanel>
-                            <TextBlock Text="{Binding Snippet}" Style="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                <StackPanel Orientation="Horizontal" Margin="0,0,8,0">
+                <ListBox x:Name="NotesList" Grid.Row="1" ItemsSource="{Binding NotesView}" SelectedItem="{Binding SelectedNote, Mode=TwoWay}"
+                         Padding="0" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                            <Setter Property="Padding" Value="8,6"/>
+                            <Setter Property="Margin" Value="0,0,0,3"/>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="{x:Type local:NoteItem}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="&#xE718;" FontSize="10"
+                                               Foreground="{DynamicResource AccentBrush}" Margin="0,0,4,0" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Pinned}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="&#xEA8F;" FontSize="10" Foreground="{DynamicResource AccentBrush}"
+                                               Margin="4,0,0,0" VerticalAlignment="Center" ToolTip="{Binding ReminderText}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasReminder}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="3" Text="{Binding UpdatedText}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Typography.NumeralAlignment="Tabular" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                                     <StackPanel.Style>
                                         <Style TargetType="StackPanel">
                                             <Setter Property="Visibility" Value="Collapsed"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding HasReminder}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </StackPanel.Style>
-                                    <TextBlock Text="&#xEA8F;" Style="{StaticResource Glyph}" FontSize="10" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
-                                    <TextBlock Text="{Binding ReminderText}" FontSize="10" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <StackPanel.Style>
-                                        <Style TargetType="StackPanel">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                            <Style.Triggers>
                                                 <DataTrigger Binding="{Binding HasImages}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </StackPanel.Style>
-                                    <TextBlock Text="&#xEB9F;" Style="{StaticResource Glyph}" FontSize="10" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
-                                    <TextBlock Text="{Binding ImageCountText}" Style="{StaticResource Muted}" FontSize="10" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding ReminderText}" FontSize="10" Foreground="{DynamicResource AccentBrush}"
+                                               Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" Margin="0,0,6,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasReminder}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasImages}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <TextBlock Text="&#xEB9F;" Style="{StaticResource Glyph}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                        <TextBlock Text="{Binding ImageCountText}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <TextBlock Grid.Row="2" Text="{Binding CountText}" Foreground="{DynamicResource TextSecondaryBrush}"
+                           Typography.NumeralAlignment="Tabular" FontSize="10.5" Margin="4,6,0,0"/>
+            </Grid>
+        </Border>
+
+        <!-- Right pane (~66%): Clean spacious Note editor -->
+        <Border Grid.Column="2" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                BorderThickness="1" CornerRadius="12" Padding="10,8">
+            <Grid x:Name="EditorPane">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Editor toolbar -->
+                <DockPanel Margin="0,0,0,6">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <Button x:Name="PinNoteBtn" Width="26" Height="26" Content="&#xE718;" Click="OnPinNote">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedNote.Pinned}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button x:Name="AttachBtn" Style="{StaticResource IconButton}" Width="26" Height="26" Content="&#xEB9F;" Click="OnAttachImage"/>
+                        <Button x:Name="RemindBtn" Style="{StaticResource IconButton}" Width="26" Height="26" Content="&#xEA8F;" Click="OnToggleReminderEditor"/>
+                        <Button x:Name="DeleteNoteBtn" Style="{StaticResource IconButton}" Width="26" Height="26" Content="&#xE74D;" Click="OnDeleteNote"/>
+                    </StackPanel>
+
+                    <Grid>
+                        <TextBox x:Name="TitleBox" Text="{Binding SelectedNote.Title, UpdateSourceTrigger=PropertyChanged}"
+                                 FontSize="13.5" FontWeight="SemiBold" Padding="8,4" MaxLength="120"/>
+                        <TextBlock x:Name="TitleHint" FontSize="12.5" Margin="10,0,0,0"
+                                   VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=TitleBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </DockPanel>
+
+                <!-- Inline Reminder Editor Bar -->
+                <Border x:Name="ReminderBar" Grid.Row="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,6"
+                        Background="{DynamicResource SurfaceRaisedBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" Visibility="Collapsed">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="ClearReminderBtn" Padding="8,3" FontSize="11" Click="OnClearReminder"/>
+                            <Button x:Name="SaveReminderBtn" Style="{StaticResource AccentButton}" Padding="10,3" FontSize="11" Margin="4,0,0,0"
+                                    Click="OnSaveReminder"/>
                         </StackPanel>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBox x:Name="ReminderDateBox" Width="88" FontSize="11.5" Padding="6,3" Typography.NumeralAlignment="Tabular"/>
+                            <TextBox x:Name="ReminderTimeBox" Width="56" FontSize="11.5" Padding="6,3" Margin="4,0,0,0" Typography.NumeralAlignment="Tabular"/>
+                            <Button x:Name="Quick10mBtn" Padding="6,3" FontSize="11" Margin="6,0,0,0" Click="OnQuick10Min"/>
+                            <Button x:Name="Quick1hBtn" Padding="6,3" FontSize="11" Margin="4,0,0,0" Click="OnQuick1Hour"/>
+                            <Button x:Name="QuickTomBtn" Padding="6,3" FontSize="11" Margin="4,0,0,0" Click="OnQuickTomorrow"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
 
-            <TextBlock Grid.Row="2" Text="{Binding CountText}" Style="{StaticResource Muted}" FontSize="10.5" Margin="2,4,0,0"/>
-        </Grid>
-
-        <!-- Right pane: Note editor -->
-        <Grid x:Name="EditorPane" Grid.Column="2">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-
-            <!-- Editor toolbar -->
-            <DockPanel Margin="0,0,0,6">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0">
-                    <Button Width="26" Height="26" Content="&#xE718;"
-                            ToolTip="Ghim / Bỏ ghim ghi chú" AutomationProperties.Name="Ghim ghi chú" Click="OnPinNote">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SelectedNote.Pinned}" Value="True">
-                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                    <Button Style="{StaticResource IconButton}" Width="26" Height="26" Content="&#xEB9F;"
-                            ToolTip="Đính kèm ảnh từ máy" AutomationProperties.Name="Đính kèm ảnh từ máy" Click="OnAttachImage"/>
-                    <Button Style="{StaticResource IconButton}" Width="26" Height="26" Content="&#xEA8F;"
-                            ToolTip="Đặt lịch nhắc nhở" AutomationProperties.Name="Đặt lịch nhắc nhở" Click="OnToggleReminderEditor"/>
-                    <Button Style="{StaticResource IconButton}" Width="26" Height="26" Content="&#xE74D;"
-                            ToolTip="Xóa ghi chú" AutomationProperties.Name="Xóa ghi chú" Click="OnDeleteNote"/>
-                </StackPanel>
-
-                <Grid>
-                    <TextBox x:Name="TitleBox" Text="{Binding SelectedNote.Title, UpdateSourceTrigger=PropertyChanged}"
-                             FontSize="13" FontWeight="SemiBold" Padding="8,4" MaxLength="120" AutomationProperties.Name="Tiêu đề ghi chú"/>
-                    <TextBlock Text="Tiêu đề ghi chú..." FontSize="12" Margin="10,0,0,0"
-                               VerticalAlignment="Center" IsHitTestVisible="False">
+                <!-- Body TextBox (supports Ctrl+V image paste) -->
+                <Grid Grid.Row="2">
+                    <TextBox x:Name="BodyBox" Text="{Binding SelectedNote.Content, UpdateSourceTrigger=PropertyChanged}"
+                             AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                             FontSize="12" Padding="9,7" MaxLength="200000" SpellCheck.IsEnabled="False"
+                             PreviewKeyDown="OnBodyPreviewKeyDown"/>
+                    <TextBlock x:Name="BodyHint" Margin="11,8,11,0" VerticalAlignment="Top" FontSize="12" IsHitTestVisible="False">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
                                 <Setter Property="Visibility" Value="Collapsed"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Text, ElementName=TitleBox}" Value="">
+                                    <DataTrigger Binding="{Binding Text, ElementName=BodyBox}" Value="">
                                         <Setter Property="Visibility" Value="Visible"/>
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -177,126 +233,50 @@
                         </TextBlock.Style>
                     </TextBlock>
                 </Grid>
-            </DockPanel>
 
-            <!-- Inline Reminder Editor Bar -->
-            <Border x:Name="ReminderBar" Grid.Row="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,6"
-                    Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" Visibility="Collapsed">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Content="Xóa" Padding="8,3" FontSize="11" ToolTip="Xóa lịch nhắc nhở" Click="OnClearReminder"/>
-                        <Button Style="{StaticResource AccentButton}" Content="Lưu" Padding="10,3" FontSize="11" Margin="4,0,0,0"
-                                ToolTip="Lưu lịch nhắc nhở" Click="OnSaveReminder"/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBox x:Name="ReminderDateBox" Width="88" FontSize="11.5" Padding="6,3" ToolTip="Ngày (yyyy-MM-dd)"
-                                 AutomationProperties.Name="Ngày nhắc nhở"/>
-                        <TextBox x:Name="ReminderTimeBox" Width="56" FontSize="11.5" Padding="6,3" Margin="4,0,0,0" ToolTip="Giờ (HH:mm)"
-                                 AutomationProperties.Name="Giờ nhắc nhở"/>
-                        <Button Content="+10p" Padding="6,3" FontSize="11" Margin="6,0,0,0" ToolTip="Nhắc sau 10 phút" Click="OnQuick10Min"/>
-                        <Button Content="+1h" Padding="6,3" FontSize="11" Margin="4,0,0,0" ToolTip="Nhắc sau 1 giờ" Click="OnQuick1Hour"/>
-                        <Button Content="Mai 9h" Padding="6,3" FontSize="11" Margin="4,0,0,0" ToolTip="Sáng mai lúc 9:00" Click="OnQuickTomorrow"/>
-                    </StackPanel>
+                <!-- Embedded images thumbnail strip -->
+                <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,6,0,0">
+                    <ScrollViewer.Style>
+                        <Style TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedNote.HasImages}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ScrollViewer.Style>
+                    <ItemsControl ItemsSource="{Binding SelectedNote.Images}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:NoteImage}">
+                                <Border Style="{StaticResource ImageThumbBorder}" Width="62" Height="44" MouseLeftButtonUp="OnThumbClick"
+                                        ToolTip="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=ThumbToolTip}">
+                                    <Grid>
+                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                                        <Button Style="{StaticResource IconButton}" Width="18" Height="18" Content="&#xE711;"
+                                                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2"
+                                                ToolTip="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=DeleteThumbToolTip}"
+                                                Click="OnDeleteThumb"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- Footer status -->
+                <DockPanel Grid.Row="4" Margin="0,5,0,0" LastChildFill="False">
+                    <TextBlock x:Name="SaveStatusText" DockPanel.Dock="Right" FontSize="11" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="UpdatedFooterText" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10.5"
+                               Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="RemindFooterText" FontSize="10.5" Foreground="{DynamicResource AccentBrush}"
+                               Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
                 </DockPanel>
-            </Border>
-
-            <!-- Body TextBox (supports Ctrl+V image paste) -->
-            <Grid Grid.Row="2">
-                <TextBox x:Name="BodyBox" Text="{Binding SelectedNote.Content, UpdateSourceTrigger=PropertyChanged}"
-                         AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
-                         FontSize="12" Padding="9,7" MaxLength="200000" SpellCheck.IsEnabled="False"
-                         AutomationProperties.Name="Nội dung ghi chú" PreviewKeyDown="OnBodyPreviewKeyDown"/>
-                <TextBlock Text="Viết ghi chú hoặc nhấn Ctrl+V để dán ảnh trực tiếp..."
-                           Margin="11,8,11,0" VerticalAlignment="Top" FontSize="12" IsHitTestVisible="False">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Text, ElementName=BodyBox}" Value="">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
             </Grid>
-
-            <!-- Embedded images thumbnail strip -->
-            <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,6,0,0">
-                <ScrollViewer.Style>
-                    <Style TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
-                        <Setter Property="Visibility" Value="Collapsed"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding SelectedNote.HasImages}" Value="True">
-                                <Setter Property="Visibility" Value="Visible"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </ScrollViewer.Style>
-                <ItemsControl ItemsSource="{Binding SelectedNote.Images}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="{x:Type local:NoteImage}">
-                            <Border Style="{StaticResource ImageThumbBorder}" Width="66" Height="48" MouseLeftButtonUp="OnThumbClick"
-                                    ToolTip="Bấm để xem ảnh lớn">
-                                <Grid>
-                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
-                                    <Button Style="{StaticResource IconButton}" Width="18" Height="18" Content="&#xE711;"
-                                            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2"
-                                            ToolTip="Xóa ảnh" AutomationProperties.Name="Xóa ảnh" Click="OnDeleteThumb"/>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
-
-            <!-- Footer status -->
-            <DockPanel Grid.Row="4" Margin="0,5,0,0" LastChildFill="False">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <TextBlock FontSize="11" VerticalAlignment="Center">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
-                                <Setter Property="Text" Value="Đã lưu"/>
-                                <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding NoteStatus}" Value="{x:Static local:NoteStatus.Editing}">
-                                        <Setter Property="Text" Value="Đang lưu..."/>
-                                        <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding NoteStatus}" Value="{x:Static local:NoteStatus.Failed}">
-                                        <Setter Property="Text" Value="Lỗi lưu"/>
-                                        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                </StackPanel>
-                <TextBlock Style="{StaticResource Muted}" FontSize="10.5" VerticalAlignment="Center">
-                    <TextBlock.Text>
-                        <MultiBinding StringFormat="{}Cập nhật: {0}">
-                            <Binding Path="SelectedNote.UpdatedText" FallbackValue="--"/>
-                        </MultiBinding>
-                    </TextBlock.Text>
-                </TextBlock>
-                <TextBlock Text="{Binding SelectedNote.ReminderText, StringFormat=' · Nhắc: {0}'}" FontSize="10.5"
-                           Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding SelectedNote.HasReminder}" Value="True">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </DockPanel>
-        </Grid>
+        </Border>
 
         <!-- Inline Lightbox Image Preview Overlay -->
         <Border x:Name="PreviewOverlay" Grid.ColumnSpan="3" CornerRadius="12" Padding="12"
@@ -308,11 +288,11 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <DockPanel Margin="0,0,0,8" LastChildFill="False">
-                    <TextBlock Text="Xem trước hình ảnh" Style="{StaticResource Title}" VerticalAlignment="Center"/>
-                    <Button DockPanel.Dock="Right" Content="Đóng" Padding="10,4" FontSize="11.5" ToolTip="Đóng xem trước" Click="OnClosePreview"/>
-                    <Button DockPanel.Dock="Right" Content="Xóa ảnh" Padding="10,4" FontSize="11.5" Margin="0,0,6,0" ToolTip="Xóa ảnh khỏi ghi chú" Click="OnDeletePreviewImage"/>
-                    <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Content="Sao chép ảnh" Padding="10,4" FontSize="11.5"
-                            Margin="0,0,6,0" ToolTip="Sao chép ảnh vào Clipboard" Click="OnCopyPreviewImage"/>
+                    <TextBlock x:Name="PreviewTitleText" Style="{StaticResource Title}" VerticalAlignment="Center"/>
+                    <Button x:Name="PreviewCloseBtn" DockPanel.Dock="Right" Padding="10,4" FontSize="11.5" Click="OnClosePreview"/>
+                    <Button x:Name="PreviewDelBtn" DockPanel.Dock="Right" Padding="10,4" FontSize="11.5" Margin="0,0,6,0" Click="OnDeletePreviewImage"/>
+                    <Button x:Name="PreviewCopyBtn" DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Padding="10,4" FontSize="11.5"
+                            Margin="0,0,6,0" Click="OnCopyPreviewImage"/>
                 </DockPanel>
                 <Border Grid.Row="1" CornerRadius="8" ClipToBounds="True" Background="{DynamicResource ControlBrush}">
                     <Image x:Name="PreviewImage" Stretch="Uniform"/>

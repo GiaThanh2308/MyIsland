@@ -18,7 +18,7 @@ public sealed class NoteModule : INotchModule, IDisposable
         var store = _store = new NoteStore(ctx, s, reminderSound: sound);
 
         ctx.Tabs.Register(new TabDescriptor(TabId, "Notes", Glyphs.Note, 22, () => new NotesTab(ctx, s, store)));
-        ctx.Cards.Register(new CardDescriptor("note", "Notes", 45, () => new NoteCard(s, ctx.Shell)));
+        ctx.Cards.Register(new CardDescriptor("note", "Notes", 45, () => new NoteCard(s, ctx.Shell), DefaultVisible: false));
         ctx.Segments.Register(new SegmentDescriptor("notes.reminder", SegmentSlot.Glance, 15, () =>
             NoteReminderGlance.Create(
                 s,

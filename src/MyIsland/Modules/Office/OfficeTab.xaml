@@ -5,6 +5,36 @@
              AllowDrop="True"
              DragOver="OnRootDragOver"
              Drop="OnRootDrop">
+    <UserControl.Resources>
+        <Style x:Key="OfficeToolCardButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                                BorderThickness="1" CornerRadius="12" Padding="{TemplateBinding Padding}" RenderTransformOrigin="0.5,0.5">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardHoverBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource StrokeStrongBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlPressedBrush}"/>
+                                <Setter TargetName="Bd" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.99" ScaleY="0.99"/></Setter.Value></Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
     <Grid Margin="19,6,19,12">
         <!-- View 1: 14-Tool Catalog -->
         <Grid x:Name="CatalogLayer">
@@ -24,42 +54,42 @@
 
                 <Grid Grid.Column="0">
                     <TextBox x:Name="SearchBox" Padding="26,5,24,5" FontSize="12"
-                             AutomationProperties.Name="Tìm công cụ Office"
+                             AutomationProperties.Name="Search Office tools"
                              TextChanged="OnSearchTextChanged"/>
                     <TextBlock Text="&#xE721;" Style="{StaticResource Glyph}" FontSize="12"
                                Foreground="{DynamicResource TextTertiaryBrush}"
                                IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="9,0,0,0"/>
-                    <TextBlock x:Name="SearchPlaceholder" Text="Tìm công cụ..." FontSize="12"
+                    <TextBlock x:Name="SearchPlaceholder" Text="Search tools..." FontSize="12"
                                Foreground="{DynamicResource TextTertiaryBrush}"
                                IsHitTestVisible="False" VerticalAlignment="Center" Margin="28,0,0,0"/>
                     <Button x:Name="ClearSearchBtn" Style="{StaticResource IconButton}" Width="22" Height="22"
-                            Content="{x:Static theme:Glyphs.Close}" ToolTip="Xóa từ khóa tìm kiếm"
+                            Content="{x:Static theme:Glyphs.Close}" ToolTip="Clear search"
                             HorizontalAlignment="Right" Margin="0,0,3,0" Visibility="Collapsed"
                             Click="OnClearSearchClick"/>
                 </Grid>
 
-                <Border Grid.Column="2" Background="{DynamicResource ControlBrush}" CornerRadius="8" Padding="2"
-                        VerticalAlignment="Center" HorizontalAlignment="Left">
+                <Border Grid.Column="2" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                        BorderThickness="1" CornerRadius="8" Padding="2" VerticalAlignment="Center" HorizontalAlignment="Left">
                     <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="FilterAll" Style="{StaticResource SegmentButton}" Content="Tất cả" IsChecked="True"
-                                     Padding="10,4" FontSize="11.5" Tag="All" Checked="OnFilterChanged" AutomationProperties.Name="Lọc tất cả công cụ"/>
-                        <RadioButton Style="{StaticResource SegmentButton}" Content="Chuyển đổi"
-                                     Padding="10,4" FontSize="11.5" Tag="Convert" Checked="OnFilterChanged" AutomationProperties.Name="Lọc nhóm Chuyển đổi"/>
-                        <RadioButton Style="{StaticResource SegmentButton}" Content="PDF"
-                                     Padding="10,4" FontSize="11.5" Tag="Pdf" Checked="OnFilterChanged" AutomationProperties.Name="Lọc nhóm PDF"/>
-                        <RadioButton Style="{StaticResource SegmentButton}" Content="Ảnh"
-                                     Padding="10,4" FontSize="11.5" Tag="Image" Checked="OnFilterChanged" AutomationProperties.Name="Lọc nhóm Ảnh"/>
-                        <RadioButton Style="{StaticResource SegmentButton}" Content="Word/Excel"
-                                     Padding="10,4" FontSize="11.5" Tag="WordExcel" Checked="OnFilterChanged" AutomationProperties.Name="Lọc nhóm Word và Excel"/>
+                        <RadioButton x:Name="FilterAll" Style="{StaticResource SegmentButton}" Content="All" IsChecked="True"
+                                     Padding="10,4" FontSize="11.5" Tag="All" Checked="OnFilterChanged"/>
+                        <RadioButton x:Name="FilterConvert" Style="{StaticResource SegmentButton}" Content="Convert"
+                                     Padding="10,4" FontSize="11.5" Tag="Convert" Checked="OnFilterChanged"/>
+                        <RadioButton x:Name="FilterPdf" Style="{StaticResource SegmentButton}" Content="PDF"
+                                     Padding="10,4" FontSize="11.5" Tag="Pdf" Checked="OnFilterChanged"/>
+                        <RadioButton x:Name="FilterImage" Style="{StaticResource SegmentButton}" Content="Image"
+                                     Padding="10,4" FontSize="11.5" Tag="Image" Checked="OnFilterChanged"/>
+                        <RadioButton x:Name="FilterWordExcel" Style="{StaticResource SegmentButton}" Content="Word/Excel"
+                                     Padding="10,4" FontSize="11.5" Tag="WordExcel" Checked="OnFilterChanged"/>
                     </StackPanel>
                 </Border>
 
-                <Button Grid.Column="3" Style="{StaticResource IconButton}" Width="28" Height="28"
-                        Content="{x:Static theme:Glyphs.Settings}" ToolTip="Cài đặt Office"
+                <Button x:Name="CatalogSettingsBtn" Grid.Column="3" Style="{StaticResource IconButton}" Width="28" Height="28"
+                        Content="{x:Static theme:Glyphs.Settings}" ToolTip="Office settings"
                         Click="OnOpenSettingsClick"/>
             </Grid>
 
-            <!-- 14-tool grid -->
+            <!-- 14-tool 2-column grid -->
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <UniformGrid x:Name="ToolsGrid" Columns="2" VerticalAlignment="Top"/>
             </ScrollViewer>
@@ -80,16 +110,13 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Button Grid.Column="0" Style="{StaticResource IconButton}" Width="28" Height="28"
-                        Content="{x:Static theme:Glyphs.Previous}" ToolTip="Quay lại danh sách công cụ"
+                <Button x:Name="BackBtn" Grid.Column="0" Style="{StaticResource IconButton}" Width="28" Height="28"
+                        Content="{x:Static theme:Glyphs.Previous}" ToolTip="Back to tool catalog"
                         Margin="0,0,8,0" Click="OnBackToCatalogClick"/>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoftBrush}"
-                            BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" Margin="0,0,8,0">
-                        <TextBlock x:Name="ToolHeaderGlyph" Style="{StaticResource Glyph}" FontSize="14"
-                                   Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
+                    <ContentControl x:Name="ToolHeaderIconHost" Width="30" Height="30" Margin="0,0,10,0"
+                                    VerticalAlignment="Center" IsTabStop="False"/>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock x:Name="ToolHeaderTitle" Style="{StaticResource Title}" FontSize="13.5"/>
                         <TextBlock x:Name="ToolHeaderSubtitle" Style="{StaticResource Caption}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="420"/>
@@ -97,10 +124,10 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="AddFilesBtn" Content="Thêm tệp..." Padding="10,5" FontSize="11.5"
-                            Margin="0,0,6,0" Click="OnAddFilesClick" AutomationProperties.Name="Thêm tệp vào hàng đợi"/>
-                    <Button Style="{StaticResource IconButton}" Width="28" Height="28"
-                            Content="{x:Static theme:Glyphs.Settings}" ToolTip="Cài đặt Office"
+                    <Button x:Name="AddFilesBtn" Content="Add files..." Padding="10,5" FontSize="11.5"
+                            Margin="0,0,6,0" Click="OnAddFilesClick"/>
+                    <Button x:Name="ToolSettingsBtn" Style="{StaticResource IconButton}" Width="28" Height="28"
+                            Content="{x:Static theme:Glyphs.Settings}" ToolTip="Office settings"
                             Click="OnOpenSettingsClick"/>
                 </StackPanel>
             </Grid>
@@ -129,17 +156,14 @@
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="QueueTabBtn" Style="{StaticResource SegmentButton}" Content="Hàng đợi"
-                                             IsChecked="True" Padding="10,3" FontSize="11.5" Checked="OnSubListTabChanged"
-                                             AutomationProperties.Name="Xem hàng đợi tệp"/>
-                                <RadioButton x:Name="ResultsTabBtn" Style="{StaticResource SegmentButton}" Content="Kết quả"
-                                             Padding="10,3" FontSize="11.5" Margin="4,0,0,0" Checked="OnSubListTabChanged"
-                                             AutomationProperties.Name="Xem danh sách kết quả"/>
+                                <RadioButton x:Name="QueueTabBtn" Style="{StaticResource SegmentButton}" Content="Queue"
+                                             IsChecked="True" Padding="10,3" FontSize="11.5" Checked="OnSubListTabChanged"/>
+                                <RadioButton x:Name="ResultsTabBtn" Style="{StaticResource SegmentButton}" Content="Results"
+                                             Padding="10,3" FontSize="11.5" Margin="4,0,0,0" Checked="OnSubListTabChanged"/>
                             </StackPanel>
 
                             <Button x:Name="ClearQueueBtn" Grid.Column="1" Style="{StaticResource LinkButton}"
-                                    Content="Xóa hết" FontSize="11" Click="OnClearQueueClick"
-                                    AutomationProperties.Name="Xóa toàn bộ hàng đợi"/>
+                                    Content="Clear" FontSize="11" Click="OnClearQueueClick"/>
                         </Grid>
 
                         <!-- Queue empty drop prompt + items -->
@@ -150,7 +174,7 @@
                                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                                     <TextBlock Text="&#xE898;" Style="{StaticResource Glyph}" FontSize="22"
                                                Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center"/>
-                                    <TextBlock Text="Kéo thả nhiều tệp vào đây" FontSize="12.5" FontWeight="SemiBold"
+                                    <TextBlock x:Name="DropHereText" Text="Drop files here or click to browse" FontSize="12.5" FontWeight="SemiBold"
                                                HorizontalAlignment="Center" Margin="0,8,0,2"/>
                                     <TextBlock x:Name="AcceptedExtHint" Style="{StaticResource Caption}" FontSize="11"
                                                HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
@@ -164,7 +188,7 @@
 
                         <!-- Results panel -->
                         <Grid x:Name="ResultsPanel" Grid.Row="1" Visibility="Collapsed">
-                            <TextBlock x:Name="ResultsEmptyHint" Text="Chưa có tệp kết quả nào." Style="{StaticResource Caption}"
+                            <TextBlock x:Name="ResultsEmptyHint" Text="No output files yet." Style="{StaticResource Caption}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             <ScrollViewer x:Name="ResultsScroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                                 <ItemsControl x:Name="ResultsListControl"/>
@@ -187,7 +211,7 @@
                         </ScrollViewer>
 
                         <StackPanel Grid.Row="1">
-                            <TextBlock x:Name="OutputDirLabel" Style="{StaticResource Muted}" FontSize="10.5"
+                            <TextBlock x:Name="OutputDirLabel" Style="{StaticResource Caption}" FontSize="10.5"
                                        TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
 
                             <Grid x:Name="ProgressPanel" Visibility="Collapsed" Margin="0,0,0,6">
@@ -195,8 +219,7 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <ProgressBar x:Name="JobProgressBar" Height="6" Minimum="0" Maximum="100" Value="0"
-                                             AutomationProperties.Name="Tiến độ xử lý Office"/>
+                                <ProgressBar x:Name="JobProgressBar" Height="6" Minimum="0" Maximum="100" Value="0"/>
                                 <TextBlock x:Name="ProgressLabel" Grid.Row="1" Style="{StaticResource Caption}" FontSize="11"
                                            Typography.NumeralAlignment="Tabular"
                                            Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
@@ -210,12 +233,10 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="CancelBtn" Grid.Column="0" Content="Hủy" Padding="12,6" FontSize="12"
-                                        Margin="0,0,8,0" Visibility="Collapsed" Click="OnCancelClick"
-                                        AutomationProperties.Name="Hủy tác vụ đang chạy"/>
+                                <Button x:Name="CancelBtn" Grid.Column="0" Content="Cancel" Padding="12,6" FontSize="12"
+                                        Margin="0,0,8,0" Visibility="Collapsed" Click="OnCancelClick"/>
                                 <Button x:Name="RunBtn" Grid.Column="1" Style="{StaticResource AccentButton}"
-                                        Content="Thực hiện" Padding="12,6" FontSize="12" Click="OnRunClick"
-                                        AutomationProperties.Name="Bắt đầu xử lý hàng loạt"/>
+                                        Content="Run" Padding="12,6" FontSize="12" Click="OnRunClick"/>
                             </Grid>
                         </StackPanel>
                     </Grid>

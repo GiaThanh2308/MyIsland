@@ -25,6 +25,12 @@ public interface IRegistryItem { string Id { get; } int Order { get; } }
 
 public enum CardSize { Small = 1, Medium = 2 }
 
+/// <summary>Optional interface for a Home card body that places a compact control (like an external link button) in its CardHost header.</summary>
+public interface ICardHeaderAction
+{
+    FrameworkElement? CreateHeaderAction();
+}
+
 /// <summary>A card on the Home grid. Factory runs once; the body adapts to its arranged width. Every card supports Small.</summary>
 public sealed record CardDescriptor(string Id, string Title, int DefaultOrder, Func<FrameworkElement> Factory,
     bool DefaultVisible = true, CardSize DefaultSize = CardSize.Small, IReadOnlyList<CardSize>? Sizes = null) : IRegistryItem
@@ -82,14 +88,20 @@ public static class GlanceSlot
     public static void SetSuppressHoverOpen(DependencyObject element, bool value) => element.SetValue(SuppressHoverOpenProperty, value);
 }
 
-/// <summary>Attached properties on a panel tab button to show a subtle module indicator dot.</summary>
+/// <summary>Attached properties on a panel tab button to show a glyph and subtle module indicator dot.</summary>
 public static class TabSlot
 {
     public static readonly DependencyProperty HasBadgeProperty = DependencyProperty.RegisterAttached(
         "HasBadge", typeof(bool), typeof(TabSlot), new PropertyMetadata(false));
 
+    public static readonly DependencyProperty GlyphProperty = DependencyProperty.RegisterAttached(
+        "Glyph", typeof(string), typeof(TabSlot), new PropertyMetadata(""));
+
     public static bool GetHasBadge(DependencyObject element) => (bool)element.GetValue(HasBadgeProperty);
     public static void SetHasBadge(DependencyObject element, bool value) => element.SetValue(HasBadgeProperty, value);
+
+    public static string GetGlyph(DependencyObject element) => (string)element.GetValue(GlyphProperty);
+    public static void SetGlyph(DependencyObject element, string value) => element.SetValue(GlyphProperty, value);
 }
 
 /// <summary>Generic external Windows toast observed on the bus; subscribers filter the app they care about.</summary>

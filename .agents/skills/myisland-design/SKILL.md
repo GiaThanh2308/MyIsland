@@ -155,3 +155,10 @@ Mọi đợt thay đổi giao diện chỉ được báo hoàn tất khi vượt
      - **Góc phải trên (Nhỏ, 11px, `TextSecondaryBrush`):** Tên ứng dụng + giờ (`Messenger · 17:23` hoặc `Zalo · 17:23`) — chỉ xuất hiện đúng 1 lần.
 6. **Chống lồng khung thừa (Max 1 lớp thẻ):**
    - Không đặt hộp bo góc bọc trong hộp bo góc (như thẻ `Apps` ở tab AI). Các biểu tượng ứng dụng cắt theo cùng 1 kích thước và bo góc đồng đều (`CornerRadius="10"`), không tạo 3 kiểu nền khác màu nhau.
+
+## 6. Quy chuẩn khóa chất lượng (Đợt 1, 2 và 3)
+
+- Khung `NotchWindow` và `RectangleGeometry` clip luôn có lề an toàn `>= 12 DIPs` ở hai bên và đáy, không bao giờ cắt mép bo tròn của Pill (`Compact`, `HoverExpanded`) hay Panel.
+- Ảnh nền mặc định sắc nét (`Blur = 0` khi mới tải, `BitmapScalingMode="HighQuality"`), hỗ trợ `PillAndPanel` với lớp `Scrim` đủ sâu + `CardBrush` đục tối thiểu `84%` alpha khi bật ảnh nền để vệt sáng ảnh không xuyên qua làm chìm chữ/badge.
+- `Adaptive album accent` bỏ qua pixel độ bão hòa thấp (`S < 0.25`) và giữ độ bão hòa tối thiểu `>= 0.48` (nếu ảnh bìa đơn sắc/xám bùn thì giữ nguyên Accent của người dùng).
+- Điều hướng Panel dùng **menu dọc gọn bên trái** (icon + nhãn ngắn), giữ nguyên vùng nội dung bên phải đủ rộng cho lưới 3 cột Home.

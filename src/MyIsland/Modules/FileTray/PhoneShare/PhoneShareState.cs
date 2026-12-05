@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using MyIsland.Core;
 
 namespace MyIsland.Modules.FileTray;
 
@@ -19,7 +20,7 @@ public sealed class SharedTextEntry(string id, string text, DateTime created)
     public string Text { get; } = text;
     public DateTime Created { get; } = created;
     public string Preview => Text.ReplaceLineEndings(" ").Trim();
-    public string Meta => $"{Text.Length} ký tự · {Created:HH:mm}";
+    public string Meta => Loc.F("transfer.chars_meta", Text.Length, Created.ToString("HH:mm"));
 }
 
 /// <summary>One live download to or upload from the phone. Written on the UI thread.</summary>
@@ -30,7 +31,7 @@ public sealed partial class PhoneTransfer : ObservableObject
         Name = name;
         IsUpload = isUpload;
         Total = total;
-        _detail = isUpload ? "Đang nhận" : "Đang gửi";
+        _detail = Loc.T(isUpload ? "transfer.receiving" : "transfer.sending");
     }
 
     public string Name { get; }
@@ -120,6 +121,21 @@ public sealed partial class PhoneShareState : ObservableObject
     public bool IsLanMode => Mode == TransferMode.Lan;
     public bool IsTunnelMode => Mode == TransferMode.Tunnel;
     public bool CanSwitchMode => !IsActive && !IsStarting;
-    public string ModeLabel => Mode == TransferMode.Tunnel ? "4G (Tunnel)" : "Wi-Fi (LAN)";
+    public string ModeLabel => Loc.T(Mode == TransferMode.Tunnel ? "transfer.mode_tunnel" : "transfer.mode_lan");
+    public string RemoveTextTip => Loc.T("transfer.remove_text");
+    public string RemoveFileTip => Loc.T("transfer.remove_file");
+    public string OpenFileTip => Loc.T("transfer.open_file");
+    public string OpenFolderTip => Loc.T("transfer.open_folder");
+    public string CopyItemTip => Loc.T("transfer.copy_item");
+
+    public void RefreshLocalizedProperties()
+    {
+        OnPropertyChanged(nameof(ModeLabel));
+        OnPropertyChanged(nameof(RemoveTextTip));
+        OnPropertyChanged(nameof(RemoveFileTip));
+        OnPropertyChanged(nameof(OpenFileTip));
+        OnPropertyChanged(nameof(OpenFolderTip));
+        OnPropertyChanged(nameof(CopyItemTip));
+    }
     public bool NeedsCloudflaredDownload => IsTunnelMode && TunnelProvider != TunnelProviderPreference.LocalhostRunOnly && !CloudflaredAvailable && !CloudflaredDownloading;
 }

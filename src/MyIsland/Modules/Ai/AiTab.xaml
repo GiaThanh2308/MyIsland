@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ai="clr-namespace:MyIsland.Modules.Ai"
              xmlns:theme="clr-namespace:MyIsland.Theme">
-    <!-- DataContext: AiState. 712 x 322 body, 19 DIP side inset, balanced 2x2 grid. -->
+    <!-- DataContext: AiState. Balanced 2x2 grid filling content area without nested icon boxes. -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -11,16 +11,16 @@
             </ResourceDictionary.MergedDictionaries>
 
             <DataTemplate x:Key="WindowBarTemplate" DataType="{x:Type ai:AiWindowItem}">
-                <StackPanel Margin="0,0,0,7" Background="Transparent" ToolTip="{Binding ResetTip}">
+                <StackPanel Margin="0,0,0,8" Background="Transparent" ToolTip="{Binding ResetTip}" Typography.NumeralAlignment="Tabular">
                     <DockPanel>
-                        <TextBlock DockPanel.Dock="Right" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Bottom">
-                            <Run Text="{Binding UsedText, Mode=OneWay}"/><Run Text=" used" FontSize="10.5" FontWeight="Normal" Foreground="{DynamicResource TextTertiaryBrush}"/><Run Text="{Binding LeftText, Mode=OneWay, StringFormat='   {0}'}" FontSize="10.5" FontWeight="Normal" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBlock DockPanel.Dock="Right" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Bottom">
+                            <Run Text="{Binding UsedWithLabelText, Mode=OneWay}"/><Run Text="{Binding LeftText, Mode=OneWay, StringFormat=' · {0}'}" FontSize="10.5" FontWeight="Normal" Foreground="{DynamicResource TextSecondaryBrush}"/>
                         </TextBlock>
-                        <TextBlock VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis">
-                            <Run Text="{Binding Label, Mode=OneWay}" FontSize="11.5" FontWeight="SemiBold"/><Run Text="{Binding ResetText, Mode=OneWay, StringFormat='   {0}'}" FontSize="10.5" Foreground="{DynamicResource TextTertiaryBrush}"/>
+                        <TextBlock VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" Margin="0,0,8,0">
+                            <Run Text="{Binding Label, Mode=OneWay}" FontSize="11.5" FontWeight="SemiBold"/><Run Text="{Binding ResetText, Mode=OneWay, StringFormat=' · {0}'}" FontSize="10.5" Foreground="{DynamicResource TextTertiaryBrush}"/>
                         </TextBlock>
                     </DockPanel>
-                    <ai:UsageBar Percent="{Binding UsedPercent}" Margin="0,5,0,0"/>
+                    <ai:UsageBar Percent="{Binding UsedPercent}" Height="5" Margin="0,5,0,0"/>
                 </StackPanel>
             </DataTemplate>
 
@@ -31,53 +31,55 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                        <Border DockPanel.Dock="Right" CornerRadius="6" Padding="7,2" Background="{DynamicResource AccentSoftBrush}"
-                                Visibility="{Binding HasPlan, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{Binding Plan}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8" Height="22">
+                        <Border DockPanel.Dock="Right" CornerRadius="6" Padding="7,2" VerticalAlignment="Center"
+                                Background="{DynamicResource AccentSoftBrush}" Visibility="{Binding HasPlan, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding Plan}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                         </Border>
-                        <TextBlock Text="{Binding Name}" Style="{StaticResource Title}" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource Title}" FontSize="13.5" VerticalAlignment="Center"/>
                         <ComboBox Style="{StaticResource AccountPicker}" ItemsSource="{Binding Accounts}" SelectedItem="{Binding Account}" DisplayMemberPath="Name"
-                                  ToolTip="Account" FontSize="11" Margin="8,1,0,0" DropDownOpened="OnPopupOpened" DropDownClosed="OnPopupClosed"
+                                  ToolTip="{Binding Tag, RelativeSource={RelativeSource AncestorType=UserControl}}" FontSize="11" Margin="8,1,0,0"
+                                  DropDownOpened="OnPopupOpened" DropDownClosed="OnPopupClosed"
                                   Visibility="{Binding HasAccounts, Converter={StaticResource BoolToVis}}"/>
                         <TextBlock Text="{Binding UpdatedText}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,1,6,0" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
 
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding IsOk, Converter={StaticResource BoolToVis}}">
-                        <StackPanel>
-                            <ItemsControl ItemsSource="{Binding Windows}" ItemTemplate="{StaticResource WindowBarTemplate}"/>
-                            <TextBlock Text="{Binding BankedText}" ToolTip="{Binding BankedTip}" Style="{StaticResource Muted}" Margin="0,-2,0,0"
-                                       Visibility="{Binding HasBanked, Converter={StaticResource BoolToVis}}"/>
-                        </StackPanel>
-                    </ScrollViewer>
+                    <StackPanel Grid.Row="1" VerticalAlignment="Center" Visibility="{Binding IsOk, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding Windows}" ItemTemplate="{StaticResource WindowBarTemplate}"/>
+                        <TextBlock Text="{Binding BankedText}" ToolTip="{Binding BankedTip}" Style="{StaticResource Muted}" FontSize="10.5" Margin="0,-2,0,0"
+                                   Visibility="{Binding HasBanked, Converter={StaticResource BoolToVis}}"/>
+                    </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding IsUnavailable, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{x:Static theme:Glyphs.Warning}" Style="{StaticResource Glyph}" FontSize="14" VerticalAlignment="Top" Margin="0,1,8,0"
                                    Foreground="{DynamicResource WarningBrush}"/>
                         <StackPanel MaxWidth="265">
-                            <TextBlock Text="Unavailable" FontSize="12.5" FontWeight="SemiBold"/>
-                            <TextBlock Text="{Binding Reason}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            <TextBlock Text="{Binding DataContext.UnavailableLabel, RelativeSource={RelativeSource AncestorType=UserControl}, FallbackValue=Unavailable}"
+                                       FontSize="12" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Reason}" Style="{StaticResource Muted}" TextWrapping="Wrap" MaxHeight="36"
+                                       TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                         </StackPanel>
                     </StackPanel>
 
-                    <TextBlock Grid.Row="1" Text="Checking..." Style="{StaticResource Muted}" VerticalAlignment="Center"
+                    <TextBlock Grid.Row="1" Text="{Binding DataContext.CheckingLabel, RelativeSource={RelativeSource AncestorType=UserControl}, FallbackValue=Checking...}"
+                               Style="{StaticResource Muted}" VerticalAlignment="Center"
                                Visibility="{Binding IsPending, Converter={StaticResource BoolToVis}}"/>
                 </Grid>
             </DataTemplate>
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <Grid Margin="19,2,19,8">
+    <Grid Margin="19,6,19,12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,6">
-            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static theme:Glyphs.Settings}" ToolTip="AI settings"
-                    AutomationProperties.Name="AI settings" Command="{Binding OpenSettingsCommand}" Height="28" Width="28"/>
-            <Button DockPanel.Dock="Right" Content="{x:Static theme:Glyphs.Refresh}" ToolTip="Refresh now"
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <Button x:Name="SettingsBtn" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static theme:Glyphs.Settings}"
+                    ToolTip="AI settings" AutomationProperties.Name="AI settings" Command="{Binding OpenSettingsCommand}" Height="28" Width="28"/>
+            <Button x:Name="RefreshBtn" DockPanel.Dock="Right" Content="{x:Static theme:Glyphs.Refresh}" ToolTip="Refresh now"
                     AutomationProperties.Name="Refresh usage" Command="{Binding RefreshCommand}" Height="28" Width="28" Margin="0,0,4,0">
                 <Button.Style>
                     <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
@@ -88,24 +90,24 @@
                 </Button.Style>
             </Button>
             <TextBlock DockPanel.Dock="Right" Text="{Binding LastUpdatedText}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-            <TextBlock Text="Usage" Style="{StaticResource Title}" VerticalAlignment="Center"/>
+            <TextBlock x:Name="UsageHeader" Text="Usage" Style="{StaticResource Title}" VerticalAlignment="Center"/>
         </DockPanel>
 
-        <!-- Balanced 2x2 Grid -->
-        <Grid Grid.Row="1" Height="278">
+        <!-- Balanced 2x2 Grid (equal card heights & widths) -->
+        <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="12"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="10"/>
+                <RowDefinition Height="12"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
             <!-- (0,0) Claude Code -->
-            <Border Grid.Row="0" Grid.Column="0" Padding="14,10" CornerRadius="14" BorderThickness="1"
+            <Border Grid.Row="0" Grid.Column="0" Padding="14,12" CornerRadius="14" BorderThickness="1"
                     Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}">
                 <Grid>
                     <ContentControl Content="{Binding ClaudeProviderItem}" ContentTemplate="{StaticResource ProviderCardTemplate}"
@@ -120,13 +122,13 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="Claude Code" Style="{StaticResource Title}" HorizontalAlignment="Center"/>
-                        <TextBlock Text="Disabled in AI settings" Style="{StaticResource Muted}" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="ClaudeDisabledText" Text="Disabled in AI settings" Style="{StaticResource Muted}" Margin="0,4,0,0" HorizontalAlignment="Center"/>
                     </StackPanel>
                 </Grid>
             </Border>
 
             <!-- (0,1) Codex -->
-            <Border Grid.Row="0" Grid.Column="2" Padding="14,10" CornerRadius="14" BorderThickness="1"
+            <Border Grid.Row="0" Grid.Column="2" Padding="14,12" CornerRadius="14" BorderThickness="1"
                     Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}">
                 <Grid>
                     <ContentControl Content="{Binding CodexProviderItem}" ContentTemplate="{StaticResource ProviderCardTemplate}"
@@ -141,13 +143,13 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="Codex" Style="{StaticResource Title}" HorizontalAlignment="Center"/>
-                        <TextBlock Text="Disabled in AI settings" Style="{StaticResource Muted}" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="CodexDisabledText" Text="Disabled in AI settings" Style="{StaticResource Muted}" Margin="0,4,0,0" HorizontalAlignment="Center"/>
                     </StackPanel>
                 </Grid>
             </Border>
 
             <!-- (1,0) Google Antigravity -->
-            <Border Grid.Row="2" Grid.Column="0" Padding="14,10" CornerRadius="14" BorderThickness="1"
+            <Border Grid.Row="2" Grid.Column="0" Padding="14,12" CornerRadius="14" BorderThickness="1"
                     Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -155,35 +157,34 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8" Height="22">
                         <Border DockPanel.Dock="Right" CornerRadius="6" Padding="7,2" VerticalAlignment="Center"
                                 Background="{DynamicResource AccentSoftBrush}" ToolTip="{Binding AntigravityBadgeTooltip}">
-                            <TextBlock Text="{Binding AntigravityBadgeText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                            <TextBlock Text="{Binding AntigravityBadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                         </Border>
-                        <TextBlock Text="Google Antigravity" Style="{StaticResource Title}" VerticalAlignment="Center"/>
+                        <TextBlock Text="Google Antigravity" Style="{StaticResource Title}" FontSize="13.5" VerticalAlignment="Center"/>
                         <TextBlock Text="{Binding AntigravityUpdatedText}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,1,6,0" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
 
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False"
-                                  Visibility="{Binding HasAntigravityQuota, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Grid.Row="1" VerticalAlignment="Center" Visibility="{Binding HasAntigravityQuota, Converter={StaticResource BoolToVis}}">
                         <ItemsControl ItemsSource="{Binding AntigravityWindows}" ItemTemplate="{StaticResource WindowBarTemplate}"/>
-                    </ScrollViewer>
+                    </StackPanel>
 
-                    <!-- Waiting / no data yet -->
                     <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center"
                                 Visibility="{Binding NoAntigravityQuota, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{x:Static theme:Glyphs.Robot}" Style="{StaticResource Glyph}" FontSize="14" VerticalAlignment="Top" Margin="0,2,8,0"
                                    Foreground="{DynamicResource TextSecondaryBrush}"/>
                         <StackPanel MaxWidth="265">
-                            <TextBlock Text="{Binding AntigravityWaitTitle}" FontSize="12.5" FontWeight="SemiBold"/>
-                            <TextBlock Text="{Binding AntigravityWaitDetail}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            <TextBlock Text="{Binding AntigravityWaitTitle}" FontSize="12" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding AntigravityWaitDetail}" Style="{StaticResource Muted}" TextWrapping="Wrap" MaxHeight="36"
+                                       TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
             </Border>
 
-            <!-- (1,1) Apps -->
-            <Border Grid.Row="2" Grid.Column="2" Padding="14,10" CornerRadius="14" BorderThickness="1"
+            <!-- (1,1) Apps (icon-only 48x48 CornerRadius 12, 12 DIP spacing, zero nested borders) -->
+            <Border Grid.Row="2" Grid.Column="2" Padding="14,12" CornerRadius="14" BorderThickness="1"
                     Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -191,12 +192,12 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static theme:Glyphs.Refresh}"
-                                ToolTip="Scan for AI apps (Shortcuts Alt+1..3)" AutomationProperties.Name="Scan for AI apps"
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8" Height="22">
+                        <Button x:Name="ScanBtn" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static theme:Glyphs.Refresh}"
+                                ToolTip="Scan for AI apps (Shortcuts Alt+1..6)" AutomationProperties.Name="Scan for AI apps"
                                 Command="{Binding RescanCommand}" Height="24" Width="24"/>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Apps" Style="{StaticResource Title}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="AppsHeader" Text="Apps" Style="{StaticResource Title}" FontSize="13.5" VerticalAlignment="Center"/>
                             <TextBlock Text="{x:Static theme:Glyphs.Warning}" FontSize="12"
                                        Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center" Margin="6,1,0,0"
                                        ToolTip="{Binding HotkeyWarning}">
@@ -211,15 +212,13 @@
                         </StackPanel>
                     </DockPanel>
 
-                    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                                  Focusable="False" VerticalAlignment="Center"
+                    <ItemsControl Grid.Row="1" ItemsSource="{Binding Apps}" ItemTemplate="{StaticResource AppTileGrid}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
                                   Visibility="{Binding HasApps, Converter={StaticResource BoolToVis}}">
-                        <ItemsControl ItemsSource="{Binding Apps}" ItemTemplate="{StaticResource AppTileGrid}" HorizontalAlignment="Center">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                        </ItemsControl>
-                    </ScrollViewer>
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" HorizontalAlignment="Center"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
 
                     <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
                                 Visibility="{Binding NoApps, Converter={StaticResource BoolToVis}}">

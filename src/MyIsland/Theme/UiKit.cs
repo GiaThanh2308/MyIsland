@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using MyIsland.Core;
 
 namespace MyIsland.Theme;
 
@@ -79,7 +80,7 @@ public static class UiKit
             }
             content.Children.Add(row);
         }
-        var box = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Child = content };
+        var box = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Child = content };
         box.SetResourceReference(Border.BackgroundProperty, "CardBrush");
         box.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
         outer.Children.Add(box);
@@ -91,6 +92,28 @@ public static class UiKit
             outer.Children.Add(note);
         }
         return outer;
+    }
+
+    /// <summary>Runs <paramref name="apply"/> immediately and whenever <see cref="Loc.LanguageChanged"/> fires while <paramref name="element"/> is loaded.</summary>
+    public static T Localize<T>(T element, Action apply) where T : FrameworkElement
+    {
+        void OnChanged() => apply();
+        var hooked = false;
+        element.Loaded += (_, _) =>
+        {
+            apply();
+            if (hooked) return;
+            Loc.LanguageChanged += OnChanged;
+            hooked = true;
+        };
+        element.Unloaded += (_, _) =>
+        {
+            if (!hooked) return;
+            Loc.LanguageChanged -= OnChanged;
+            hooked = false;
+        };
+        apply();
+        return element;
     }
 
     public static TextBlock SettingsIntro(string text) => new()

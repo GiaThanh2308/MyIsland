@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -13,27 +14,52 @@ public static class GeneralSection
     public static FrameworkElement Create(GeneralSettings gs, SettingsStore store, IReadOnlyList<SetupCode.Section> share, Action restart, Action resetSpots,
         Action<NotchPositionMode> setNotchPosition)
     {
-        var page = UiKit.Page("General");
+        var page = UiKit.Page(Loc.T("settings.general.title"));
+
+        // Language selector (English default / Tiếng Việt)
+        var langSeg = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var (lang, label) in new[] { (AppLanguage.English, "English"), (AppLanguage.Vietnamese, "Tiếng Việt") })
+        {
+            var l = lang;
+            var rb = new RadioButton
+            {
+                Style = (Style)Application.Current.FindResource("SegmentButton"),
+                Content = label,
+                GroupName = "appLanguage",
+                IsChecked = gs.Language == l,
+            };
+            AutomationProperties.SetAutomationId(rb, "language-" + l.ToString().ToLowerInvariant());
+            rb.Checked += (_, _) =>
+            {
+                if (gs.Language != l) gs.Language = l;
+            };
+            langSeg.Children.Add(rb);
+        }
+        var langBox = new Border { CornerRadius = new CornerRadius(8), Child = langSeg };
+        langBox.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
+        page.Children.Add(UiKit.Row(Loc.T("settings.general.language"), Loc.T("settings.general.language_hint"), langBox));
 
         var combo = new ComboBox { Width = 260 };
         var mons = Monitors.List();
         for (var i = 0; i < mons.Count; i++) combo.Items.Add(mons[i].Label(i));
         combo.SelectedIndex = Math.Clamp(gs.MonitorIndex, 0, Math.Max(0, mons.Count - 1));
         combo.SelectionChanged += (_, _) => { if (combo.SelectedIndex >= 0) gs.MonitorIndex = combo.SelectedIndex; };
-        page.Children.Add(UiKit.Row("Monitor", "The display that hosts the notch. You can also drag the pill onto another display. Follows resolution and DPI changes live.", combo));
+        page.Children.Add(UiKit.Row(Loc.T("settings.general.monitor"), Loc.T("settings.general.monitor_hint"), combo));
 
         // spec/notch-position.md: one spot for every app, or a spot per app; Reset centers it (and forgets the app spots).
-        var position = new ComboBox { Width = 200, Items = { "Same for every app", "Each app has its own" },
-            SelectedIndex = gs.NotchPosition == NotchPositionMode.PerApp ? 1 : 0 };
-        System.Windows.Automation.AutomationProperties.SetAutomationId(position, "notch-position");
-        var reset = new Button { Content = "Reset", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(8, 0, 0, 0) };
+        var position = new ComboBox
+        {
+            Width = 200,
+            Items = { Loc.T("settings.general.position_same"), Loc.T("settings.general.position_per_app") },
+            SelectedIndex = gs.NotchPosition == NotchPositionMode.PerApp ? 1 : 0
+        };
+        AutomationProperties.SetAutomationId(position, "notch-position");
+        var reset = new Button { Content = Loc.T("settings.general.position_reset"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
         reset.Click += (_, _) => resetSpots();
         var positionControls = new StackPanel { Orientation = Orientation.Horizontal, Children = { position, reset } };
-        var positionRow = UiKit.Row("Notch position", "", positionControls);
+        var positionRow = UiKit.Row(Loc.T("settings.general.position"), "", positionControls);
         page.Children.Add(positionRow);
-        void ShowPosition(bool perApp) => UiKit.SetRowHint(positionRow, perApp
-            ? "Drag the pill sideways to move it out of the way, or onto another display. Each app keeps its own spot, and the pill moves there when that app comes to the front. Double-click it to center it again."
-            : "Drag the pill sideways to move it out of the way, or onto another display. It stays there whatever app is in front. Double-click it to center it again.");
+        void ShowPosition(bool perApp) => UiKit.SetRowHint(positionRow, Loc.T(perApp ? "settings.general.position_hint_per_app" : "settings.general.position_hint_same"));
         ShowPosition(position.SelectedIndex == 1);
         position.SelectionChanged += (_, _) =>
         {
@@ -42,21 +68,24 @@ public static class GeneralSection
             ShowPosition(perApp);
         };
 
-        var openOn = new ComboBox { Width = 160, Items = { "Hover", "Click" }, SelectedIndex = gs.OpenOn == PanelOpenTrigger.Click ? 1 : 0 };
-        System.Windows.Automation.AutomationProperties.SetAutomationId(openOn, "open-on");
-        page.Children.Add(UiKit.Row("Open on", "Hover opens the panel when the pointer rests on the pill. Click opens it only when you click the pill, so heading for tabs near the top edge never pops it open; a click outside, Esc or the hotkey closes it.", openOn));
-        var hoverDelay = UiKit.Row("Hover delay", "",
+        var openOn = new ComboBox
+        {
+            Width = 160,
+            Items = { Loc.T("settings.general.open_on_hover"), Loc.T("settings.general.open_on_click") },
+            SelectedIndex = gs.OpenOn == PanelOpenTrigger.Click ? 1 : 0
+        };
+        AutomationProperties.SetAutomationId(openOn, "open-on");
+        page.Children.Add(UiKit.Row(Loc.T("settings.general.open_on"), Loc.T("settings.general.open_on_hint"), openOn));
+        var hoverDelay = UiKit.Row(Loc.T("settings.general.hover_delay"), "",
             SliderBox(0, 600, 10, gs.HoverDwellMs, v => gs.HoverDwellMs = v, "ms"));
         page.Children.Add(hoverDelay);
         // Click mode shows only what it uses: a dragged file still waits for the hover delay, and a click outside closes the panel.
-        var closeDelay = UiKit.Row("Close delay", "Grace period after the pointer leaves before the panel closes.",
+        var closeDelay = UiKit.Row(Loc.T("settings.general.close_delay"), Loc.T("settings.general.close_delay_hint"),
             SliderBox(100, 1500, 50, gs.LeaveDelayMs, v => gs.LeaveDelayMs = v, "ms"));
         page.Children.Add(closeDelay);
         void ShowTrigger(bool click)
         {
-            UiKit.SetRowHint(hoverDelay, click
-                ? "How long files dragged onto the pill rest there before the panel opens."
-                : "How long the pointer must rest on the pill before the panel opens.");
+            UiKit.SetRowHint(hoverDelay, Loc.T(click ? "settings.general.hover_delay_click" : "settings.general.hover_delay_hover"));
             closeDelay.Visibility = click ? Visibility.Collapsed : Visibility.Visible;
         }
         ShowTrigger(gs.OpenOn == PanelOpenTrigger.Click);
@@ -66,11 +95,11 @@ public static class GeneralSection
             ShowTrigger(gs.OpenOn == PanelOpenTrigger.Click);
         };
 
-        page.Children.Add(UiKit.Row("Keep panel open", "Pinned: the panel stays open when the pointer leaves.", BoundToggle(gs, nameof(GeneralSettings.Pinned))));
-        page.Children.Add(UiKit.Row("Start with Windows", "Adds MyIsland to your sign-in items.", BoundToggle(gs, nameof(GeneralSettings.StartWithWindows))));
+        page.Children.Add(UiKit.Row(Loc.T("settings.general.keep_open"), Loc.T("settings.general.keep_open_hint"), BoundToggle(gs, nameof(GeneralSettings.Pinned))));
+        page.Children.Add(UiKit.Row(Loc.T("settings.general.autostart"), Loc.T("settings.general.autostart_hint"), BoundToggle(gs, nameof(GeneralSettings.StartWithWindows))));
         var mediaCfg = store.Get<MediaSettings>("media");
-        page.Children.Add(UiKit.Row("Dải lời bài hát",
-            "Lối tắt chuyển nhanh chế độ dải bên dưới thanh nổi (cài đặt đầy đủ ở mục Now playing).",
+        page.Children.Add(UiKit.Row(Loc.T("settings.general.lyrics_bar"),
+            Loc.T("settings.general.lyrics_bar_hint"),
             MediaSettingsSection.CreateLyricsBarModeQuickSwitch(mediaCfg, () => store.Save("media", mediaCfg))));
         Share(page, store, share, restart);
         return page;
@@ -79,32 +108,32 @@ public static class GeneralSection
     /// <summary>Copy and apply a setup code (see <see cref="SetupCode"/>). Applying is two steps: Check shows what changes, then Apply and restart.</summary>
     static void Share(StackPanel page, SettingsStore store, IReadOnlyList<SetupCode.Section> share, Action restart)
     {
-        page.Children.Add(new TextBlock { Text = "Share your setup", Style = (Style)Application.Current.FindResource("Title"), Margin = new Thickness(0, 8, 0, 14) });
+        page.Children.Add(new TextBlock { Text = Loc.T("settings.general.share_title"), Style = (Style)Application.Current.FindResource("Title"), Margin = new Thickness(0, 8, 0, 16) });
 
         var copied = UiKit.Text("", "Muted");
-        copied.Margin = new Thickness(0, -6, 0, 16);
+        copied.Margin = new Thickness(0, -8, 0, 16);
         copied.Visibility = Visibility.Collapsed;
-        var copy = new Button { Content = "Copy code", Padding = new Thickness(14, 6, 14, 6) };
+        var copy = new Button { Content = Loc.T("settings.general.copy_code_btn"), Padding = new Thickness(12, 6, 12, 6) };
         copy.Click += (_, _) =>
         {
-            try { System.Windows.Clipboard.SetText(SetupCode.Export(store, share)); copied.Text = "Copied. Paste it on another PC."; }
-            catch (Exception ex) { Log.Warn("Copying the setup code failed", ex); copied.Text = "Could not reach the clipboard. Try again."; }
+            try { System.Windows.Clipboard.SetText(SetupCode.Export(store, share)); copied.Text = Loc.T("settings.general.copied_ok"); }
+            catch (Exception ex) { Log.Warn("Copying the setup code failed", ex); copied.Text = Loc.T("settings.general.copied_err"); }
             copied.Visibility = Visibility.Visible;
         };
-        page.Children.Add(UiKit.Row("Copy setup code", "Your look, features, card layout, hotkeys, Game mode and a few feature preferences as one line of text. Leaves out your name, monitor, game lists, history, app paths and tokens.", copy));
+        page.Children.Add(UiKit.Row(Loc.T("settings.general.copy_code_title"), Loc.T("settings.general.copy_code_hint"), copy));
         page.Children.Add(copied);
 
         var box = new TextBox { Width = 260 };
-        var check = new Button { Content = "Check", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(8, 0, 0, 0) };
+        var check = new Button { Content = Loc.T("settings.general.check_btn"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
         var input = new StackPanel { Orientation = Orientation.Horizontal };
         input.Children.Add(box);
         input.Children.Add(check);
-        page.Children.Add(UiKit.Row("Apply a setup code", "Paste a code to see what it changes before anything is applied.", input));
+        page.Children.Add(UiKit.Row(Loc.T("settings.general.apply_code_title"), Loc.T("settings.general.apply_code_hint"), input));
 
         var status = UiKit.Text("", "Caption");
         status.VerticalAlignment = VerticalAlignment.Center;
-        var apply = new Button { Content = "Apply and restart", Style = (Style)Application.Current.FindResource("AccentButton"), Margin = new Thickness(16, 0, 0, 0), Visibility = Visibility.Collapsed };
-        var result = new Grid { Margin = new Thickness(0, -6, 0, 16), Visibility = Visibility.Collapsed };
+        var apply = new Button { Content = Loc.T("settings.general.apply_restart_btn"), Style = (Style)Application.Current.FindResource("AccentButton"), Margin = new Thickness(16, 0, 0, 0), Visibility = Visibility.Collapsed };
+        var result = new Grid { Margin = new Thickness(0, -8, 0, 16), Visibility = Visibility.Collapsed };
         result.ColumnDefinitions.Add(new ColumnDefinition());
         result.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(apply, 1);
@@ -116,8 +145,8 @@ public static class GeneralSection
         void Check()
         {
             plan = SetupCode.Read(box.Text, store, share, out var error);
-            status.Text = plan is null ? error : $"Replaces your settings for {string.Join(", ", plan.Titles)}."
-                + (plan.TurnsOn.Count > 0 ? $" Turns on {string.Join(", ", plan.TurnsOn)}." : "") + " MyIsland restarts to apply them.";
+            status.Text = plan is null ? error : Loc.F("settings.general.plan_replaces", string.Join(", ", plan.Titles))
+                + (plan.TurnsOn.Count > 0 ? Loc.F("settings.general.plan_turns_on", string.Join(", ", plan.TurnsOn)) : "") + Loc.T("settings.general.plan_restart_note");
             status.SetResourceReference(TextBlock.ForegroundProperty, plan is null ? "DangerBrush" : "TextPrimaryBrush");
             apply.Visibility = plan is null ? Visibility.Collapsed : Visibility.Visible;
             result.Visibility = Visibility.Visible;
@@ -132,9 +161,9 @@ public static class GeneralSection
             apply.Visibility = Visibility.Collapsed;
             var saved = store.Replace(fresh.Files);
             Log.Info($"Applied a setup code: {string.Join(", ", fresh.Files.Keys)}{(saved ? "" : " (some files failed)")}");
-            if (!saved) { status.Text = "Some settings could not be saved, see the log. Restart MyIsland to load what was saved."; return; }
+            if (!saved) { status.Text = Loc.T("settings.general.apply_partial_err"); return; }
             try { restart(); }
-            catch (Exception ex) { Log.Warn("Restart after a setup code failed", ex); status.Text = "Applied. Restart MyIsland to finish."; }
+            catch (Exception ex) { Log.Warn("Restart after a setup code failed", ex); status.Text = Loc.T("settings.general.apply_restart_err"); }
         };
     }
 
@@ -149,6 +178,7 @@ public static class GeneralSection
     public static FrameworkElement SliderBox(int min, int max, int step, int value, Action<int> set, string unit)
     {
         var label = new TextBlock { Width = 64, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Text = $"{value} {unit}" };
+        System.Windows.Documents.Typography.SetNumeralAlignment(label, FontNumeralAlignment.Tabular);
         var s = new Slider { Minimum = min, Maximum = max, Value = value, Width = 180, SmallChange = step, LargeChange = step * 5, TickFrequency = step, IsSnapToTickEnabled = true };
         s.ValueChanged += (_, e) => { var v = (int)e.NewValue; label.Text = $"{v} {unit}"; set(v); };
         var p = new StackPanel { Orientation = Orientation.Horizontal };

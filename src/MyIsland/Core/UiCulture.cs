@@ -2,8 +2,18 @@ using System.Globalization;
 
 namespace MyIsland.Core;
 
-/// <summary>The UI text is English, so day and month names are too: dates must not come out in the OS language.</summary>
+/// <summary>Synchronizes formatting culture (dates, numbers) with the active <see cref="AppLanguage"/>.</summary>
 public static class UiCulture
 {
-    public static readonly CultureInfo Value = CultureInfo.GetCultureInfo("en-US");
+    public static CultureInfo Value { get; private set; } = CultureInfo.GetCultureInfo("en-US");
+
+    public static void Apply(AppLanguage language)
+    {
+        var culture = CultureInfo.GetCultureInfo(language == AppLanguage.Vietnamese ? "vi-VN" : "en-US");
+        Value = culture;
+        CultureInfo.DefaultThreadCurrentCulture = culture;
+        CultureInfo.DefaultThreadCurrentUICulture = culture;
+        CultureInfo.CurrentCulture = culture;
+        CultureInfo.CurrentUICulture = culture;
+    }
 }

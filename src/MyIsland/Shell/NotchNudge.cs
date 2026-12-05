@@ -20,7 +20,7 @@ namespace MyIsland.Shell;
 /// </summary>
 internal sealed class NotchNudge
 {
-    const double Slop = 5, Magnet = 56, Throw = 0.16, HeaderH = 58, Edge = 10000;
+    const double Slop = 5, Magnet = 56, Throw = 0.16, HeaderH = 42, Edge = 10000;
     // Parts of the Windows shell, not apps: switching to them must not move the notch.
     static readonly HashSet<string> ShellProcesses = new(StringComparer.OrdinalIgnoreCase)
         { "StartMenuExperienceHost.exe", "SearchHost.exe", "ShellExperienceHost.exe", "LockApp.exe" };

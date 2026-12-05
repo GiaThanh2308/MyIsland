@@ -17,7 +17,9 @@ public partial class SettingsWindow : Window
     static SettingsWindow? _instance;
     readonly Dictionary<string, FrameworkElement> _views = new();
     readonly Dictionary<string, RadioButton> _buttons = new();
+    readonly Dictionary<string, TextBlock> _navLabels = new();
     readonly Registry<SettingsSectionDescriptor> _sections;
+    string? _currentSectionId;
     bool _noAnim;
 
     /// <summary>The open settings window, if any (debug channel).</summary>
@@ -27,6 +29,7 @@ public partial class SettingsWindow : Window
     {
         _sections = sections;
         InitializeComponent();
+        Title = Loc.T("settings.window_title");
         Icon = AppIcon.Render(32);
         foreach (var s in sections.Items)
         {
@@ -38,18 +41,38 @@ public partial class SettingsWindow : Window
                 Nav.Children.Add(separator);
             }
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            var glyph = UiKit.Glyph(s.Glyph, 15, "TextSecondaryBrush");
-            glyph.Margin = new Thickness(0, 0, 12, 0);
-            glyph.VerticalAlignment = VerticalAlignment.Center;
+            var glyph = new TextBlock { Text = s.Glyph, Style = (Style)FindResource("Glyph"), FontSize = 15, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(glyph);
-            row.Children.Add(new TextBlock { Text = s.Title, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
-            var rb = new RadioButton { Style = (Style)FindResource("NavButton"), Content = row, GroupName = "nav", Margin = new Thickness(0, 0, 0, 2) };
+            var label = new TextBlock { Text = Loc.SettingsTitle(id, s.Title), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(label);
+            _navLabels[id] = label;
+            var rb = new RadioButton { Style = (Style)FindResource("NavButton"), Content = row, GroupName = "nav", Margin = new Thickness(0, 0, 0, 4) };
             System.Windows.Automation.AutomationProperties.SetAutomationId(rb, "settings-nav-" + id);
             rb.Checked += (_, _) => { Select(id); rb.BringIntoView(); };
             Nav.Children.Add(rb);
             _buttons[id] = rb;
         }
         SourceInitialized += (_, _) => ApplyTitleBar();
+        Loc.LanguageChanged += RefreshLocalization;
+        Closed += (_, _) => Loc.LanguageChanged -= RefreshLocalization;
+    }
+
+    void RefreshLocalization()
+    {
+        Title = Loc.T("settings.window_title");
+        foreach (var s in _sections.Items)
+            if (_navLabels.TryGetValue(s.Id, out var lbl))
+                lbl.Text = Loc.SettingsTitle(s.Id, s.Title);
+        _views.Clear();
+        if (_currentSectionId is not null)
+        {
+            var prevAnim = _noAnim;
+            _noAnim = true;
+            var offset = Scroll.VerticalOffset;
+            Select(_currentSectionId);
+            Scroll.ScrollToVerticalOffset(offset);
+            _noAnim = prevAnim;
+        }
     }
 
     /// <summary>Shows the single settings window (creating it on first use) and optionally jumps to a section.</summary>
@@ -58,7 +81,11 @@ public partial class SettingsWindow : Window
         if (_instance is null)
         {
             var w = new SettingsWindow(sections);
-            PropertyChangedEventHandler onTheme = (_, e) => { if (e.PropertyName == nameof(GeneralSettings.Theme)) w.ApplyTitleBar(); };
+            PropertyChangedEventHandler onTheme = (_, e) =>
+            {
+                if (e.PropertyName is nameof(GeneralSettings.Theme) or nameof(GeneralSettings.VisualPreset))
+                    w.ApplyTitleBar();
+            };
             gs.PropertyChanged += onTheme;
             w.Closed += (_, _) => { gs.PropertyChanged -= onTheme; _instance = null; };
             _instance = w;
@@ -73,6 +100,7 @@ public partial class SettingsWindow : Window
 
     void Select(string id)
     {
+        _currentSectionId = id;
         if (!_views.TryGetValue(id, out var v))
         {
             var d = _sections.Find(id)!;
@@ -80,7 +108,7 @@ public partial class SettingsWindow : Window
             catch (Exception ex)
             {
                 Log.Error($"Settings section '{id}' failed", ex);
-                v = Placeholder.Create(Glyphs.Warning, d.Title, "This section failed to load. See logs.");
+                v = Placeholder.Create(Glyphs.Warning, Loc.SettingsTitle(id, d.Title), Loc.T("settings.section_failed"));
             }
             _views[id] = v;
         }

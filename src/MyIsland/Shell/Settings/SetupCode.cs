@@ -36,6 +36,7 @@ public static class SetupCode
     public static readonly IReadOnlyList<Section> ShellSections =
     [
         new("general", "Appearance and features", new(typeof(GeneralSettings), "HoverDwellMs:0..600", "LeaveDelayMs:100..1500", "OpenOn",
+            "Language", "UiScale:0.85..1.20",
             "AccentColor", "Theme", "VisualPreset", "UseWindowsAccent", "AdaptiveAlbumAccent",
             "BackgroundScope", "BackgroundBlur:0..24", "BackgroundFocalX:0..100", "BackgroundFocalY:0..100", "BackgroundScrimOpacity:25..85",
             "VisualizerStyle", "VisualizerColorMode",

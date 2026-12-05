@@ -64,10 +64,11 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
         St.CodexProviderItem = _items.GetValueOrDefault("codex");
         ApplyProviderSelection();
         UpdateAppFlags();
-        St.AppsEmptyText = "Looking for AI apps...";
+        St.AppsEmptyText = Loc.T("ai.looking_apps");
+        Loc.LanguageChanged += OnLanguageChanged;
 
-        ctx.Cards.Register(new CardDescriptor("ai-usage", "AI usage", 40, () => new AiUsageCard(ctx.Shell) { DataContext = St }));
-        ctx.Cards.Register(new CardDescriptor("ai-apps", "AI apps", 70, () => new AiAppsCard { DataContext = St }));
+        ctx.Cards.Register(new CardDescriptor("ai-usage", "AI usage", 40, () => new AiUsageCard(ctx.Shell) { DataContext = St }, DefaultVisible: false));
+        ctx.Cards.Register(new CardDescriptor("ai-apps", "AI apps", 70, () => new AiAppsCard { DataContext = St }, DefaultVisible: false));
         ctx.Tabs.Register(new TabDescriptor("ai", "AI", Glyphs.Robot, 30, () => new AiTab(ctx.Shell) { DataContext = St }));
         ctx.SettingsSections.Register(new SettingsSectionDescriptor("ai", "AI", Glyphs.Robot, 40, () => AiSettingsSection.Create(this, _ctx)));
 
@@ -169,28 +170,26 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
         St.HasAntigravityStatus = info.Installed || info.Running || info.HooksConnected || quota is not null;
         St.AntigravityRunning = info.Running;
         St.AntigravityBadgeText = info.Running
-            ? "Đang chạy"
+            ? Loc.T("ai.badge.running")
             : quota is { IsFromCache: true }
-                ? "Cache"
-                : info.HooksConnected ? "Đã kết nối" : "Chờ";
+                ? Loc.T("ai.badge.cache")
+                : info.HooksConnected ? Loc.T("ai.badge.connected") : Loc.T("ai.badge.waiting");
 
         var plan = quota?.PlanName ?? "";
         var badgeTip = new List<string>
         {
             info.Running
-                ? "Trạng thái: Antigravity đang chạy"
+                ? Loc.T("ai.badge.running")
                 : quota is { IsFromCache: true }
-                    ? "Trạng thái: Antigravity đang đóng (hiển thị cache)"
+                    ? Loc.T("ai.badge.cache")
                     : info.Installed
-                        ? "Trạng thái: Antigravity đã cài đặt"
-                        : "Trạng thái: Đang chờ dữ liệu"
+                        ? Loc.T("ai.badge.connected")
+                        : Loc.T("ai.badge.waiting")
         };
         if (plan.Length > 0) badgeTip.Add($"Plan: {plan}");
         if (quota?.PromptCredits is { } cr)
-            badgeTip.Add($"Credits: {(int)Math.Round(cr.Available):N0} / {(int)Math.Round(cr.Monthly):N0} ({(int)Math.Round(cr.RemainingPercent)}% left)");
-        badgeTip.Add(info.HooksConnected
-            ? (info.ActiveSessions > 0 ? $"Hook: Đã kết nối ({info.ActiveSessions} phiên đang chạy)" : "Hook: Đã kết nối")
-            : "Hook: Chưa kết nối");
+            badgeTip.Add($"Credits: {(int)Math.Round(cr.Available):N0} / {(int)Math.Round(cr.Monthly):N0} ({Loc.F("ai.left", (int)Math.Round(cr.RemainingPercent))})");
+        badgeTip.Add($"Hook: {(info.HooksConnected ? Loc.T("ai.badge.connected") : Loc.T("ai.badge.waiting"))}");
         St.AntigravityBadgeTooltip = string.Join("\n", badgeTip);
 
         if (quota is not null && (quota.Models.Count > 0 || quota.PromptCredits is not null))
@@ -200,7 +199,7 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
             St.AntigravityIsCached = quota.IsFromCache;
             St.AntigravityPlan = plan;
             St.HasAntigravityPlan = plan.Length > 0;
-            St.AntigravityUpdatedText = "Updated " + AiFormat.When(quota.TimestampUtc.ToLocalTime());
+            St.AntigravityUpdatedText = Loc.F("ai.updated_at", AiFormat.When(quota.TimestampUtc.ToLocalTime()));
 
             St.AntigravityModels.Clear();
             foreach (var m in quota.Models.Where(x => x.UsedPercent.HasValue && !x.IsDisabled))
@@ -249,10 +248,10 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
             St.AntigravityUpdatedText = "";
             St.AntigravityModels.Clear();
             St.AntigravityWindows.Clear();
-            St.AntigravityWaitTitle = info.Running ? "Đang dò language server..." : "Chưa có dữ liệu quota";
+            St.AntigravityWaitTitle = info.Running ? Loc.T("ai.wait_detecting") : Loc.T("ai.wait_no_data");
             St.AntigravityWaitDetail = info.Running
-                ? "Đang kết nối cục bộ tới Antigravity để đọc quota."
-                : "Mở Google Antigravity để đọc quota thực (tự lưu cache cục bộ).";
+                ? Loc.T("ai.wait_detecting_detail")
+                : Loc.T("ai.wait_no_data_detail");
             St.AntigravityTooltip = St.AntigravityWaitDetail;
         }
 
@@ -401,7 +400,7 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
         if (_scanning) return;
         _scanning = true;
         St.IsScanning = true;
-        if (!St.HasApps) St.AppsEmptyText = "Looking for AI apps...";
+        if (!St.HasApps) St.AppsEmptyText = Loc.T("ai.looking_apps");
         Changed?.Invoke();
         AppDetector.ScanAsync(_s.Custom.ToList()).ContinueWith(t => _ctx.Bus.Post(new AppsScanned(t.Result)));
         if (!_ctx.Settings.ReadOnly) RefreshAntigravityQuota();
@@ -420,7 +419,7 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
             if (d.Icon is not null) item.Icon = d.Icon;
             St.Apps.Add(item);
         }
-        St.AppsEmptyText = "No AI apps found.\nAdd your own in Settings.";
+        St.AppsEmptyText = Loc.T("ai.apps_none_detail");
         UpdateAppFlags();
         AutoPlace();
         ApplySlots();
@@ -563,11 +562,24 @@ public sealed partial class AiModule : INotchModule, ICadenceAware
         if (_items.TryGetValue(claude ? "claude" : e.Id, out var item)) item.Apply(e.Result);
     }
 
+    DateTime? _lastCheckedAt;
+
+    void OnLanguageChanged()
+    {
+        St.RefreshLabels();
+        foreach (var i in _items.Values) i.RefreshTexts();
+        ApplyAntigravityState(_lastAntigravityInfo, _lastAntigravitySnapshot);
+        St.AppsEmptyText = _scanning ? Loc.T("ai.looking_apps") : Loc.T("ai.apps_none_detail");
+        if (_lastCheckedAt is { } at && St.HasProviders)
+            St.LastUpdatedText = Loc.F("ai.checked_at", AiFormat.When(at));
+    }
+
     void OnRefreshDone(RefreshDone e)
     {
         _refreshing = false;
         St.IsRefreshing = false;
-        St.LastUpdatedText = "Checked " + AiFormat.When(e.At);
+        _lastCheckedAt = e.At;
+        St.LastUpdatedText = Loc.F("ai.checked_at", AiFormat.When(e.At));
         if (_refreshAgain) { _refreshAgain = false; RefreshUsage(); }
         else ArmUsageTimer();
     }

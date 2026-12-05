@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Shell.Settings;
@@ -13,12 +14,12 @@ public static class SoundsSection
 
     public static FrameworkElement Create(Sounds sounds)
     {
-        var page = UiKit.Page("Sounds");
-        var intro = UiKit.Text("Each sound is one of your Windows sounds until you choose a file or drop one on its row. Turn sounds on or off on each feature's page.");
-        intro.Margin = new Thickness(0, -6, 0, 16);
+        var page = UiKit.Page(Loc.T("settings.sounds.title"));
+        var intro = UiKit.Text(Loc.T("settings.sounds.intro"));
+        intro.Margin = new Thickness(0, -4, 0, 16);
         page.Children.Add(intro);
         foreach (var s in sounds.Items) page.Children.Add(Row(sounds, s));
-        if (sounds.Items.Count == 0) page.Children.Add(UiKit.Text("No feature that plays a sound is on."));
+        if (sounds.Items.Count == 0) page.Children.Add(UiKit.Text(Loc.T("settings.sounds.empty")));
         return page;
     }
 
@@ -30,13 +31,13 @@ public static class SoundsSection
             Style = (Style)Application.Current.FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
             MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        var play = new Button { Style = icon, Content = Glyphs.Play, ToolTip = "Play" };
-        var choose = new Button { Content = "Choose...", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(4, 0, 0, 0) };
-        var reset = new Button { Style = icon, Content = Glyphs.Refresh, ToolTip = "Use the Windows sound", Margin = new Thickness(4, 0, -6, 0) };
+        var play = new Button { Style = icon, Content = Glyphs.Play, ToolTip = Loc.T("settings.sounds.play_tip") };
+        var choose = new Button { Content = Loc.T("settings.sounds.choose"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(4, 0, 0, 0) };
+        var reset = new Button { Style = icon, Content = Glyphs.Refresh, ToolTip = Loc.T("settings.sounds.reset_tip"), Margin = new Thickness(4, 0, -6, 0) };
 
         void Update()
         {
-            name.Text = s.File.Length > 0 ? Path.GetFileName(s.File) : "Windows sound";
+            name.Text = s.File.Length > 0 ? Path.GetFileName(s.File) : Loc.T("settings.sounds.win_sound");
             name.ToolTip = s.File.Length > 0 ? s.File : null;
             reset.Visibility = s.File.Length > 0 ? Visibility.Visible : Visibility.Hidden;
         }
@@ -49,7 +50,7 @@ public static class SoundsSection
         play.Click += (_, _) => sounds.Play(s);
         choose.Click += (_, _) =>
         {
-            var dlg = new OpenFileDialog { Title = $"Choose a sound: {s.Title}", Filter = Sounds.Filter };
+            var dlg = new OpenFileDialog { Title = Loc.F("settings.sounds.dialog_title", s.Title), Filter = Sounds.Filter };
             if (dlg.ShowDialog(Window.GetWindow(choose)) == true) Use(dlg.FileName);
         };
         reset.Click += (_, _) => Use("");

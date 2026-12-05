@@ -13,10 +13,13 @@ internal static class StatsSegments
     public static FrameworkElement Pill(StatsState st, Action<bool> gpuWanted)
     {
         var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        p.Children.Add(Pair("CPU", st, nameof(StatsState.CpuText), 50, small: true, gap: true));
-        p.Children.Add(Gpu(st, gpuWanted, 50, small: true, gap: true));
-        p.Children.Add(Pair("RAM", st, nameof(StatsState.RamText), 98, small: true, gap: true));
-        p.Children.Add(Battery(st, 13, gap: true));
+        p.Children.Add(Pair("CPU", st, nameof(StatsState.CpuText), 48, small: true, gap: true, pill: true));
+        var gpu = Pair("GPU", st, nameof(StatsState.GpuText), 48, small: true, gap: true, pill: true);
+        UiKit.BindVisible(gpu, st, nameof(StatsState.ShowGpu));
+        p.Children.Add(gpu);
+        p.IsVisibleChanged += (_, e) => gpuWanted((bool)e.NewValue);
+        p.Children.Add(Pair("RAM", st, nameof(StatsState.RamText), 92, small: true, gap: true, pill: true));
+        p.Children.Add(Battery(st, 13, gap: true, pill: true));
         p.Children.Add(Clock(st, 13, 36));
         return p;
     }
@@ -42,23 +45,23 @@ internal static class StatsSegments
 
     // ---------- parts ----------
 
-    static Run Tertiary(string text, bool label = false, double? size = null)
+    static Run Label(string text, bool label = false, double? size = null, string brushKey = "TextTertiaryBrush")
     {
         var r = new Run(text);
         if (label) r.FontWeight = FontWeights.SemiBold;
         if (size is { } s) r.FontSize = s;
-        r.SetResourceReference(TextElement.ForegroundProperty, "TextTertiaryBrush");
+        r.SetResourceReference(TextElement.ForegroundProperty, brushKey);
         return r;
     }
 
     static Run Bound(StatsState st, string path) => UiKit.Bind(new Run(), Run.TextProperty, st, path);
 
-    /// <summary>"CPU 12%": semibold tertiary label, then the bound value. <paramref name="small"/>: 10 pt label (game bar labels inherit the bar size).</summary>
-    static TextBlock Pair(string label, StatsState st, string path, double minWidth, bool small = false, bool gap = false)
+    /// <summary>"CPU 12%": semibold label, then the bound value. <paramref name="small"/>: 10 pt label (game bar labels inherit the bar size).</summary>
+    static TextBlock Pair(string label, StatsState st, string path, double minWidth, bool small = false, bool gap = false, bool pill = false)
     {
         var t = new TextBlock { VerticalAlignment = VerticalAlignment.Center, MinWidth = minWidth };
         if (gap) t.Margin = new Thickness(0, 0, 12, 0);
-        t.Inlines.Add(Tertiary(label, label: true, size: small ? 10 : null));
+        t.Inlines.Add(Label(label, label: true, size: small ? 10 : null, brushKey: pill ? "PillSecondaryBrush" : "TextTertiaryBrush"));
         t.Inlines.Add(new Run(" "));
         t.Inlines.Add(Bound(st, path));
         return t;
@@ -77,18 +80,19 @@ internal static class StatsSegments
     {
         var t = new TextBlock { VerticalAlignment = VerticalAlignment.Center, MinWidth = minWidth };
         if (gap) t.Margin = new Thickness(0, 0, 12, 0);
-        t.Inlines.Add(Tertiary("↓"));
+        t.Inlines.Add(Label("↓"));
         t.Inlines.Add(Bound(st, nameof(StatsState.NetDownText)));
         t.Inlines.Add(new Run("  "));
-        t.Inlines.Add(Tertiary("↑"));
+        t.Inlines.Add(Label("↑"));
         t.Inlines.Add(Bound(st, nameof(StatsState.NetUpText)));
         return t;
     }
 
     /// <summary>Battery glyph and percentage; collapsed without a battery.</summary>
-    static FrameworkElement Battery(StatsState st, double glyphSize, bool gap = false)
+    static FrameworkElement Battery(StatsState st, double glyphSize, bool gap = false, bool pill = false)
     {
         var glyph = new TextBlock { Style = (Style)Application.Current.FindResource("Glyph"), FontSize = glyphSize, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        if (pill) glyph.SetResourceReference(TextBlock.ForegroundProperty, "PillSecondaryBrush");
         UiKit.Bind(glyph, TextBlock.TextProperty, st, nameof(StatsState.BatteryGlyph));
         var text = new TextBlock { MinWidth = 28, VerticalAlignment = VerticalAlignment.Center };
         UiKit.Bind(text, TextBlock.TextProperty, st, nameof(StatsState.BatteryText));

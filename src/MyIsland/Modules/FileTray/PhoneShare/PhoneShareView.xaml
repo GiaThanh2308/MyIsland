@@ -4,7 +4,7 @@
              xmlns:theme="clr-namespace:MyIsland.Theme"
              Foreground="{DynamicResource TextPrimaryBrush}"
              AllowDrop="True" PreviewDragEnter="OnDrag" PreviewDragOver="OnDrag" DragLeave="OnDragLeave" PreviewDrop="OnDrop">
-    <!-- DataContext: PhoneShareState. 712 x 322 body. -->
+    <!-- DataContext: PhoneShareState. -->
     <UserControl.Resources>
         <Style x:Key="SmallBtn" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Padding" Value="8,3"/>
@@ -35,16 +35,32 @@
 
     <Grid Background="Transparent" Margin="{x:Static theme:PanelMetrics.Page}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="42"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Top Control Bar -->
-        <DockPanel VerticalAlignment="Center" Margin="{x:Static theme:PanelMetrics.Caption}">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <!-- LAN Network Adapter Switcher -->
-                <ComboBox ItemsSource="{Binding Addresses}" SelectedItem="{Binding Address}" Width="168" FontSize="11" Margin="0,0,6,0"
-                          AutomationProperties.Name="Card mạng LAN" ToolTip="Chọn card mạng Wi-Fi / LAN cho điện thoại kết nối">
+        <!-- Uncrowded Top Bar: Left mode switcher, Right IP combo + Start/Stop + Settings -->
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" CornerRadius="9" Padding="2" Background="{DynamicResource CardBrush}"
+                    BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" VerticalAlignment="Center"
+                    IsEnabled="{Binding CanSwitchMode}">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="LanModeBtn" Style="{StaticResource ModePill}" GroupName="TransferMode"
+                                 IsChecked="{Binding IsLanMode, Mode=OneWay}" Click="OnSelectLan"/>
+                    <RadioButton x:Name="TunnelModeBtn" Style="{StaticResource ModePill}" GroupName="TransferMode"
+                                 IsChecked="{Binding IsTunnelMode, Mode=OneWay}" Click="OnSelectTunnel"/>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <ComboBox x:Name="AdapterCombo" ItemsSource="{Binding Addresses}" SelectedItem="{Binding Address}"
+                          Width="168" FontSize="11" Margin="0,0,8,0">
                     <ComboBox.Style>
                         <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
                             <Setter Property="Visibility" Value="Collapsed"/>
@@ -61,86 +77,73 @@
                     </ComboBox.Style>
                 </ComboBox>
 
-                <!-- Start Sharing Button -->
-                <Button Style="{StaticResource AccentButton}" Padding="11,5" FontSize="11.5" Click="OnStart"
-                        IsEnabled="{Binding CanStart}" ToolTip="Bật chia sẻ với điện thoại"
+                <Button x:Name="StartBtn" Style="{StaticResource AccentButton}" Padding="11,5" FontSize="11.5" Click="OnStart"
+                        IsEnabled="{Binding CanStart}"
                         Visibility="{Binding IsIdle, Converter={StaticResource BoolToVis}}">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE8EA;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource OnAccentBrush}"/>
-                        <TextBlock Text="Bật chia sẻ" Margin="5,0,0,0"/>
+                        <TextBlock x:Name="StartBtnText" Margin="5,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
 
-                <!-- Stop Sharing Button -->
-                <Button Padding="11,5" FontSize="11.5" Click="OnStop" ToolTip="Tắt phiên chia sẻ và đóng đường hầm"
+                <Button x:Name="StopBtn" Padding="11,5" FontSize="11.5" Click="OnStop"
                         Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE71A;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource DangerBrush}"/>
-                        <TextBlock Text="Tắt chia sẻ" Margin="5,0,0,0"/>
+                        <TextBlock x:Name="StopBtnText" Margin="5,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
 
-                <!-- Settings Button -->
-                <Button Style="{StaticResource IconButton}" Content="&#xE713;" Width="28" Height="28" Margin="6,0,0,0"
-                        Click="OnOpenSettings" ToolTip="Cài đặt Transfer (thư mục, PIN, Firewall)"/>
+                <Button x:Name="SettingsBtn" Style="{StaticResource IconButton}" Content="&#xE713;" Width="28" Height="28" Margin="6,0,0,0"
+                        Click="OnOpenSettings"/>
             </StackPanel>
-
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="Truyền tệp" Style="{StaticResource Title}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                <!-- Mode Switcher: Wi-Fi (LAN) / 4G (Tunnel) -->
-                <Border CornerRadius="9" Padding="2" Background="{DynamicResource ControlBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1"
-                        IsEnabled="{Binding CanSwitchMode}">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton Style="{StaticResource ModePill}" Content="Wi-Fi (LAN)" GroupName="TransferMode"
-                                     IsChecked="{Binding IsLanMode, Mode=OneWay}" Click="OnSelectLan"
-                                     ToolTip="Truyền tốc độ tối đa trong mạng Wi-Fi / LAN nội bộ"/>
-                        <RadioButton Style="{StaticResource ModePill}" Content="4G (Tunnel)" GroupName="TransferMode"
-                                     IsChecked="{Binding IsTunnelMode, Mode=OneWay}" Click="OnSelectTunnel"
-                                     ToolTip="Truyền từ xa qua 4G bằng Cloudflare Quick Tunnel"/>
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-        </DockPanel>
+        </Grid>
 
         <!-- Main Body -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="244"/>
+                <ColumnDefinition Width="236"/>
                 <ColumnDefinition Width="10"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Left Column: Session / QR / PIN / cloudflared setup -->
+            <!-- Left Column: QR Setup / Active QR + PIN + Copy link -->
             <Border Grid.Column="0" CornerRadius="{x:Static theme:PanelMetrics.Card}" BorderThickness="1"
                     Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}" Padding="12,10">
                 <Grid>
                     <!-- Idle / Starting State -->
                     <StackPanel VerticalAlignment="Center" Visibility="{Binding IsIdle, Converter={StaticResource BoolToVis}}">
-                        <!-- Mode Badge -->
-                        <Border HorizontalAlignment="Left" CornerRadius="6" Padding="7,2" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,0,8">
-                            <TextBlock Text="{Binding ModeLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                        <!-- Clean QR Preview Icon Tile -->
+                        <Border Width="64" Height="64" CornerRadius="14" HorizontalAlignment="Center" Margin="0,0,0,10"
+                                Background="{DynamicResource SurfaceRaisedBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1">
+                            <TextBlock Text="&#xED14;" Style="{StaticResource Glyph}" FontSize="28" Foreground="{DynamicResource AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+
+                        <Border HorizontalAlignment="Center" CornerRadius="6" Padding="7,2" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,0,6">
+                            <TextBlock Text="{Binding ModeLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                         </Border>
 
                         <!-- LAN Idle Info -->
-                        <StackPanel Visibility="{Binding IsLanMode, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="Truyền nhanh qua Wi-Fi / LAN" Style="{StaticResource Title}" FontSize="13"/>
-                            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,5,0,0" LineHeight="16"
-                                       Text="Streaming trực tiếp ra đĩa, không nạp vào RAM và không giới hạn dung lượng. Điện thoại chỉ cần quét QR trên cùng mạng Wi-Fi."/>
+                        <StackPanel Visibility="{Binding IsLanMode, Converter={StaticResource BoolToVis}}" HorizontalAlignment="Center">
+                            <TextBlock x:Name="LanIdleTitle" Style="{StaticResource Title}" FontSize="13" TextAlignment="Center"/>
+                            <TextBlock x:Name="LanIdleDesc" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.5"
+                                       TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0" LineHeight="16" MaxHeight="36"/>
                         </StackPanel>
 
                         <!-- 4G Tunnel Idle Info -->
-                        <StackPanel Visibility="{Binding IsTunnelMode, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="Truyền từ xa qua 4G" Style="{StaticResource Title}" FontSize="13"/>
-                            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,5,0,0" LineHeight="16"
-                                       Text="Tự động mở đường hầm HTTPS (Cloudflare hoặc dự phòng lhr.life). QR vào thẳng 1 chạm; link nhập tay bắt buộc mã PIN 6 số."/>
+                        <StackPanel Visibility="{Binding IsTunnelMode, Converter={StaticResource BoolToVis}}" HorizontalAlignment="Center">
+                            <TextBlock x:Name="TunnelIdleTitle" Style="{StaticResource Title}" FontSize="13" TextAlignment="Center"/>
+                            <TextBlock x:Name="TunnelIdleDesc" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.5"
+                                       TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0" LineHeight="16" MaxHeight="36"/>
 
                             <!-- cloudflared missing -> 1-click download -->
                             <StackPanel Margin="0,10,0,0" Visibility="{Binding NeedsCloudflaredDownload, Converter={StaticResource BoolToVis}}">
-                                <Button Style="{StaticResource AccentButton}" Padding="10,6" FontSize="11.5" Click="OnDownloadCloudflared"
-                                        ToolTip="Tải cloudflared-windows-amd64.exe chính thức từ GitHub">
+                                <Button x:Name="DownloadCfBtn" Style="{StaticResource AccentButton}" Padding="10,6" FontSize="11.5"
+                                        HorizontalAlignment="Center" Click="OnDownloadCloudflared">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE896;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource OnAccentBrush}"/>
-                                        <TextBlock Text="Tải cloudflared (~40 MB)" Margin="6,0,0,0"/>
+                                        <TextBlock x:Name="DownloadCfText" Margin="6,0,0,0"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -148,123 +151,146 @@
                             <!-- cloudflared downloading -->
                             <StackPanel Margin="0,10,0,0" Visibility="{Binding CloudflaredDownloading, Converter={StaticResource BoolToVis}}">
                                 <DockPanel>
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource SmallBtn}" Content="Hủy" Click="OnCancelDownload" ToolTip="Hủy tải cloudflared"/>
-                                    <TextBlock Text="{Binding CloudflaredStatus}" Style="{StaticResource Caption}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Button x:Name="CancelCfBtn" DockPanel.Dock="Right" Style="{StaticResource SmallBtn}" Click="OnCancelDownload"/>
+                                    <TextBlock Text="{Binding CloudflaredStatus}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
                                 <ProgressBar Value="{Binding CloudflaredDownloadPercent}" Maximum="100" Height="4" Margin="0,6,0,0" IsTabStop="False"/>
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- Starting / Busy Indicator -->
-                        <StackPanel Margin="0,10,0,0" Orientation="Horizontal" Visibility="{Binding IsStarting, Converter={StaticResource BoolToVis}}">
+                        <!-- Centered Turn On CTA when not downloading / starting -->
+                        <Button x:Name="IdleStartBtn" HorizontalAlignment="Center"
+                                Padding="14,6" FontSize="12" Margin="0,12,0,0" Click="OnStart" IsEnabled="{Binding CanStart}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsStarting}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding CanRetry}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding NeedsCloudflaredDownload}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding CloudflaredDownloading}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8EA;" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource OnAccentBrush}"/>
+                                <TextBlock x:Name="IdleStartBtnText" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- Starting Indicator -->
+                        <StackPanel Margin="0,10,0,0" Orientation="Horizontal" HorizontalAlignment="Center"
+                                    Visibility="{Binding IsStarting, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="&#xE895;" Style="{StaticResource Glyph}" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
-                            <TextBlock Text="Đang khởi tạo..." FontSize="11.5" FontWeight="SemiBold" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="StartingText" FontSize="11.5" FontWeight="SemiBold" Margin="6,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
 
-                        <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}" Margin="0,8,0,0"/>
+                        <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}" TextAlignment="Center" Margin="0,8,0,0"/>
 
-                        <Button Style="{StaticResource AccentButton}" HorizontalAlignment="Left" Padding="10,5" FontSize="11" Margin="0,8,0,0"
+                        <Button x:Name="RetryBtn" Style="{StaticResource AccentButton}" HorizontalAlignment="Center" Padding="10,5" FontSize="11" Margin="0,8,0,0"
                                 Click="OnStart" IsEnabled="{Binding CanStart}"
-                                Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
-                                ToolTip="Thử mở lại phiên chia sẻ">
+                                Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE72C;" Style="{StaticResource Glyph}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource OnAccentBrush}"/>
-                                <TextBlock Text="Thử lại" Margin="5,0,0,0"/>
+                                <TextBlock x:Name="RetryBtnText" Margin="5,0,0,0"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
 
-                    <!-- Active Session: QR + PIN + Link -->
+                    <!-- Active Session: Large Crisp QR + Tabular PIN + Copy Link -->
                     <DockPanel Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
-                            <Button DockPanel.Dock="Right" Style="{StaticResource SmallBtn}" Content="+30p" Click="OnExtend"
-                                    IsEnabled="{Binding CanExtend}" ToolTip="Gia hạn phiên thêm 30 phút"/>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <Button x:Name="ExtendBtn" DockPanel.Dock="Right" Style="{StaticResource SmallBtn}" Content="+30m" Click="OnExtend"
+                                    IsEnabled="{Binding CanExtend}"/>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Border CornerRadius="5" Padding="6,1" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,6,0">
                                     <TextBlock Text="{Binding ModeLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                                 </Border>
-                                <TextBlock Text="{Binding TimeLeft}" Style="{StaticResource Caption}" FontSize="11" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding TimeLeft}" Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Typography.NumeralAlignment="Tabular" FontSize="11" VerticalAlignment="Center"/>
                             </StackPanel>
                         </DockPanel>
 
-                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" Style="{StaticResource StatusText}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" Style="{StaticResource StatusText}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
 
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Border CornerRadius="5" Padding="7,1" Margin="0,0,0,4" HorizontalAlignment="Center"
+                            <Border CornerRadius="5" Padding="7,1" Margin="0,0,0,5" HorizontalAlignment="Center"
                                     Background="{DynamicResource ControlBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1"
                                     Visibility="{Binding HasActiveTunnelChannel, Converter={StaticResource BoolToVis}}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Kênh:" Style="{StaticResource Muted}" FontSize="10" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <TextBlock x:Name="ChannelLabel" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                     <TextBlock Text="{Binding ActiveTunnelChannel}" FontSize="10.5" FontWeight="SemiBold"
                                                Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
 
-                            <Border Width="110" Height="110" CornerRadius="10" Background="White" Padding="2" BorderThickness="1"
+                            <Border Width="126" Height="126" CornerRadius="12" Background="White" Padding="4" BorderThickness="1"
                                     BorderBrush="{DynamicResource StrokeBrush}" HorizontalAlignment="Center">
-                                <Image Source="{Binding Qr}" Stretch="Uniform" RenderOptions.EdgeMode="Aliased" RenderOptions.BitmapScalingMode="NearestNeighbor"
-                                       AutomationProperties.Name="Mã QR kết nối điện thoại"/>
+                                <Image x:Name="QrImage" Source="{Binding Qr}" Stretch="Uniform"
+                                       RenderOptions.EdgeMode="Aliased" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
                             </Border>
 
-                            <!-- 6-digit PIN badge -->
-                            <Border CornerRadius="7" Padding="8,3" Margin="0,6,0,0" HorizontalAlignment="Center"
-                                    Background="{DynamicResource ControlBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1"
+                            <!-- 6-digit Tabular PIN badge -->
+                            <Border CornerRadius="8" Padding="10,4" Margin="0,8,0,0" HorizontalAlignment="Center"
+                                    Background="{DynamicResource SurfaceRaisedBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1"
                                     Visibility="{Binding ShowPin, Converter={StaticResource BoolToVis}}">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="PIN:" Style="{StaticResource Caption}" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                    <TextBlock Text="{Binding Pin}" FontFamily="Cascadia Mono, Consolas" FontWeight="Bold" FontSize="13"
+                                    <TextBlock x:Name="PinLabel" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBlock Text="{Binding Pin}" FontFamily="Cascadia Mono, Consolas" FontWeight="Bold" FontSize="13.5"
+                                               Typography.NumeralAlignment="Tabular"
                                                Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
 
-                            <DockPanel Margin="0,6,0,0" MaxWidth="216">
-                                <Button DockPanel.Dock="Right" Style="{StaticResource SmallBtn}" Click="OnCopyLink" ToolTip="Sao chép đường dẫn">
+                            <DockPanel Margin="0,7,0,0" MaxWidth="212">
+                                <Button x:Name="CopyLinkBtn" DockPanel.Dock="Right" Style="{StaticResource SmallBtn}" Click="OnCopyLink">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE8C8;" Style="{StaticResource Glyph}" FontSize="10.5" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Chép link" Margin="4,0,0,0"/>
+                                        <TextBlock x:Name="CopyLinkText" Margin="4,0,0,0"/>
                                     </StackPanel>
                                 </Button>
-                                <TextBlock Text="{Binding Url}" Style="{StaticResource Muted}" FontSize="10" VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Url}"/>
+                                <TextBlock Text="{Binding Url}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10" VerticalAlignment="Center"
+                                           Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" ToolTip="{Binding Url}"/>
                             </DockPanel>
                         </StackPanel>
                     </DockPanel>
                 </Grid>
             </Border>
 
-            <!-- Right Column: Share from PC (Drag & Drop) + History & Transfers -->
+            <!-- Right Column: Shared from PC + Transfer History -->
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="124"/>
+                    <RowDefinition Height="116"/>
                     <RowDefinition Height="8"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <!-- Share from PC (Drag & Drop + Paste Text) -->
+                <!-- Shared from PC -->
                 <Border Grid.Row="0" CornerRadius="{x:Static theme:PanelMetrics.Card}" BorderThickness="1"
                         Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}" Padding="10,8">
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                <Button Style="{StaticResource SmallBtn}" Click="OnPickFiles" ToolTip="Chọn tệp từ máy tính để chia sẻ">
+                                <Button x:Name="PickFilesBtn" Style="{StaticResource SmallBtn}" Click="OnPickFiles">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" FontSize="10.5" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Chọn tệp" Margin="4,0,0,0"/>
+                                        <TextBlock x:Name="PickFilesText" Margin="4,0,0,0"/>
                                     </StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource SmallBtn}" Click="OnPasteText" ToolTip="Dán nhanh văn bản từ Clipboard sang điện thoại">
+                                <Button x:Name="PasteTextBtn" Style="{StaticResource SmallBtn}" Click="OnPasteText">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE77F;" Style="{StaticResource Glyph}" FontSize="10.5" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Dán chữ" Margin="4,0,0,0"/>
+                                        <TextBlock x:Name="PasteTextBtnText" Margin="4,0,0,0"/>
                                     </StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource SmallBtn}" Content="Xóa" Click="OnClearShared"
-                                        Visibility="{Binding HasSharedContent, Converter={StaticResource BoolToVis}}"
-                                        ToolTip="Xóa danh sách đang chia sẻ"/>
+                                <Button x:Name="ClearSharedBtn" Style="{StaticResource SmallBtn}" Click="OnClearShared"
+                                        Visibility="{Binding HasSharedContent, Converter={StaticResource BoolToVis}}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Chia sẻ từ PC" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding SelectionText}" Style="{StaticResource Muted}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="SharedTitleText" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding SelectionText}" Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Typography.NumeralAlignment="Tabular" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </DockPanel>
 
@@ -272,15 +298,14 @@
                             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                           Visibility="{Binding HasSharedContent, Converter={StaticResource BoolToVis}}">
                                 <StackPanel>
-                                    <!-- Shared Text Snippets -->
                                     <ItemsControl ItemsSource="{Binding SharedTexts}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border CornerRadius="6" Padding="7,4" Margin="0,0,0,4" Background="{DynamicResource ControlBrush}">
+                                                <Border CornerRadius="6" Padding="7,4" Margin="0,0,0,3" Background="{DynamicResource ControlBrush}">
                                                     <DockPanel>
                                                         <Button DockPanel.Dock="Right" Style="{StaticResource TinyIconBtn}" Content="&#xE711;"
-                                                                Click="OnRemoveText" ToolTip="Gỡ đoạn văn bản này"/>
-                                                        <TextBlock DockPanel.Dock="Left" Text="&#xE8C8;" Style="{StaticResource Glyph}" FontSize="11.5"
+                                                                Click="OnRemoveText" ToolTip="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=DataContext.RemoveTextTip}"/>
+                                                        <TextBlock DockPanel.Dock="Left" Text="&#xE8C8;" Style="{StaticResource Glyph}" FontSize="11"
                                                                    Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                                         <TextBlock Text="{Binding Preview}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                                    ToolTip="{Binding Text}"/>
@@ -290,7 +315,6 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
-                                    <!-- Shared Files -->
                                     <ItemsControl ItemsSource="{Binding Choices}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -298,9 +322,9 @@
                                                         ToolTip="{Binding Item.Path}">
                                                     <DockPanel>
                                                         <Button DockPanel.Dock="Right" Style="{StaticResource TinyIconBtn}" Content="&#xE711;"
-                                                                Click="OnRemoveChoice" ToolTip="Gỡ tệp khỏi danh sách chia sẻ"/>
-                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Item.SizeText}" Style="{StaticResource Muted}" FontSize="10.5"
-                                                                   VerticalAlignment="Center" Margin="6,0,4,0"/>
+                                                                Click="OnRemoveChoice" ToolTip="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=DataContext.RemoveFileTip}"/>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Item.SizeText}" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                   Typography.NumeralAlignment="Tabular" FontSize="10.5" VerticalAlignment="Center" Margin="6,0,4,0"/>
                                                         <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsChecked}" IsEnabled="{Binding CanShare}"
                                                                   VerticalAlignment="Center" Margin="0,0,6,0" AutomationProperties.Name="{Binding Item.Name}"/>
                                                         <TextBlock Text="{Binding Item.Name}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -325,22 +349,21 @@
                                     </Style>
                                 </Grid.Style>
                                 <Rectangle RadiusX="8" RadiusY="8" StrokeThickness="1" StrokeDashArray="4 3" Stroke="{DynamicResource StrokeStrongBrush}" Fill="Transparent"/>
-                                <TextBlock VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" Style="{StaticResource Caption}" FontSize="11.5"
-                                           Text="Kéo thả tệp từ Explorer vào đây, hoặc bấm Chọn tệp / Dán chữ"/>
+                                <TextBlock x:Name="DropHintText" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.5" Margin="10,0"/>
                             </Grid>
                         </Grid>
                     </DockPanel>
                 </Border>
 
-                <!-- Transfers & Persistent History -->
+                <!-- Transfer History (slim rows, 3-4 visible at once) -->
                 <Border Grid.Row="2" CornerRadius="{x:Static theme:PanelMetrics.Card}" BorderThickness="1"
                         Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}" Padding="10,8">
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
-                            <Button DockPanel.Dock="Right" Style="{StaticResource SmallBtn}" Content="Xóa lịch sử" Click="OnClearHistory"
-                                    Visibility="{Binding HasHistory, Converter={StaticResource BoolToVis}}"
-                                    ToolTip="Xóa toàn bộ lịch sử truyền tệp"/>
-                            <TextBlock Text="Truyền tải &amp; Lịch sử" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                            <Button x:Name="ClearHistoryBtn" DockPanel.Dock="Right" Style="{StaticResource SmallBtn}" Click="OnClearHistory"
+                                    Visibility="{Binding HasHistory, Converter={StaticResource BoolToVis}}"/>
+                            <TextBlock x:Name="HistoryTitleText" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
                         </DockPanel>
 
                         <Grid>
@@ -350,7 +373,7 @@
                                     <ItemsControl ItemsSource="{Binding Transfers}" Visibility="{Binding HasTransfers, Converter={StaticResource BoolToVis}}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Grid Margin="0,0,2,6">
+                                                <Grid Margin="0,0,2,5">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="20"/>
                                                         <ColumnDefinition Width="*"/>
@@ -360,12 +383,14 @@
                                                         <RowDefinition Height="Auto"/>
                                                         <RowDefinition Height="Auto"/>
                                                     </Grid.RowDefinitions>
-                                                    <TextBlock Grid.RowSpan="2" Text="{Binding Glyph}" Style="{StaticResource Glyph}" FontSize="12.5" VerticalAlignment="Center"
+                                                    <TextBlock Grid.RowSpan="2" Text="{Binding Glyph}" Style="{StaticResource Glyph}" FontSize="12" VerticalAlignment="Center"
                                                                Foreground="{DynamicResource AccentBrush}"/>
                                                     <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                                     <Button x:Name="Show" Grid.Column="2" Grid.RowSpan="2" Style="{StaticResource TinyIconBtn}"
-                                                            Content="&#xE838;" ToolTip="Mở thư mục" Click="OnReveal" Visibility="Collapsed"/>
-                                                    <TextBlock x:Name="Detail" Grid.Row="1" Grid.Column="1" Text="{Binding Detail}" Style="{StaticResource Caption}" FontSize="10.5"/>
+                                                            Content="&#xE838;" ToolTip="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=DataContext.OpenFolderTip}"
+                                                            Click="OnReveal" Visibility="Collapsed"/>
+                                                    <TextBlock x:Name="Detail" Grid.Row="1" Grid.Column="1" Text="{Binding Detail}"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}" Typography.NumeralAlignment="Tabular" FontSize="10.5"/>
                                                     <ProgressBar x:Name="Bar" Grid.Row="1" Grid.Column="1" Value="{Binding Percent}" Maximum="100" Height="3"
                                                                  VerticalAlignment="Bottom" Margin="0,0,0,-3" IsTabStop="False"/>
                                                 </Grid>
@@ -380,27 +405,36 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
-                                    <!-- Persistent History (transfer_history.json) -->
+                                    <!-- Persistent History -->
                                     <ItemsControl ItemsSource="{Binding History}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border CornerRadius="6" Padding="7,4" Margin="0,0,0,4" Background="{DynamicResource ControlBrush}">
-                                                    <DockPanel>
-                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border CornerRadius="6" Padding="7,4" Margin="0,0,0,3" Background="{DynamicResource ControlBrush}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Glyph}" Style="{StaticResource Glyph}" FontSize="12"
+                                                                   Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Text="{Binding MetaText}" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                       Typography.NumeralAlignment="Tabular" FontSize="10" TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
                                                             <Button Style="{StaticResource TinyIconBtn}" Content="&#xE8E5;" Click="OnHistoryOpen"
-                                                                    ToolTip="Mở tệp" Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}"/>
+                                                                    ToolTip="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=DataContext.OpenFileTip}"
+                                                                    Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}"/>
                                                             <Button Style="{StaticResource TinyIconBtn}" Content="&#xE838;" Click="OnHistoryReveal"
-                                                                    ToolTip="Mở thư mục" Visibility="{Binding CanRevealFolder, Converter={StaticResource BoolToVis}}"/>
+                                                                    ToolTip="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=DataContext.OpenFolderTip}"
+                                                                    Visibility="{Binding CanRevealFolder, Converter={StaticResource BoolToVis}}"/>
                                                             <Button Style="{StaticResource TinyIconBtn}" Content="&#xE8C8;" Click="OnHistoryCopy"
-                                                                    ToolTip="Sao chép đường dẫn / nội dung" Visibility="{Binding CanCopy, Converter={StaticResource BoolToVis}}"/>
+                                                                    ToolTip="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=DataContext.CopyItemTip}"
+                                                                    Visibility="{Binding CanCopy, Converter={StaticResource BoolToVis}}"/>
                                                         </StackPanel>
-                                                        <TextBlock DockPanel.Dock="Left" Text="{Binding Glyph}" Style="{StaticResource Glyph}" FontSize="12.5"
-                                                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                        <StackPanel VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Name}" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
-                                                            <TextBlock Text="{Binding MetaText}" Style="{StaticResource Muted}" FontSize="10" TextTrimming="CharacterEllipsis"/>
-                                                        </StackPanel>
-                                                    </DockPanel>
+                                                    </Grid>
                                                 </Border>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -409,8 +443,7 @@
                             </ScrollViewer>
 
                             <!-- Empty state -->
-                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="11.5"
-                                       Text="Chưa có tệp nào được gửi hoặc nhận.">
+                            <TextBlock x:Name="EmptyHistoryText" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="11.5">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
                                         <Setter Property="Visibility" Value="Collapsed"/>
@@ -438,7 +471,7 @@
                        StrokeThickness="1.5" StrokeDashArray="4 3" Stroke="{DynamicResource AccentBrush}" Fill="{DynamicResource AccentSoftBrush}"/>
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <TextBlock Text="&#xE898;" Style="{StaticResource Glyph}" FontSize="26" HorizontalAlignment="Center" Foreground="{DynamicResource AccentBrush}"/>
-                <TextBlock Text="Thả tệp để chia sẻ sang điện thoại ngay" Style="{StaticResource Title}" Margin="0,8,0,0" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="DropOverlayText" Style="{StaticResource Title}" Margin="0,8,0,0" HorizontalAlignment="Center"/>
             </StackPanel>
         </Grid>
     </Grid>

@@ -72,6 +72,7 @@ public sealed partial class AiWindowItem : ObservableObject
     [ObservableProperty] private string _fullLabel = "";
     [ObservableProperty] private double _usedPercent;
     [ObservableProperty] private string _usedText = "";
+    [ObservableProperty] private string _usedWithLabelText = "";
     [ObservableProperty] private string _leftText = "";
     [ObservableProperty] private string _resetText = "";
     [ObservableProperty] private string _resetTip = "";
@@ -82,8 +83,11 @@ public sealed partial class AiWindowItem : ObservableObject
         FullLabel = string.IsNullOrWhiteSpace(fullLabel) ? w.Label : fullLabel;
         _detailLabel = string.IsNullOrWhiteSpace(fullLabel) || fullLabel == w.Label ? null : fullLabel;
         UsedPercent = w.UsedPercent;
-        UsedText = $"{(int)Math.Round(w.UsedPercent)}%";
-        LeftText = $"{(int)Math.Round(100 - w.UsedPercent)}% left";
+        var used = (int)Math.Round(w.UsedPercent);
+        var left = (int)Math.Round(100 - w.UsedPercent);
+        UsedText = $"{used}%";
+        UsedWithLabelText = $"{used}% {Loc.T("ai.used")}";
+        LeftText = Loc.F("ai.left", left);
         _resetsAt = w.ResetsAt;
         RefreshReset();
     }
@@ -91,6 +95,11 @@ public sealed partial class AiWindowItem : ObservableObject
     /// <summary>Recomputes the relative reset text (cheap; called on refresh and when the panel opens).</summary>
     public void RefreshReset()
     {
+        var used = (int)Math.Round(UsedPercent);
+        var leftPct = (int)Math.Round(100 - UsedPercent);
+        UsedText = $"{used}%";
+        UsedWithLabelText = $"{used}% {Loc.T("ai.used")}";
+        LeftText = Loc.F("ai.left", leftPct);
         if (_resetsAt is not { } at)
         {
             ResetText = "";
@@ -98,8 +107,8 @@ public sealed partial class AiWindowItem : ObservableObject
             return;
         }
         var left = at - DateTime.Now;
-        ResetText = left <= TimeSpan.Zero ? "Reset, refresh for a new reading" : "Resets " + AiFormat.In(left);
-        var when = "Resets " + AiFormat.When(at);
+        ResetText = left <= TimeSpan.Zero ? Loc.T("ai.resets_now") : Loc.F("ai.resets_in", AiFormat.In(left));
+        var when = Loc.F("ai.resets_in", AiFormat.When(at));
         ResetTip = _detailLabel is { Length: > 0 } d ? $"{d}\n{when}" : when;
     }
 }
@@ -167,7 +176,8 @@ public sealed partial class AiProviderItem : ObservableObject
             }
             Plan = r.Plan ?? "";
             Reason = "";
-            UpdatedText = "Updated " + AiFormat.When(r.AsOf);
+            _asOf = r.AsOf;
+            UpdatedText = Loc.F("ai.updated_at", AiFormat.When(r.AsOf));
             _banked = r.Banked;
             Status = UsageStatus.Ok;
         }
@@ -176,6 +186,7 @@ public sealed partial class AiProviderItem : ObservableObject
             Windows.Clear();
             Plan = "";
             Reason = r.Reason ?? "No data";
+            _asOf = null;
             UpdatedText = "";
             _banked = null;
             Status = UsageStatus.Unavailable;
@@ -183,9 +194,13 @@ public sealed partial class AiProviderItem : ObservableObject
         RefreshCard();
     }
 
+    DateTime? _asOf;
+
     public void RefreshTexts()
     {
         foreach (var w in Windows) w.RefreshReset();
+        if (Status == UsageStatus.Ok && _asOf is { } at)
+            UpdatedText = Loc.F("ai.updated_at", AiFormat.When(at));
         RefreshCard();
     }
 
@@ -202,7 +217,7 @@ public sealed partial class AiProviderItem : ObservableObject
         }
         else
         {
-            HeadlineText = Status == UsageStatus.Pending ? "Checking" : "Unavailable";
+            HeadlineText = Status == UsageStatus.Pending ? Loc.T("ai.checking") : Loc.T("ai.unavailable");
             HeadlinePercent = 0;
             SubText = Status == UsageStatus.Pending ? "" : Reason;
         }
@@ -211,10 +226,10 @@ public sealed partial class AiProviderItem : ObservableObject
     void RefreshBanked()
     {
         if (_banked is not { Count: > 0 } b) { BankedText = ""; BankedTip = ""; return; }
-        var text = b.Count == 1 ? "1 banked reset" : $"{b.Count} banked resets";
-        if (b.ExpiresAt is { } at && at > DateTime.Now) text += "  ·  expires " + AiFormat.In(at - DateTime.Now);
+        var text = b.Count == 1 ? Loc.T("ai.banked_one") : Loc.F("ai.banked_many", b.Count);
+        if (b.ExpiresAt is { } at && at > DateTime.Now) text += "  ·  " + Loc.F("ai.expires_in", AiFormat.In(at - DateTime.Now));
         BankedText = text;
-        var when = b.ExpiresAt is { } e ? "Expires " + e.ToString("d MMM HH:mm", UiCulture.Value) : "Does not expire";
+        var when = b.ExpiresAt is { } e ? Loc.F("ai.expires_at", e.ToString("d MMM HH:mm", UiCulture.Value)) : Loc.T("ai.expires_never");
         BankedTip = b.Label is { Length: > 0 } l ? l + "\n" + when : when;
     }
 }
@@ -224,8 +239,8 @@ static class AiFormat
     public static string When(DateTime t) => t.Date == DateTime.Today ? t.ToString("HH:mm", UiCulture.Value) : t.ToString("ddd HH:mm", UiCulture.Value);
 
     public static string In(TimeSpan d) =>
-        d.TotalMinutes < 1 ? "in under a minute"
-        : d.TotalHours < 1 ? $"in {(int)d.TotalMinutes}m"
-        : d.TotalDays < 1 ? $"in {(int)d.TotalHours}h {d.Minutes}m"
-        : $"in {(int)d.TotalDays}d {d.Hours}h";
+        d.TotalMinutes < 1 ? Loc.T("ai.in_lt_min")
+        : d.TotalHours < 1 ? Loc.F("ai.in_m", (int)d.TotalMinutes)
+        : d.TotalDays < 1 ? Loc.F("ai.in_hm", (int)d.TotalHours, d.Minutes)
+        : Loc.F("ai.in_dh", (int)d.TotalDays, d.Hours);
 }

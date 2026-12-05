@@ -93,7 +93,19 @@ public sealed record OfficeToolDescriptor(
     bool IsWorkspace,
     bool SupportsMultipleFiles,
     string[] AcceptedExtensions,
-    string FileDialogFilter);
+    string FileDialogFilter)
+{
+    public string LocalizedTitle => MyIsland.Core.Loc.T($"office.tool.{Id}.title");
+    public string LocalizedSubtitle => MyIsland.Core.Loc.T($"office.tool.{Id}.sub");
+    public string LocalizedGroupLabel => Group switch
+    {
+        OfficeGroup.Convert => MyIsland.Core.Loc.T("office.filter.convert"),
+        OfficeGroup.Pdf => MyIsland.Core.Loc.T("office.filter.pdf"),
+        OfficeGroup.Image => MyIsland.Core.Loc.T("office.filter.image"),
+        OfficeGroup.WordExcel => MyIsland.Core.Loc.T("office.filter.word_excel"),
+        _ => MyIsland.Core.Loc.T("office.filter.all"),
+    };
+}
 
 public static class OfficeToolRegistry
 {

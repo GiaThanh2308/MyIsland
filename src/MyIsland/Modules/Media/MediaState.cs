@@ -16,7 +16,7 @@ public sealed partial class MediaState : ObservableObject
     [ObservableProperty] bool _hasSession;
     /// <summary>HasSession, playing and a title: what the glance strip and the game bar show. Kept in sync by the partials below.</summary>
     [ObservableProperty] bool _isNowPlaying;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText), nameof(PillTitleText), nameof(GlanceBarText))] string _title = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText), nameof(PillTitleText), nameof(GlanceBarText), nameof(ShowCompactTitle), nameof(ShowPillTitle))] string _title = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NowPlayingText), nameof(ShowPillArtist), nameof(GlanceBarText))] string _artist = "";
     [ObservableProperty] ImageSource? _artwork;
     [ObservableProperty] Brush? _albumAccentBrush;
@@ -44,15 +44,19 @@ public sealed partial class MediaState : ObservableObject
     [ObservableProperty] string _elapsedText = "0:00";
     [ObservableProperty] string _durationText = "0:00";
 
-    // Lyrics state (UI thread only).
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillArtist))]
+    // Pill & lyrics display state (UI thread only).
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowCompactTitle), nameof(ShowPillTitle))]
+    bool _showTitleInPill = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPillArtist))]
+    bool _showArtistInPill = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillTitle), nameof(ShowPillArtist))]
     bool _showLyricsInPill = true;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowGlanceBar), nameof(GlanceBarText))]
     LyricsBarMode _lyricsBarMode = LyricsBarMode.OnlyWhenLyricsFound;
     [ObservableProperty] bool _hasLyrics;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSyncedLyricLine), nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillArtist), nameof(ShowCompactLyrics), nameof(ShowLyricsFallback), nameof(ShowGlanceBar), nameof(GlanceBarText))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSyncedLyricLine), nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillTitle), nameof(ShowPillArtist), nameof(ShowCompactLyrics), nameof(ShowLyricsFallback), nameof(ShowGlanceBar), nameof(GlanceBarText))]
     bool _hasSyncedLyrics;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSyncedLyricLine), nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillArtist), nameof(ShowCompactLyrics), nameof(ShowGlanceBar), nameof(GlanceBarText))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSyncedLyricLine), nameof(ShowPillLyrics), nameof(PillTitleText), nameof(ShowPillTitle), nameof(ShowPillArtist), nameof(ShowCompactLyrics), nameof(ShowGlanceBar), nameof(GlanceBarText))]
     string _currentLyricLine = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNextLyricLine))]
     string _nextLyricLine = "";
@@ -78,6 +82,8 @@ public sealed partial class MediaState : ObservableObject
         OnPropertyChanged(nameof(HasSyncedLyricLine));
         OnPropertyChanged(nameof(ShowPillLyrics));
         OnPropertyChanged(nameof(PillTitleText));
+        OnPropertyChanged(nameof(ShowCompactTitle));
+        OnPropertyChanged(nameof(ShowPillTitle));
         OnPropertyChanged(nameof(ShowPillArtist));
         OnPropertyChanged(nameof(ShowCompactLyrics));
         OnPropertyChanged(nameof(ShowGlanceBar));
@@ -88,7 +94,9 @@ public sealed partial class MediaState : ObservableObject
     public bool HasSyncedLyricLine => HasSession && IsPlaying && HasSyncedLyrics && CurrentLyricLine.Length > 0;
     public bool HasNextLyricLine => NextLyricLine.Length > 0;
     public bool ShowPillLyrics => ShowLyricsInPill && HasSyncedLyricLine;
-    public bool ShowPillArtist => !ShowPillLyrics && Artist.Length > 0;
+    public bool ShowCompactTitle => ShowTitleInPill && Title.Length > 0;
+    public bool ShowPillTitle => ShowPillLyrics || (ShowTitleInPill && Title.Length > 0);
+    public bool ShowPillArtist => ShowArtistInPill && !ShowPillLyrics && Artist.Length > 0;
     public string PillTitleText => ShowPillLyrics ? CurrentLyricLine : Title;
     public bool ShowGlanceBar => LyricsBarMode switch
     {

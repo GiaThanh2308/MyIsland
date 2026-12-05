@@ -1,6 +1,9 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using MyIsland.Core;
+using MyIsland.Theme;
 
 namespace MyIsland.Modules.Clipboard;
 
@@ -15,6 +18,30 @@ public partial class ClipboardTab : UserControl
         _state = state;
         InitializeComponent();
         DataContext = state;
+        UiKit.Localize(this, ApplyLocalization);
+    }
+
+    void ApplyLocalization()
+    {
+        SearchHint.Text = Loc.T("clipboard.search_hint");
+        AutomationProperties.SetName(SearchBox, Loc.T("clipboard.search_name"));
+        PlainToggleBtn.ToolTip = Loc.T("clipboard.plain_toggle_tip");
+        AutomationProperties.SetName(PlainToggleBtn, Loc.T("clipboard.plain_toggle_name"));
+        ClearBtn.Content = Loc.T("clipboard.clear_btn");
+        ClearBtn.ToolTip = Loc.T("clipboard.clear_tip");
+        AutomationProperties.SetName(ClearBtn, Loc.T("clipboard.clear_tip"));
+
+        FilterAllBtn.Content = Loc.T("clipboard.filter.all");
+        FilterTextBtn.Content = Loc.T("clipboard.filter.text");
+        FilterImagesBtn.Content = Loc.T("clipboard.filter.images");
+        FilterPathsBtn.Content = Loc.T("clipboard.filter.paths");
+
+        UnavailableTitle.Text = Loc.T("clipboard.unavail_title");
+        UnavailableDesc.Text = Loc.T("clipboard.unavail_desc");
+
+        foreach (var entry in _state.Entries)
+            entry.RefreshLocalizedProperties();
+        _state.Recount();
     }
 
     static ClipEntry? Entry(object sender) => (sender as FrameworkElement)?.DataContext as ClipEntry;

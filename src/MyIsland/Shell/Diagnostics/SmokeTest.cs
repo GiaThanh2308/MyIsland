@@ -174,13 +174,14 @@ internal sealed partial class SmokeTest
         Log($"monitor {mon.Label(_h.Settings.MonitorIndex)}, scale {s:0.##}, {monW:0.#} x {mon.Bounds.Height / s:0.#} DIPs");
         Log($"window {winX:0.#},{winY:0.#} {winW:0.#} x {winH:0.#} DIPs; surface {surfX:0.#},{surfY:0.#} {surfW:0.#} x {surfH:0.#} DIPs; on that monitor: {onMonitor}");
         var problems = new List<string>();
+        var eff = W.EffectiveUiScale;
         if (!onMonitor) problems.Add("the window is not on the chosen monitor");
         if (Math.Abs(winY) > 1) problems.Add($"the window top is {winY:0.#} DIPs from the monitor top");
         if (Math.Abs(winX + winW / 2 - monW / 2) > 1) problems.Add($"the window is {winX + winW / 2 - monW / 2:0.#} DIPs off center");
-        if (Math.Abs(winW - NotchWindow.WinW) > 1 || Math.Abs(winH - NotchWindow.WinH) > 1) problems.Add($"the window is {winW:0} x {winH:0} DIPs, not {NotchWindow.WinW} x {NotchWindow.WinH}");
-        if (Math.Abs(surfY - W.SurfaceTopOffset) > 1) problems.Add($"the pill top is {surfY:0.#} DIPs below the monitor edge (expected {W.SurfaceTopOffset:0.#})");
+        if (Math.Abs(winW - W.ScaledWinW) > 1 || Math.Abs(winH - W.ScaledWinH) > 1) problems.Add($"the window is {winW:0} x {winH:0} DIPs, not {W.ScaledWinW} x {W.ScaledWinH}");
+        if (Math.Abs(surfY - W.SurfaceTopOffset * eff) > 1) problems.Add($"the pill top is {surfY:0.#} DIPs below the monitor edge (expected {W.SurfaceTopOffset * eff:0.#})");
         if (Math.Abs(surfX + surfW / 2 - monW / 2) > 1) problems.Add($"the pill is {surfX + surfW / 2 - monW / 2:0.#} DIPs off center");
-        if (Math.Abs(surfH - NotchWindow.PillH) > 1) problems.Add($"the pill is {surfH:0.#} DIPs tall, not {NotchWindow.PillH}");
+        if (Math.Abs(surfH - NotchWindow.PillH * eff) > 1) problems.Add($"the pill is {surfH:0.#} DIPs tall, not {NotchWindow.PillH * eff}");
         return problems.Count == 0 ? null : string.Join("; ", problems);
     }
 

@@ -61,13 +61,23 @@ var tests = new List<(string Name, Action Run)>
             }
         });
 
-        // 3. Album accent extraction + pre-baked frozen BackgroundBlur
+        // 3. Album accent extraction (HSV filter + no gray/mud) + pre-baked frozen BackgroundBlur + elevated opaque cards over PillAndPanel bg
         var px = new byte[16 * 16 * 4];
         for (int i = 0; i < px.Length; i += 4) { px[i] = 0xE0; px[i + 1] = 0x70; px[i + 2] = 0x20; px[i + 3] = 0xFF; }
         var bmp = System.Windows.Media.Imaging.BitmapSource.Create(16, 16, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, px, 16 * 4);
         bmp.Freeze();
         var albumAccent = MyIsland.Theme.ThemeManager.ExtractAlbumAccent(bmp);
-        Require(albumAccent is not null);
+        Require(albumAccent is { } ac && Math.Max(ac.R, Math.Max(ac.G, ac.B)) > 0);
+        var acMax = Math.Max(albumAccent!.Value.R, Math.Max(albumAccent.Value.G, albumAccent.Value.B));
+        var acMin = Math.Min(albumAccent.Value.R, Math.Min(albumAccent.Value.G, albumAccent.Value.B));
+        Require(acMax > 0 && (double)(acMax - acMin) / acMax >= 0.48);
+
+        // Monochrome / gray / muddy beige artwork must return null so user's chosen accent is preserved
+        var grayPx = new byte[16 * 16 * 4];
+        for (int i = 0; i < grayPx.Length; i += 4) { grayPx[i] = 0x8A; grayPx[i + 1] = 0x90; grayPx[i + 2] = 0x96; grayPx[i + 3] = 0xFF; }
+        var grayBmp = System.Windows.Media.Imaging.BitmapSource.Create(16, 16, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, grayPx, 16 * 4);
+        grayBmp.Freeze();
+        Require(MyIsland.Theme.ThemeManager.ExtractAlbumAccent(grayBmp) is null);
 
         var tmpImg = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"myisland_p7_{Guid.NewGuid():N}.png");
         try
@@ -78,8 +88,25 @@ var tests = new List<(string Name, Action Run)>
                 enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
                 enc.Save(fs);
             }
+            var bakedZero = MyIsland.Theme.BackgroundBlur.BakeAsync(tmpImg, 0).GetAwaiter().GetResult();
+            Require(bakedZero is not null && bakedZero.IsFrozen);
             var baked = MyIsland.Theme.BackgroundBlur.BakeAsync(tmpImg, 12).GetAwaiter().GetResult();
             Require(baked is not null && baked.IsFrozen);
+
+            WpfTestApp.Run(app =>
+            {
+                var bgGs = new GeneralSettings { BackgroundImagePath = tmpImg, BackgroundScope = BackgroundScope.PillAndPanel, Theme = ThemeChoice.Dark };
+                Require(bgGs.BackgroundBlur == 0);
+                MyIsland.Theme.ThemeManager.Apply(bgGs);
+                var cardBrush = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["CardBrush"];
+                var raisedBrush = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["SurfaceRaisedBrush"];
+                var ctrlBrush = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["ControlBrush"];
+                var pillSecBrush = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["PillSecondaryBrush"];
+                Require(cardBrush.Color.A >= 214);   // >= 84% alpha
+                Require(raisedBrush.Color.A >= 224); // >= 88% alpha
+                Require(ctrlBrush.Color.A >= 214);   // >= 84% alpha
+                Require(pillSecBrush.Color.A >= 204); // >= 80% alpha
+            });
         }
         finally { try { System.IO.File.Delete(tmpImg); } catch { } }
 
@@ -92,6 +119,72 @@ var tests = new List<(string Name, Action Run)>
         var mainHtml = MyIsland.Modules.FileTray.PhoneSharePage.MainHtml("#10B981");
         Require(mainHtml.Contains("#10B981") && mainHtml.Contains("100dvh") && mainHtml.Contains("tabular-nums"));
         Require(!mainHtml.Contains("https://") && !mainHtml.Contains("http://"));
+    }),
+    ("Dot 3B: 14 Office vector icons, MediaTab Lyrics layouts, Home 1-screen default & PillAndPanel card opacity >= 86%", () =>
+    {
+        WpfTestApp.Run(app =>
+        {
+            var tmpBg = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"myisland_3b_{Guid.NewGuid():N}.png");
+            try
+            {
+                var px = new byte[8 * 8 * 4];
+                for (int i = 0; i < px.Length; i += 4) { px[i] = 0xD0; px[i + 1] = 0x60; px[i + 2] = 0x30; px[i + 3] = 0xFF; }
+                var bmp = System.Windows.Media.Imaging.BitmapSource.Create(8, 8, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, px, 8 * 4);
+                using (var fs = System.IO.File.Create(tmpBg))
+                {
+                    var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                    enc.Save(fs);
+                }
+
+                foreach (var theme in new[] { ThemeChoice.Dark, ThemeChoice.Light })
+                {
+                    var gs = new GeneralSettings { BackgroundImagePath = tmpBg, BackgroundScope = BackgroundScope.PillAndPanel, Theme = theme };
+                    MyIsland.Theme.ThemeManager.Apply(gs);
+                    var cardBrush = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["CardBrush"];
+                    Require(cardBrush.Color.A >= 220); // >= 86%
+
+                    // All 14 custom WPF vector icons render at exact requested dimensions
+                    foreach (var toolId in Enum.GetValues<MyIsland.Modules.Office.OfficeToolId>())
+                    {
+                        var icon = MyIsland.Modules.Office.OfficeIcons.Create(toolId, 36);
+                        icon.Measure(new Size(36, 36));
+                        icon.Arrange(new Rect(0, 0, 36, 36));
+                        icon.UpdateLayout();
+                        Require(Math.Abs(icon.ActualWidth - 36) < 0.1 && Math.Abs(icon.ActualHeight - 36) < 0.1);
+                    }
+                }
+
+                // MediaTab toggles cleanly between DefaultLayout and LyricsLayout
+                var ms = new MediaState(new MediaModule())
+                {
+                    HasSession = true,
+                    IsAvailable = true,
+                    IsReady = true,
+                    IsPlaying = true,
+                    HasSyncedLyrics = true,
+                    Title = "Song Title",
+                    Artist = "Artist",
+                };
+                var mediaTab = new MediaTab(ms, null!);
+                mediaTab.Measure(new Size(712, 380));
+                mediaTab.Arrange(new Rect(0, 0, 712, 380));
+                mediaTab.UpdateLayout();
+
+                var defLayout = (FrameworkElement)mediaTab.FindName("DefaultLayout")!;
+                var lyrLayout = (FrameworkElement)mediaTab.FindName("LyricsLayout")!;
+                Require(defLayout.Visibility == Visibility.Visible && lyrLayout.Visibility != Visibility.Visible);
+
+                ms.IsFullLyricsOpen = true;
+                mediaTab.UpdateLayout();
+                Require(lyrLayout.Visibility == Visibility.Visible && defLayout.Visibility != Visibility.Visible);
+
+                // HomeView compact 1-screen row height fits 2 rows inside TabHost height (392 DIPs)
+                Require(HomeView.RowHeight <= 176);
+                Require(HomeView.RowHeight * 2 + 12 + 6 <= 392);
+            }
+            finally { try { System.IO.File.Delete(tmpBg); } catch { } }
+        });
     }),
     ("Home sizes preserve defaults, reject unsupported choices and survive reload", () =>
     {
@@ -172,6 +265,9 @@ var tests = new List<(string Name, Action Run)>
         Require(ModuleList.TourGroups.Count(g => g.Ids.Contains("search")) == 1);
     }),
     ("IslandStyle default, setup code round-trip, and Dynamic Island 3-state transitions", IslandStyleAndDynamicIslandChecks),
+    ("Dot 3A: Loc EN/VI catalog, zero em-dash, and live culture switch", LocChecks),
+    ("Dot 3A: UiScale frame bounds & screen clamp across 0.85, 1.00, 1.20", UiScaleChecks),
+    ("Dot 3A: Default tab order places Agents right after Home, swapped with Search", TabOrderChecks),
 };
 var failures = 0;
 foreach (var (name, run) in tests)
@@ -206,6 +302,10 @@ static void IslandStyleAndDynamicIslandChecks()
 {
     var gs = new GeneralSettings();
     Require(gs.IslandStyle == IslandStyle.DynamicIsland);
+    Require(gs.BackgroundBlur == 0 && gs.BackgroundScope == BackgroundScope.PillAndPanel);
+    Require(NotchWindow.WinW - NotchWindow.PanelW >= 24);
+    Require(NotchWindow.WinH - (NotchWindow.DynamicIslandTopGap + NotchWindow.PanelH) >= 12);
+    Require(MyIsland.Theme.PanelMetrics.ContentWidth >= 712);
     var generalSec = new[] { SetupCode.ShellSections.Single(s => s.Id == "general") };
     Require(generalSec[0].Shared.Fields.Contains("IslandStyle"));
     var store = new SettingsStore { ReadOnly = true };
@@ -273,6 +373,187 @@ static void IslandStyleAndDynamicIslandChecks()
 
         w.SetOpen(true, animate: false);
         Require(w.Surface.CornerRadius == new CornerRadius(0, 0, NotchWindow.PanelR, NotchWindow.PanelR));
+
+        // GPU pill segment hides when GpuText is "n/a" and shows when real sample arrives
+        var st = new StatsState { GpuAvailable = true, GpuText = "n/a", Clock = "21:30" };
+        Require(!st.ShowGpu);
+        st.GpuText = "34%";
+        Require(st.ShowGpu);
+        st.GpuAvailable = false;
+        Require(!st.ShowGpu);
+
         w.Close();
+    });
+}
+
+static void LocChecks()
+{
+    var gs = new GeneralSettings();
+    Require(gs.Language == AppLanguage.English);
+    Require(Math.Abs(gs.UiScale - 1.0) < 0.0001);
+    Require(Loc.Keys.Count > 50);
+
+    try
+    {
+        foreach (var key in Loc.Keys)
+        {
+            var en = Loc.T(key, AppLanguage.English);
+            var vi = Loc.T(key, AppLanguage.Vietnamese);
+            Require(!string.IsNullOrWhiteSpace(en));
+            Require(!string.IsNullOrWhiteSpace(vi));
+            Require(!en.Contains('—'));
+            Require(!vi.Contains('—'));
+        }
+
+        Loc.SetLanguage(AppLanguage.Vietnamese);
+        Require(Loc.Current == AppLanguage.Vietnamese);
+        Require(UiCulture.Value.Name == "vi-VN");
+        Require(Loc.T("tray.settings") == "Cài đặt");
+        Require(Loc.T("settings.capture.key_region") == "Chụp vùng màn hình");
+        Require(Loc.T("quickpaste.title") == "Dán nhanh");
+        Require(Loc.T("tab.agents") == "Agents");
+        Require(Loc.T("tab.search") == "Tìm kiếm");
+        Require(Loc.F("glance.capture.items_count", 0) == "0 mục");
+
+        Loc.SetLanguage(AppLanguage.English);
+        Require(Loc.Current == AppLanguage.English);
+        Require(UiCulture.Value.Name == "en-US");
+        Require(Loc.T("tray.settings") == "Settings");
+        Require(Loc.T("settings.capture.key_region") == "Capture region");
+        Require(Loc.T("quickpaste.title") == "Quick Paste");
+        Require(Loc.F("glance.capture.items_count", 0) == "0 items");
+    }
+    finally
+    {
+        Loc.SetLanguage(AppLanguage.English);
+    }
+}
+
+static void UiScaleChecks()
+{
+    var generalSec = new[] { SetupCode.ShellSections.Single(s => s.Id == "general") };
+    Require(generalSec[0].Shared.Fields.Contains("Language"));
+    Require(generalSec[0].Shared.Fields.Contains("UiScale:0.85..1.20"));
+
+    Require(Math.Abs(NotchWindow.ClampUiScale(0.50) - 0.85) < 0.001);
+    Require(Math.Abs(NotchWindow.ClampUiScale(0.85) - 0.85) < 0.001);
+    Require(Math.Abs(NotchWindow.ClampUiScale(1.00) - 1.00) < 0.001);
+    Require(Math.Abs(NotchWindow.ClampUiScale(1.12) - 1.10) < 0.001);
+    Require(Math.Abs(NotchWindow.ClampUiScale(1.20) - 1.20) < 0.001);
+    Require(Math.Abs(NotchWindow.ClampUiScale(1.50) - 1.20) < 0.001);
+
+    foreach (var scale in new[] { 0.85, 1.00, 1.20 })
+    {
+        var std = NotchWindow.ComputeScaledFrame(scale, 1920, 1080);
+        Require(Math.Abs(std.EffectiveScale - scale) < 0.001);
+        Require(std.WindowWidthDip <= 1920 && std.WindowHeightDip <= 1080);
+        Require(std.SideMarginDip >= 12);
+        Require(std.BottomMarginDip >= 8);
+
+        var tight = NotchWindow.ComputeScaledFrame(scale, 1024, 600);
+        Require(tight.WindowWidthDip <= 1024 && tight.WindowHeightDip <= 600);
+        Require(tight.EffectiveScale <= scale + 0.001);
+    }
+
+    WpfTestApp.Run(app =>
+    {
+        var w = new NotchWindow();
+        try
+        {
+            w.InitPill(IslandStyle.DynamicIsland);
+            foreach (var scale in new[] { 0.85, 1.00, 1.20 })
+            {
+                w.SetUiScale(scale);
+                Require(w.EffectiveUiScale >= NotchWindow.MinUiScale - 0.001 && w.EffectiveUiScale <= scale + 0.001);
+                Require(Math.Abs(w.RootScale.ScaleX - w.EffectiveUiScale) < 0.001);
+                Require(Math.Abs(w.RootScale.ScaleY - w.EffectiveUiScale) < 0.001);
+                Require(w.ScaledWinW > 0 && w.ScaledWinH > 0);
+
+                // Verify all 3 states remain consistent under scale
+                w.SetOpen(false, animate: false);
+                w.SetHoverExpanded(false, animate: false);
+                Require(w.IsCompactDynamicIsland);
+
+                w.SetHoverExpanded(true, animate: false);
+                Require(w.IsHoverExpanded);
+
+                w.SetOpen(true, animate: false);
+                Require(w.PanelLayer.Visibility == Visibility.Visible);
+                Require(w.Surface.Width == NotchWindow.PanelW && w.Surface.Height == NotchWindow.PanelH);
+            }
+        }
+        finally
+        {
+            w.Close();
+        }
+    });
+}
+
+static void TabOrderChecks()
+{
+    WpfTestApp.Run(app =>
+    {
+        var w = new NotchWindow { Offscreen = true };
+        w.InitHandle();
+        var hotkeys = new HotkeyService(w.Source);
+        var fg = new ForegroundWatcher();
+        try
+        {
+            var store = new SettingsStore { ReadOnly = true };
+            var gs = store.Get<GeneralSettings>("general");
+            var bus = new EventBus(app.Dispatcher);
+            var cards = new Registry<CardDescriptor>();
+            var tabs = new Registry<TabDescriptor>();
+            var sections = new Registry<SettingsSectionDescriptor>();
+            var segments = new Registry<SegmentDescriptor>();
+            var shortcuts = new Shortcuts(hotkeys, store);
+            var sounds = new Sounds(store);
+            var layout = new CardLayout(cards, gs);
+            var shell = new ShellController(w, gs, store, shortcuts, fg, layout, tabs, sections, segments);
+
+            tabs.Register(new TabDescriptor("home", Loc.TabTitle("home", "Home"), MyIsland.Theme.Glyphs.Home, 0, () => new System.Windows.Controls.Border()));
+            var ctx = new ModuleContext
+            {
+                Bus = bus,
+                Settings = store,
+                Hotkeys = hotkeys,
+                Shortcuts = shortcuts,
+                Sounds = sounds,
+                Shell = shell,
+                Dispatcher = app.Dispatcher,
+                Cards = cards,
+                Tabs = tabs,
+                SettingsSections = sections,
+                Segments = segments,
+                Search = new Registry<SearchSource>(),
+                Consumers = new MyIsland.Core.Consumers.ConsumerRegistry(),
+                Diagnostic = true,
+            };
+
+            new MyIsland.Modules.Agents.AgentsModule().Initialize(ctx);
+            new MediaModule().Initialize(ctx);
+            new MyIsland.Modules.Search.SearchModule().Initialize(ctx);
+
+            var ids = tabs.Items.Select(t => t.Id).ToList();
+            var homeIdx = ids.IndexOf("home");
+            var agentsIdx = ids.IndexOf("agents");
+            var mediaIdx = ids.IndexOf("media");
+            var searchIdx = ids.IndexOf("search");
+            Require(homeIdx == 0);
+            Require(agentsIdx == 1);
+            Require(mediaIdx > agentsIdx);
+            Require(searchIdx > mediaIdx);
+
+            var agentsTab = tabs.Find("agents");
+            var searchTab = tabs.Find("search");
+            Require(agentsTab is not null && searchTab is not null);
+            Require(agentsTab!.Order < searchTab!.Order);
+            Require(agentsTab.Order == 5 && searchTab.Order == 35);
+        }
+        finally
+        {
+            fg.Dispose();
+            w.Close();
+        }
     });
 }

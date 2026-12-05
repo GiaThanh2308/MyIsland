@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Modules.Notifications;
@@ -18,30 +19,30 @@ internal static class NotificationsSettingsSection
         var cfg = m.Config;
         cfg.EnsureDefaultChatApps();
 
-        var page = UiKit.Page("Notifications");
-        page.Children.Add(UiKit.SettingsIntro("Choose when notifications can interrupt you. History and replies stay available when alerts are muted."));
+        var page = UiKit.Page(Loc.T("settings.notifications.title"));
+        page.Children.Add(UiKit.SettingsIntro(Loc.T("settings.notifications.intro")));
 
         // ----- chat message popups -----
         var chatRows = new List<FrameworkElement>
         {
-            UiKit.SettingsRow("Pop-up tin nhắn chat", "Hiển thị thẻ pop-up trên thanh Glance khi có tin nhắn từ các ứng dụng chat Windows.",
+            UiKit.SettingsRow(Loc.T("settings.notifications.chat_enable"), Loc.T("settings.notifications.chat_enable_hint"),
                 UiKit.Toggle(cfg.ChatPopupEnabled, on => { cfg.ChatPopupEnabled = on; m.SaveSettings(); })),
-            UiKit.SettingsRow("Chế độ riêng tư", "Ẩn nội dung tin nhắn trên pop-up, thay bằng \"Có tin nhắn mới\".",
+            UiKit.SettingsRow(Loc.T("settings.notifications.chat_privacy"), Loc.T("settings.notifications.chat_privacy_hint"),
                 UiKit.Toggle(cfg.ChatPrivacyMode, on => { cfg.ChatPrivacyMode = on; m.SaveSettings(); })),
-            UiKit.SettingsRow("Ẩn biểu ngữ thông báo gốc của Windows khi có tin nhắn", "Tự động làm ẩn biểu ngữ toast của Windows 10 trong 5 giây khi MyIsland bắt được tin nhắn (thông báo hệ thống khác vẫn giữ nguyên).",
+            UiKit.SettingsRow(Loc.T("settings.notifications.suppress_win"), Loc.T("settings.notifications.suppress_win_hint"),
                 UiKit.Toggle(cfg.SuppressWindowsChatBanner, on => { cfg.SuppressWindowsChatBanner = on; m.SaveSettings(); })),
-            UiKit.SettingsRow("Ẩn pop-up gốc của Zalo PC", "Tự động ẩn khung thông báo góc màn hình của Zalo PC khi MyIsland hiển thị pop-up tin nhắn.",
+            UiKit.SettingsRow(Loc.T("settings.notifications.suppress_zalo"), Loc.T("settings.notifications.suppress_zalo_hint"),
                 UiKit.Toggle(cfg.SuppressZaloNativePopup, on => { cfg.SuppressZaloNativePopup = on; m.SaveSettings(); })),
-            UiKit.SettingsRow("Hiển thị mọi thông báo Windows (bỏ lọc app)", "Bật để kiểm chứng luồng đọc wpndatabase.db với bất kỳ thông báo hệ thống nào.",
+            UiKit.SettingsRow(Loc.T("settings.notifications.show_all"), Loc.T("settings.notifications.show_all_hint"),
                 UiKit.Toggle(cfg.ShowAllWindowsNotifications, on => { cfg.ShowAllWindowsNotifications = on; m.SaveSettings(); })),
-            UiKit.SettingsRow("Thời gian tự ẩn pop-up", "Pop-up tự thu về thanh Glance sau khoảng thời gian này (tạm dừng khi rê chuột lên đảo).",
-                Choice(ChatPopupSeconds, cfg.ChatPopupSeconds, s => $"{s} giây", v => { cfg.ChatPopupSeconds = v; m.SaveSettings(); })),
+            UiKit.SettingsRow(Loc.T("settings.notifications.chat_sec"), Loc.T("settings.notifications.chat_sec_hint"),
+                Choice(ChatPopupSeconds, cfg.ChatPopupSeconds, s => Loc.F("settings.agents.seconds_n", s), v => { cfg.ChatPopupSeconds = v; m.SaveSettings(); })),
         };
-        var chatTest = new Button { Content = "Gửi tin nhắn thử nghiệm", Padding = new Thickness(14, 6, 14, 6) };
-        AutomationProperties.SetName(chatTest, "Gửi tin nhắn thử nghiệm");
+        var chatTest = new Button { Content = Loc.T("settings.notifications.chat_test_btn"), Padding = new Thickness(12, 6, 12, 6) };
+        AutomationProperties.SetName(chatTest, Loc.T("settings.notifications.chat_test_btn"));
         chatTest.Click += (_, _) => m.SendChatTest();
-        chatRows.Add(UiKit.SettingsRow("Kiểm thử pop-up", "Hiển thị mẫu thẻ pop-up tin nhắn ngay trên thanh Glance/Notch.", chatTest));
-        page.Children.Add(UiKit.SettingsGroup(chatRows, "Pop-up tin nhắn Chat"));
+        chatRows.Add(UiKit.SettingsRow(Loc.T("settings.notifications.chat_test"), Loc.T("settings.notifications.chat_test_hint"), chatTest));
+        page.Children.Add(UiKit.SettingsGroup(chatRows, Loc.T("settings.notifications.group_chat")));
 
         // ----- allowed chat apps -----
         var chatAppsHost = new StackPanel();
@@ -53,7 +54,7 @@ internal static class NotificationsSettingsSection
             {
                 var r = rule;
                 var toggle = UiKit.Toggle(r.Enabled, on => { r.Enabled = on; m.SaveSettings(); });
-                AutomationProperties.SetName(toggle, $"Enable {r.DisplayName}");
+                AutomationProperties.SetName(toggle, r.DisplayName);
                 if (r.IsDefault)
                 {
                     rows.Add(UiKit.SettingsRow(r.DisplayName, null, toggle));
@@ -64,7 +65,7 @@ internal static class NotificationsSettingsSection
                     {
                         Style = (Style)Application.Current.FindResource("IconButton"),
                         Content = NotifyIcons.Dismiss,
-                        ToolTip = $"Remove {r.DisplayName}",
+                        ToolTip = $"{Loc.T("settings.gamemode.remove")} {r.DisplayName}",
                         Margin = new Thickness(8, 0, 0, 0),
                     };
                     remove.Click += (_, _) =>
@@ -76,14 +77,14 @@ internal static class NotificationsSettingsSection
                     var right = new StackPanel { Orientation = Orientation.Horizontal };
                     right.Children.Add(toggle);
                     right.Children.Add(remove);
-                    rows.Add(UiKit.SettingsRow(r.DisplayName, "Custom chat app", right));
+                    rows.Add(UiKit.SettingsRow(r.DisplayName, Loc.T("settings.notifications.custom_app"), right));
                 }
             }
 
             var addBox = new TextBox { Width = 170, MaxLength = 40 };
-            AutomationProperties.SetName(addBox, "Custom chat app name");
-            var addBtn = new Button { Content = "Add app", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
-            AutomationProperties.SetName(addBtn, "Add chat app");
+            AutomationProperties.SetName(addBox, Loc.T("settings.notifications.custom_app"));
+            var addBtn = new Button { Content = Loc.T("settings.notifications.add_app_btn"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
+            AutomationProperties.SetName(addBtn, Loc.T("settings.notifications.add_app_btn"));
             void TryAdd()
             {
                 var name = addBox.Text.Trim();
@@ -111,49 +112,49 @@ internal static class NotificationsSettingsSection
             var addControls = new StackPanel { Orientation = Orientation.Horizontal };
             addControls.Children.Add(addBox);
             addControls.Children.Add(addBtn);
-            rows.Add(UiKit.SettingsRow("Thêm ứng dụng khác", "Nhập tên ứng dụng (ví dụ: Slack, Viber, Signal) để bật pop-up.", addControls));
+            rows.Add(UiKit.SettingsRow(Loc.T("settings.notifications.add_app_row"), Loc.T("settings.notifications.add_app_hint"), addControls));
 
-            chatAppsHost.Children.Add(UiKit.SettingsGroup(rows, "Ứng dụng chat được phép"));
+            chatAppsHost.Children.Add(UiKit.SettingsGroup(rows, Loc.T("settings.notifications.group_chat_apps")));
         }
         RebuildChatApps();
         page.Children.Add(chatAppsHost);
 
         // ----- general alerts -----
         var behavior = new List<FrameworkElement>();
-        behavior.Add(UiKit.SettingsRow("Mute notifications", "Until you unmute, including after a restart. Saved on this PC.", NotificationMuteViews.Button(m, st)));
+        behavior.Add(UiKit.SettingsRow(Loc.T("settings.notifications.mute"), Loc.T("settings.notifications.mute_hint"), NotificationMuteViews.Button(m, st)));
 
-        behavior.Add(UiKit.SettingsRow("Show a toast for", "How long an alert stays under the pill. A sender can set its own time.",
-            Choice(ToastSeconds, cfg.ToastSeconds, s => s == 0 ? "Off" : $"{s} seconds", v => { cfg.ToastSeconds = v; m.SaveSettings(); })));
-        behavior.Add(UiKit.SettingsRow("Play a sound", "Choose the sound in Settings, Sounds.",
+        behavior.Add(UiKit.SettingsRow(Loc.T("settings.notifications.toast_for"), Loc.T("settings.notifications.toast_for_hint"),
+            Choice(ToastSeconds, cfg.ToastSeconds, s => s == 0 ? Loc.T("settings.notifications.off") : Loc.F("settings.agents.seconds_n", s), v => { cfg.ToastSeconds = v; m.SaveSettings(); })));
+        behavior.Add(UiKit.SettingsRow(Loc.T("settings.notifications.play_sound"), Loc.T("settings.notifications.play_sound_hint"),
             UiKit.Toggle(cfg.Sound, on => { cfg.Sound = on; m.SaveSettings(); })));
-        behavior.Add(UiKit.SettingsRow("Open the panel on errors", "Open Notifications automatically. Never while a game is running.",
+        behavior.Add(UiKit.SettingsRow(Loc.T("settings.notifications.open_error"), Loc.T("settings.notifications.open_error_hint"),
             UiKit.Toggle(cfg.OpenOnError, on => { cfg.OpenOnError = on; m.SaveSettings(); })));
-        behavior.Add(UiKit.SettingsRow("Quiet during calls", "While the microphone is in use, only questions awaiting a reply can show a toast. The panel stays closed.",
+        behavior.Add(UiKit.SettingsRow(Loc.T("settings.notifications.quiet_calls"), Loc.T("settings.notifications.quiet_calls_hint"),
             UiKit.Toggle(cfg.QuietDuringCalls, on => { cfg.QuietDuringCalls = on; m.SaveSettings(); m.ApplyQuiet(); })));
-        var alerts = UiKit.SettingsGroup(behavior, "Alerts");
+        var alerts = UiKit.SettingsGroup(behavior, Loc.T("settings.notifications.group_alerts"));
         var quietStatus = UiKit.BindVisible(Status(st, nameof(NotificationsState.QuietStatus)), st, nameof(NotificationsState.IsQuiet));
         quietStatus.Margin = new Thickness(4, 8, 4, 0);
         alerts.Children.Add(quietStatus);
         page.Children.Add(alerts);
 
         var history = new List<FrameworkElement>();
-        history.Add(UiKit.SettingsRow("Keep history for", "Keep up to 500 notifications. Older entries are removed.",
-            Choice(RetentionDays, cfg.RetentionDays, d => d == 1 ? "1 day" : $"{d} days", v => { cfg.RetentionDays = v; m.SaveSettings(); })));
-        var test = new Button { Content = "Send test", Padding = new Thickness(14, 6, 14, 6) };
+        history.Add(UiKit.SettingsRow(Loc.T("settings.notifications.keep_for"), Loc.T("settings.notifications.keep_for_hint"),
+            Choice(RetentionDays, cfg.RetentionDays, d => d == 1 ? Loc.T("settings.notifications.one_day") : Loc.F("settings.notifications.n_days", d), v => { cfg.RetentionDays = v; m.SaveSettings(); })));
+        var test = new Button { Content = Loc.T("settings.notifications.send_test"), Padding = new Thickness(12, 6, 12, 6) };
         test.Click += (_, _) => m.SendTest();
-        history.Add(UiKit.SettingsRow("Try it", "Send a sample notification using your current alert settings.", test));
-        page.Children.Add(UiKit.SettingsGroup(history, "History and testing"));
+        history.Add(UiKit.SettingsRow(Loc.T("settings.notifications.try_it"), Loc.T("settings.notifications.try_it_hint"), test));
+        page.Children.Add(UiKit.SettingsGroup(history, Loc.T("settings.notifications.group_history")));
 
         // ----- senders -----
         var cli = new StackPanel { Margin = new Thickness(16, 12, 16, 12) };
-        cli.Children.Add(Note("Run MyIsland.exe notify \"Title\" \"Text\" from a script. Use MyIsland.exe notify --help for options. Apps can also send JSON to the current-user named pipe."));
+        cli.Children.Add(Note(Loc.T("settings.notifications.cli_note")));
         var pipeStatus = Status(st, nameof(NotificationsState.PipeStatus));
         pipeStatus.Margin = new Thickness(0, 8, 0, 0);
         cli.Children.Add(pipeStatus);
-        page.Children.Add(UiKit.SettingsGroup([cli], "Command line and pipe"));
+        page.Children.Add(UiKit.SettingsGroup([cli], Loc.T("settings.notifications.group_cli")));
 
         var http = new List<FrameworkElement>();
-        http.Add(UiKit.SettingsRow("Accept HTTP requests", "On this computer only. Requires the token below; web pages are refused.",
+        http.Add(UiKit.SettingsRow(Loc.T("settings.notifications.http_enable"), Loc.T("settings.notifications.http_enable_hint"),
             UiKit.Toggle(cfg.HttpEnabled, on => { cfg.HttpEnabled = on; m.ApplyHttp(); })));
         var port = new TextBox { Text = cfg.HttpPort.ToString(), Width = 80, MaxLength = 5 };
         void ApplyPort()
@@ -164,21 +165,21 @@ internal static class NotificationsSettingsSection
         }
         port.LostFocus += (_, _) => ApplyPort();
         port.KeyDown += (_, e) => { if (e.Key == Key.Enter) ApplyPort(); };
-        http.Add(UiKit.SettingsRow("Port", "1024 to 65535. Press Enter to apply.", port));
+        http.Add(UiKit.SettingsRow(Loc.T("settings.notifications.port"), Loc.T("settings.notifications.port_hint"), port));
 
         var shown = new TextBlock { Style = (Style)Application.Current.FindResource("Muted"), FontFamily = new System.Windows.Media.FontFamily("Cascadia Mono, Consolas"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-        void ShowToken() => shown.Text = m.Token.Length > 6 ? m.Token[..6] + "..." : "not ready";
+        void ShowToken() => shown.Text = m.Token.Length > 6 ? m.Token[..6] + "..." : Loc.T("settings.notifications.not_ready");
         ShowToken();
-        var copy = new Button { Content = "Copy", Padding = new Thickness(14, 6, 14, 6) };
+        var copy = new Button { Content = Loc.T("settings.notifications.copy"), Padding = new Thickness(12, 6, 12, 6) };
         copy.Click += (_, _) => { if (m.Token.Length > 0) System.Windows.Clipboard.SetText(m.Token); };
-        var renew = new Button { Content = "New token", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(8, 0, 0, 0), ToolTip = "Replaces the token: senders using the old one are refused" };
+        var renew = new Button { Content = Loc.T("settings.notifications.new_token"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0), ToolTip = Loc.T("settings.notifications.new_token_tip") };
         renew.Click += (_, _) => { m.RenewToken(); ShowToken(); };
         var tokenRow = new StackPanel { Orientation = Orientation.Horizontal };
         tokenRow.Children.Add(shown);
         tokenRow.Children.Add(copy);
         tokenRow.Children.Add(renew);
-        http.Add(UiKit.SettingsRow("Token", "Authorization: Bearer <token>. Stored in Windows Credential Manager.", tokenRow));
-        var local = UiKit.SettingsGroup(http, "Local HTTP");
+        http.Add(UiKit.SettingsRow(Loc.T("settings.notifications.token"), Loc.T("settings.notifications.token_hint"), tokenRow));
+        var local = UiKit.SettingsGroup(http, Loc.T("settings.notifications.group_http"));
         var httpStatus = Status(st, nameof(NotificationsState.HttpStatus));
         httpStatus.Margin = new Thickness(4, 8, 4, 0);
         local.Children.Add(httpStatus);
@@ -187,7 +188,7 @@ internal static class NotificationsSettingsSection
         // ----- per-app mute -----
         var appRows = new List<FrameworkElement>();
         var apps = st.Items.Select(n => n.App).Concat(cfg.MutedApps).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a => a, StringComparer.OrdinalIgnoreCase).ToList();
-        if (apps.Count == 0) appRows.Add(new Border { Padding = new Thickness(16, 12, 16, 12), Child = Note("Apps appear here after their first notification.") });
+        if (apps.Count == 0) appRows.Add(new Border { Padding = new Thickness(16, 12, 16, 12), Child = Note(Loc.T("settings.notifications.apps_empty")) });
         foreach (var app in apps)
             appRows.Add(UiKit.SettingsRow(app, null, UiKit.Toggle(!cfg.MutedApps.Contains(app, StringComparer.OrdinalIgnoreCase), on =>
             {
@@ -195,7 +196,7 @@ internal static class NotificationsSettingsSection
                 if (!on) cfg.MutedApps.Add(app);
                 m.SaveSettings();
             })));
-        page.Children.Add(UiKit.SettingsGroup(appRows, "Apps", "Turn an app off to silence its alerts and unread count. Its notifications still go into history."));
+        page.Children.Add(UiKit.SettingsGroup(appRows, Loc.T("settings.notifications.group_apps"), Loc.T("settings.notifications.apps_footer")));
         return page;
     }
 

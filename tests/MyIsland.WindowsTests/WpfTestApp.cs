@@ -18,7 +18,7 @@ internal static class WpfTestApp
             try { body(_app!); }
             catch (Exception ex) { failure = ex; }
         });
-        if (failure is not null) throw failure;
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     static void EnsureStarted()

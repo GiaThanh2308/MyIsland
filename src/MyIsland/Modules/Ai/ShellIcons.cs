@@ -87,38 +87,38 @@ internal static class ShellIcons
             {
                 if (target.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (LoadDirectImage(target) is { } png) return png;
+                    if (LoadDirectImage(target) is { } png) return TrimTransparentPadding(png);
                 }
                 else if (target.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (LoadLargestIcoFrame(target) is { } ico) return ico;
+                    if (LoadLargestIcoFrame(target) is { } ico) return TrimTransparentPadding(ico);
                 }
             }
 
             // 2. Shell Image List SHIL_JUMBO (256x256)
             var sysIndex = GetSystemIconIndex(target);
             if (sysIndex >= 0 && LoadFromImageList(sysIndex, SHIL_JUMBO) is { } jumbo && !IsCornerPaddedSmallIcon(jumbo))
-                return jumbo;
+                return TrimTransparentPadding(jumbo);
 
             // 3. IShellItemImageFactory at 256x256 (crisp AppX/Store tile & modern exe/lnk icons)
             if (LoadFromShellItemFactory(target, 256) is { } shell256 && !IsCornerPaddedSmallIcon(shell256))
-                return shell256;
+                return TrimTransparentPadding(shell256);
 
             // 4. Direct PE icon extraction at 256 / 128 / 64 for .exe/.dll/.ico
             if (File.Exists(target) && (target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || target.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)))
             {
                 foreach (var sz in new[] { 256, 128, 64 })
                 {
-                    if (ExtractLargestPeIcon(target, sz) is { } pe) return pe;
+                    if (ExtractLargestPeIcon(target, sz) is { } pe) return TrimTransparentPadding(pe);
                 }
             }
 
             // 5. Fallback: SHIL_EXTRALARGE (48x48)
             if (sysIndex >= 0 && LoadFromImageList(sysIndex, SHIL_EXTRALARGE) is { } extraLarge)
-                return extraLarge;
+                return TrimTransparentPadding(extraLarge);
 
             // 6. Final fallback: IShellItemImageFactory at 64x64
-            return LoadFromShellItemFactory(target, 64);
+            return LoadFromShellItemFactory(target, 64) is { } s64 ? TrimTransparentPadding(s64) : null;
         }
         catch (Exception ex)
         {
@@ -265,6 +265,51 @@ internal static class ShellIcons
             return true;
         }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// Trims uniform transparent outer borders so icons of different sources share consistent visual scale inside 48x48 rounded tiles.
+    /// </summary>
+    static BitmapSource TrimTransparentPadding(BitmapSource src)
+    {
+        try
+        {
+            if (src.PixelWidth < 24 || src.PixelHeight < 24 || src.Format.BitsPerPixel != 32) return src;
+            int w = src.PixelWidth, h = src.PixelHeight, stride = w * 4;
+            var pixels = new byte[stride * h];
+            src.CopyPixels(pixels, stride, 0);
+
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < w; x++)
+                {
+                    if (pixels[row + x * 4 + 3] > 12)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (maxX <= minX || maxY <= minY) return src;
+            int cw = maxX - minX + 1, ch = maxY - minY + 1;
+            if (cw >= w * 0.90 && ch >= h * 0.90) return src;
+            int side = Math.Max(cw, ch);
+            int pad = Math.Max(1, side / 18);
+            int box = Math.Min(Math.Max(w, h), side + pad * 2);
+            int cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+            int x0 = Math.Clamp(cx - box / 2, 0, Math.Max(0, w - box));
+            int y0 = Math.Clamp(cy - box / 2, 0, Math.Max(0, h - box));
+            int rw = Math.Min(box, w - x0), rh = Math.Min(box, h - y0);
+            if (rw <= 0 || rh <= 0) return src;
+            var cropped = new CroppedBitmap(src, new Int32Rect(x0, y0, rw, rh));
+            cropped.Freeze();
+            return cropped;
+        }
+        catch { return src; }
     }
 
     /// <summary>Runs <see cref="Load"/> on a short-lived STA thread.</summary>

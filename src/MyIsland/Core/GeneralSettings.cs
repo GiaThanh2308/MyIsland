@@ -23,12 +23,17 @@ public enum IslandStyle { DynamicIsland, Notch }
 /// <summary>What opens the panel from the pill: resting the pointer on it (with <see cref="GeneralSettings.HoverDwellMs"/>) or a click.</summary>
 public enum PanelOpenTrigger { Hover, Click }
 
+/// <summary>Display language for MyIsland UI.</summary>
+public enum AppLanguage { English, Vietnamese }
+
 /// <summary>Where a moved pill stays (spec/notch-position.md): one spot whatever app is in front, or a spot per app.</summary>
 public enum NotchPositionMode { Everywhere, PerApp }
 
 /// <summary>Shell settings (general.json). Live object: bind to it, mutate it; the shell persists changes automatically.</summary>
 public sealed partial class GeneralSettings : ObservableObject
 {
+    [ObservableProperty] AppLanguage _language = AppLanguage.English;
+    [ObservableProperty] double _uiScale = 1.0;
     /// <summary>Index into <c>Monitors.List()</c> (primary is always 0).</summary>
     [ObservableProperty] int _monitorIndex;
     [ObservableProperty] int _hoverDwellMs = 120;
@@ -46,7 +51,7 @@ public sealed partial class GeneralSettings : ObservableObject
     [ObservableProperty] bool _adaptiveAlbumAccent;
     [ObservableProperty] string _backgroundImagePath = "";
     [ObservableProperty] BackgroundScope _backgroundScope = BackgroundScope.PillAndPanel;
-    [ObservableProperty] int _backgroundBlur = 12;
+    [ObservableProperty] int _backgroundBlur = 0;
     [ObservableProperty] int _backgroundFocalX = 50;
     [ObservableProperty] int _backgroundFocalY = 50;
     [ObservableProperty] int _backgroundScrimOpacity = 55;

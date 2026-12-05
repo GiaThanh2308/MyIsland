@@ -1,9 +1,11 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using MyIsland.Core;
 using MyIsland.Shell;
+using MyIsland.Theme;
 
 namespace MyIsland.Modules.Media;
 
@@ -21,13 +23,34 @@ public partial class MediaTab : UserControl
         DataContext = m;
         InitializeComponent();
         MediaViews.WirePicker(Picker, m);
-        MediaViews.WireStates(m, Live, Empty, MediaViews.Nothing(false), MediaViews.Unavailable(false));
+        MediaViews.WirePicker(PickerLyrics, m);
+        MediaViews.WireStates(m, Live, Empty, () => MediaViews.Nothing(false), () => MediaViews.Unavailable(false));
         Seek.SeekRequested += f => m.Seek(f);
+        SeekLyrics.SeekRequested += f => m.Seek(f);
+
+        void ApplyLang()
+        {
+            LyricsToggle.Tag = Loc.T("media.lyrics");
+            LyricsToggle.ToolTip = Loc.T("media.toggle_lyrics_tip");
+            AutomationProperties.SetName(LyricsToggle, Loc.T("media.lyrics"));
+            LyricsHeaderLabel.Text = Loc.T("media.lyrics");
+            CloseLyricsBtn.ToolTip = Loc.T("media.close_lyrics_tip");
+            PausedTag.Text = "  " + Loc.T("media.paused");
+            PrevBtnDefault.ToolTip = PrevBtnLyrics.ToolTip = Loc.T("media.prev");
+            NextBtnDefault.ToolTip = NextBtnLyrics.ToolTip = Loc.T("media.next");
+            PlayBtnDefault.ToolTip = PlayBtnLyrics.ToolTip = Loc.T(m.IsPlaying ? "media.pause" : "media.play");
+            NoLyricsText.Text = string.IsNullOrWhiteSpace(m.LyricsStatusText) ? Loc.T("media.no_lyrics") : m.LyricsStatusText;
+        }
+        UiKit.Localize(this, ApplyLang);
 
         m.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(MediaState.CurrentLyricIndex) or nameof(MediaState.IsFullLyricsOpen))
                 ScrollToActive(animate: e.PropertyName == nameof(MediaState.CurrentLyricIndex));
+            else if (e.PropertyName == nameof(MediaState.IsPlaying))
+                PlayBtnDefault.ToolTip = PlayBtnLyrics.ToolTip = Loc.T(m.IsPlaying ? "media.pause" : "media.play");
+            else if (e.PropertyName == nameof(MediaState.LyricsStatusText))
+                NoLyricsText.Text = string.IsNullOrWhiteSpace(m.LyricsStatusText) ? Loc.T("media.no_lyrics") : m.LyricsStatusText;
         };
         IsVisibleChanged += (_, e) =>
         {
@@ -35,6 +58,8 @@ public partial class MediaTab : UserControl
             else StopSmoothScroll();
         };
     }
+
+    void OnCloseLyricsClick(object sender, RoutedEventArgs e) => _m.IsFullLyricsOpen = false;
 
     void OnLyricsWheel(object sender, MouseWheelEventArgs e)
     {

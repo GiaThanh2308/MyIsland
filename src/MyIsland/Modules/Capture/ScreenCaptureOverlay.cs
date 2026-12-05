@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Modules.Capture;
@@ -64,16 +65,17 @@ internal sealed class ScreenCaptureOverlay : Window
     readonly Border _selectionBorder = new() { BorderThickness = new Thickness(2), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly Border _sizeBadge = new()
     {
-        CornerRadius = new CornerRadius(6),
+        CornerRadius = new CornerRadius(8),
+        BorderThickness = new Thickness(1),
         Padding = new Thickness(8, 4, 8, 4),
         Visibility = Visibility.Collapsed,
         IsHitTestVisible = false,
     };
-    readonly TextBlock _sizeText = new() { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
+    readonly TextBlock _sizeText = new() { FontSize = 11.5, FontWeight = FontWeights.SemiBold };
     readonly Border _toolbarHost = new() { CornerRadius = new CornerRadius(12), Padding = new Thickness(8, 6, 8, 6), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed };
     readonly Dictionary<ResizeHandle, Border> _handles = new();
     readonly List<Border> _colorDots = new();
-    readonly Dictionary<AnnotationTool, Button> _toolButtons = new();
+    readonly Dictionary<AnnotationTool, Border> _toolFrames = new();
     Button? _undoButton;
 
     readonly AnnotationStack _stack = new();
@@ -105,12 +107,14 @@ internal sealed class ScreenCaptureOverlay : Window
         _stride = virtualBoundsPx.Width * 4;
         _windows = windows;
 
-        Title = "MyIsland Capture Overlay";
+        Title = Loc.T("capture.overlay.title");
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         Topmost = true;
         AllowsTransparency = false;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
         Background = Brushes.Black;
         Cursor = kind == OverlayKind.ScreenshotWindow ? Cursors.Hand : Cursors.Cross;
 
@@ -129,10 +133,13 @@ internal sealed class ScreenCaptureOverlay : Window
         }
 
         _selectionBorder.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
-        _sizeBadge.Background = new SolidColorBrush(Color.FromArgb(220, 18, 20, 26));
+        _sizeBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceRaisedBrush");
+        _sizeBadge.SetResourceReference(Border.BorderBrushProperty, "StrokeStrongBrush");
+        _sizeText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        System.Windows.Documents.Typography.SetNumeralAlignment(_sizeText, FontNumeralAlignment.Tabular);
         _sizeBadge.Child = _sizeText;
 
-        _toolbarHost.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+        _toolbarHost.SetResourceReference(Border.BackgroundProperty, "SurfaceRaisedBrush");
         _toolbarHost.SetResourceReference(Border.BorderBrushProperty, "StrokeStrongBrush");
         BuildToolbar();
 
@@ -220,12 +227,12 @@ internal sealed class ScreenCaptureOverlay : Window
                 Width = 9,
                 Height = 9,
                 CornerRadius = new CornerRadius(4.5),
-                Background = Brushes.White,
                 BorderThickness = new Thickness(1.5),
                 Cursor = cursor,
                 Visibility = Visibility.Collapsed,
                 Tag = handle,
             };
+            b.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             b.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
             b.MouseLeftButtonDown += (s, e) =>
             {
@@ -247,12 +254,12 @@ internal sealed class ScreenCaptureOverlay : Window
 
         if (_kind == OverlayKind.ScreenshotRegion)
         {
-            AddToolBtn(panel, AnnotationTool.Select, Glyphs.Edit, "Chọn / chỉnh vùng");
-            AddToolBtn(panel, AnnotationTool.Arrow, "↗", "Mũi tên", isGlyphFont: false);
-            AddToolBtn(panel, AnnotationTool.Rectangle, "□", "Khung chữ nhật", isGlyphFont: false);
-            AddToolBtn(panel, AnnotationTool.Freehand, "✎", "Bút vẽ tự do", isGlyphFont: false);
-            AddToolBtn(panel, AnnotationTool.Mosaic, "▦", "Làm mờ / Mosaic che thông tin", isGlyphFont: false);
-            AddToolBtn(panel, AnnotationTool.Text, "T", "Chèn chữ", isGlyphFont: false);
+            AddToolBtn(panel, AnnotationTool.Select, Glyphs.Edit, Loc.T("capture.overlay.select"));
+            AddToolBtn(panel, AnnotationTool.Arrow, "↗", Loc.T("capture.overlay.arrow"), isGlyphFont: false);
+            AddToolBtn(panel, AnnotationTool.Rectangle, "□", Loc.T("capture.overlay.rect"), isGlyphFont: false);
+            AddToolBtn(panel, AnnotationTool.Freehand, "✎", Loc.T("capture.overlay.pen"), isGlyphFont: false);
+            AddToolBtn(panel, AnnotationTool.Mosaic, "▦", Loc.T("capture.overlay.mosaic"), isGlyphFont: false);
+            AddToolBtn(panel, AnnotationTool.Text, "T", Loc.T("capture.overlay.text"), isGlyphFont: false);
 
             panel.Children.Add(MakeDivider());
 
@@ -268,7 +275,7 @@ internal sealed class ScreenCaptureOverlay : Window
                     Background = new SolidColorBrush(c),
                     BorderThickness = new Thickness(2),
                     Cursor = Cursors.Hand,
-                    ToolTip = "Chọn màu nét",
+                    ToolTip = Loc.T("capture.overlay.color"),
                     Tag = c,
                 };
                 dot.MouseLeftButtonDown += (_, e) =>
@@ -283,7 +290,7 @@ internal sealed class ScreenCaptureOverlay : Window
 
             panel.Children.Add(MakeDivider());
 
-            _undoButton = MakeActionIconButton(Glyphs.Undo, "Hoàn tác (Ctrl+Z)", () =>
+            _undoButton = MakeActionIconButton(Glyphs.Undo, Loc.T("capture.overlay.undo"), () =>
             {
                 if (_stack.Undo() is not null)
                 {
@@ -296,16 +303,16 @@ internal sealed class ScreenCaptureOverlay : Window
 
             panel.Children.Add(MakeDivider());
 
-            panel.Children.Add(MakeActionTextButton(Glyphs.Photo, "Ghim", "Ghim ảnh nổi lên màn hình", () => Complete(CaptureFinishAction.Pin)));
-            panel.Children.Add(MakeActionTextButton(Glyphs.Note, "Notes", "Gửi ảnh sang tab Notes", () => Complete(CaptureFinishAction.SendToNotes)));
-            panel.Children.Add(MakeActionTextButton(Glyphs.Save, "Lưu", "Lưu tệp PNG", () => Complete(CaptureFinishAction.Save)));
-            panel.Children.Add(MakeActionTextButton(Glyphs.Copy, "Sao chép", "Sao chép vào Clipboard (Enter)", () => Complete(CaptureFinishAction.Copy), accent: true));
-            panel.Children.Add(MakeActionIconButton(Glyphs.Close, "Hủy (Esc)", () => Complete(CaptureFinishAction.Cancel)));
+            panel.Children.Add(MakeActionTextButton(Glyphs.Photo, Loc.T("capture.overlay.pin"), Loc.T("capture.overlay.pin_tip"), () => Complete(CaptureFinishAction.Pin)));
+            panel.Children.Add(MakeActionTextButton(Glyphs.Note, Loc.T("capture.overlay.notes"), Loc.T("capture.overlay.notes_tip"), () => Complete(CaptureFinishAction.SendToNotes)));
+            panel.Children.Add(MakeActionTextButton(Glyphs.Save, Loc.T("capture.overlay.save"), Loc.T("capture.overlay.save_tip"), () => Complete(CaptureFinishAction.Save)));
+            panel.Children.Add(MakeActionTextButton(Glyphs.Copy, Loc.T("capture.overlay.copy"), Loc.T("capture.overlay.copy_tip"), () => Complete(CaptureFinishAction.Copy), accent: true));
+            panel.Children.Add(MakeActionIconButton(Glyphs.Close, Loc.T("capture.overlay.cancel"), () => Complete(CaptureFinishAction.Cancel)));
         }
         else if (_kind == OverlayKind.RecordRegion)
         {
-            panel.Children.Add(MakeActionTextButton(Glyphs.Video, "Bắt đầu quay", "Bắt đầu quay vùng chọn (Enter)", () => Complete(CaptureFinishAction.StartRecording), accent: true));
-            panel.Children.Add(MakeActionIconButton(Glyphs.Close, "Hủy (Esc)", () => Complete(CaptureFinishAction.Cancel)));
+            panel.Children.Add(MakeActionTextButton(Glyphs.Video, Loc.T("capture.overlay.start_rec"), Loc.T("capture.overlay.start_rec_tip"), () => Complete(CaptureFinishAction.StartRecording), accent: true));
+            panel.Children.Add(MakeActionIconButton(Glyphs.Close, Loc.T("capture.overlay.cancel"), () => Complete(CaptureFinishAction.Cancel)));
         }
 
         _toolbarHost.Child = panel;
@@ -319,7 +326,6 @@ internal sealed class ScreenCaptureOverlay : Window
             Width = 28,
             Height = 28,
             Padding = new Thickness(0),
-            Margin = new Thickness(2, 0, 2, 0),
             ToolTip = tip,
             Content = new TextBlock
             {
@@ -338,8 +344,15 @@ internal sealed class ScreenCaptureOverlay : Window
             _tool = tool;
             RefreshToolbarStates();
         };
-        _toolButtons[tool] = btn;
-        panel.Children.Add(btn);
+        var frame = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(2, 0, 2, 0),
+            Child = btn,
+        };
+        _toolFrames[tool] = frame;
+        panel.Children.Add(frame);
     }
 
     static Border MakeDivider()
@@ -386,18 +399,26 @@ internal sealed class ScreenCaptureOverlay : Window
 
     void RefreshToolbarStates()
     {
-        foreach (var (tool, btn) in _toolButtons)
+        foreach (var (tool, frame) in _toolFrames)
         {
             bool active = tool == _tool;
-            btn.BorderThickness = new Thickness(active ? 1.5 : 0);
-            if (active) btn.SetResourceReference(Button.BorderBrushProperty, "AccentBrush");
-            else btn.ClearValue(Button.BorderBrushProperty);
+            if (active)
+            {
+                frame.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+                frame.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+            }
+            else
+            {
+                frame.BorderBrush = Brushes.Transparent;
+                frame.Background = Brushes.Transparent;
+            }
         }
         foreach (var dot in _colorDots)
         {
             var c = (Color)dot.Tag;
             bool selected = c == _activeColor;
-            dot.BorderBrush = selected ? Brushes.White : Brushes.Transparent;
+            if (selected) dot.SetResourceReference(Border.BorderBrushProperty, "TextPrimaryBrush");
+            else dot.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
         }
         if (_undoButton is not null) _undoButton.IsEnabled = _stack.CanUndo;
         Cursor = _kind == OverlayKind.ScreenshotWindow
@@ -636,13 +657,13 @@ internal sealed class ScreenCaptureOverlay : Window
         {
             _hasSelection = false;
             _selectionPx = default;
-            _sizeText.Text = "Di chuột đến cửa sổ để chụp (Esc để hủy)";
+            _sizeText.Text = Loc.T("capture.overlay.hover_window");
         }
         else
         {
             _selectionPx = hit.Bounds.Intersect(_virtualPx);
             _hasSelection = !_selectionPx.IsEmpty;
-            var title = string.IsNullOrWhiteSpace(hit.Title) ? "Window" : hit.Title;
+            var title = string.IsNullOrWhiteSpace(hit.Title) ? Loc.T("capture.overlay.window_fallback") : hit.Title;
             if (title.Length > 34) title = title[..34].TrimEnd() + "…";
             _sizeText.Text = $"{title} · {_selectionPx.Width} × {_selectionPx.Height} px";
         }
@@ -664,12 +685,12 @@ internal sealed class ScreenCaptureOverlay : Window
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(_activeColor),
-            Background = new SolidColorBrush(Color.FromArgb(190, 20, 20, 24)),
             BorderBrush = new SolidColorBrush(_activeColor),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(6, 3, 6, 3),
             AcceptsReturn = false,
         };
+        tb.SetResourceReference(Control.BackgroundProperty, "SurfaceRaisedBrush");
         tb.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) { e.Handled = true; CommitInlineText(); }

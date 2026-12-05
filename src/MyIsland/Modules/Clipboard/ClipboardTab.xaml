@@ -5,20 +5,26 @@
     <!-- DataContext: ClipboardState. Click row to paste directly into the previous active window. -->
     <UserControl.Resources>
         <Style x:Key="RowBorder" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource ControlBrush}"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource StrokeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="10,6"/>
             <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="MinHeight" Value="48"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource ControlHoverBrush}"/></Trigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource CardHoverBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource StrokeStrongBrush}"/>
+                </Trigger>
             </Style.Triggers>
         </Style>
         <Style x:Key="PlainText" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="MaxHeight" Value="34"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
             <Setter Property="Visibility" Value="Collapsed"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsPlain}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
@@ -47,9 +53,10 @@
             </Style.Triggers>
         </Style>
         <Style x:Key="PinMark" TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-            <Setter Property="Margin" Value="0,7,6,0"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Visibility" Value="Collapsed"/>
             <Style.Triggers>
                 <MultiDataTrigger>
@@ -63,6 +70,7 @@
         </Style>
         <Style x:Key="Actions" TargetType="StackPanel">
             <Setter Property="Orientation" Value="Horizontal"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Visibility" Value="Hidden"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsMouseOver, ElementName=Row}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
@@ -70,18 +78,17 @@
         </Style>
         <Style x:Key="PinButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
             <Setter Property="Content" Value="&#xE718;"/>
-            <Setter Property="ToolTip" Value="Ghim"/>
+            <Setter Property="ToolTip" Value="{Binding PinToolTip}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding Pinned}" Value="True">
                     <Setter Property="Content" Value="&#xE77A;"/>
-                    <Setter Property="ToolTip" Value="Bỏ ghim"/>
                     <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
         <Style x:Key="CopyButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
             <Setter Property="Content" Value="&#xE8C8;"/>
-            <Setter Property="ToolTip" Value="Sao chép lại"/>
+            <Setter Property="ToolTip" Value="{Binding CopyToolTip}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding JustCopied}" Value="True">
                     <Setter Property="Content" Value="&#xE73E;"/>
@@ -91,7 +98,7 @@
         </Style>
         <Style x:Key="PastePlainButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
             <Setter Property="Content" Value="&#xE8D2;"/>
-            <Setter Property="ToolTip" Value="Dán văn bản thuần"/>
+            <Setter Property="ToolTip" Value="{Binding PastePlainToolTip}"/>
             <Setter Property="Visibility" Value="Visible"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsImage}" Value="True">
@@ -99,7 +106,6 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-
         <DataTemplate x:Key="EntryRow" DataType="{x:Type local:ClipEntry}">
             <Border x:Name="Row" Style="{StaticResource RowBorder}" MouseLeftButtonUp="OnRowClick" Loaded="OnRowLoaded">
                 <Grid>
@@ -108,25 +114,26 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Border Width="28" Height="28" CornerRadius="6" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Top">
-                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource Glyph}" FontSize="14" Foreground="{DynamicResource AccentBrush}"
+                    <Border Width="28" Height="28" CornerRadius="7" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource Glyph}" FontSize="13.5" Foreground="{DynamicResource AccentBrush}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Preview}" Style="{StaticResource PlainText}"/>
                         <TextBlock Text="{Binding Preview}" Style="{StaticResource CodeText}"/>
-                        <Border Style="{StaticResource ThumbBorder}">
-                            <Image Source="{Binding Thumb}" MaxHeight="52" MaxWidth="160" Stretch="Uniform"/>
+                        <Border Style="{StaticResource ThumbBorder}" Margin="0,0,0,2">
+                            <Image Source="{Binding Thumb}" MaxHeight="44" MaxWidth="148" Stretch="Uniform"/>
                         </Border>
-                        <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Muted}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Typography.NumeralAlignment="Tabular" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-                    <Grid Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Top">
+                    <Grid Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="&#xE718;" Style="{StaticResource PinMark}" HorizontalAlignment="Right"/>
                         <StackPanel Style="{StaticResource Actions}">
-                            <Button Style="{StaticResource PinButton}" Width="26" Height="26" Click="OnPin"/>
-                            <Button Style="{StaticResource PastePlainButton}" Width="26" Height="26" Click="OnPastePlain"/>
-                            <Button Style="{StaticResource CopyButton}" Width="26" Height="26" Click="OnCopy"/>
-                            <Button Style="{StaticResource IconButton}" Content="&#xE74D;" ToolTip="Xóa mục" Width="26" Height="26" Click="OnRemove"/>
+                            <Button Style="{StaticResource PinButton}" Width="24" Height="24" Click="OnPin"/>
+                            <Button Style="{StaticResource PastePlainButton}" Width="24" Height="24" Click="OnPastePlain"/>
+                            <Button Style="{StaticResource CopyButton}" Width="24" Height="24" Click="OnCopy"/>
+                            <Button Style="{StaticResource IconButton}" Content="&#xE74D;" ToolTip="{Binding RemoveToolTip}" Width="24" Height="24" Click="OnRemove"/>
                         </StackPanel>
                     </Grid>
                 </Grid>
@@ -134,27 +141,26 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Margin="19,2,19,0">
+    <Grid Margin="19,6,19,0">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Search + Plain text mode + Clear -->
-        <DockPanel Margin="0,0,0,6" Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVis}}">
-            <Button DockPanel.Dock="Right" Content="Xóa hết" Padding="10,4" FontSize="12"
-                    ToolTip="Xóa tất cả mục chưa ghim" AutomationProperties.Name="Xóa tất cả mục chưa ghim"
-                    IsEnabled="{Binding HasUnpinned}" Click="OnClear"/>
-            <ToggleButton DockPanel.Dock="Right" Style="{StaticResource IconToggle}" Width="28" Height="28" Margin="0,0,6,0"
-                          Content="&#xE8D2;" IsChecked="{Binding PlainTextMode, Mode=TwoWay}"
-                          ToolTip="Dán văn bản thuần khi bấm chọn" AutomationProperties.Name="Dán văn bản thuần"/>
-            <Grid Margin="0,0,8,0">
+        <!-- Single compact strip: Search + Filter chips + Count + Plain text toggle + Clear -->
+        <Grid Grid.Row="0" Margin="0,0,0,8" Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVis}}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <Grid Grid.Column="0" Margin="0,0,8,0">
                 <TextBox x:Name="SearchBox" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                         FontSize="12" Padding="26,4,8,4" MaxLength="120" AutomationProperties.Name="Tìm kiếm clipboard"/>
+                         FontSize="12" Padding="26,5,8,5" MaxLength="120"/>
                 <TextBlock Text="&#xE721;" Style="{StaticResource Glyph}" FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}"
                            Margin="9,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                <TextBlock x:Name="SearchHint" Text="Tìm nhanh trong clipboard..." FontSize="11.5"
+                <TextBlock x:Name="SearchHint" Text="Search clipboard..." FontSize="11.5"
                            Margin="28,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
@@ -168,25 +174,33 @@
                     </TextBlock.Style>
                 </TextBlock>
             </Grid>
-        </DockPanel>
 
-        <!-- Filter chips + Count -->
-        <DockPanel Grid.Row="1" Margin="0,0,0,6" Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVis}}">
-            <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,2,0"/>
-            <StackPanel Orientation="Horizontal" Margin="-2,0,0,0" HorizontalAlignment="Left">
-                <RadioButton Style="{StaticResource SegmentButton}" GroupName="clipfilter" Content="Tất cả" Tag="All" FontSize="11.5" Padding="10,4" IsChecked="True" Checked="OnFilter"/>
-                <RadioButton Style="{StaticResource SegmentButton}" GroupName="clipfilter" Content="Văn bản" Tag="Text" FontSize="11.5" Padding="10,4" Checked="OnFilter"/>
-                <RadioButton Style="{StaticResource SegmentButton}" GroupName="clipfilter" Content="Ảnh" Tag="Images" FontSize="11.5" Padding="10,4" Checked="OnFilter"/>
-                <RadioButton Style="{StaticResource SegmentButton}" GroupName="clipfilter" Content="Đường dẫn" Tag="Paths" FontSize="11.5" Padding="10,4" Checked="OnFilter"/>
+            <Border Grid.Column="1" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="2" VerticalAlignment="Center" Margin="0,0,8,0">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="FilterAllBtn" Style="{StaticResource SegmentButton}" GroupName="clipfilter" Tag="All" FontSize="11" Padding="9,3.5" IsChecked="True" Checked="OnFilter"/>
+                    <RadioButton x:Name="FilterTextBtn" Style="{StaticResource SegmentButton}" GroupName="clipfilter" Tag="Text" FontSize="11" Padding="9,3.5" Checked="OnFilter"/>
+                    <RadioButton x:Name="FilterImagesBtn" Style="{StaticResource SegmentButton}" GroupName="clipfilter" Tag="Images" FontSize="11" Padding="9,3.5" Checked="OnFilter"/>
+                    <RadioButton x:Name="FilterPathsBtn" Style="{StaticResource SegmentButton}" GroupName="clipfilter" Tag="Paths" FontSize="11" Padding="9,3.5" Checked="OnFilter"/>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{Binding CountText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"
+                           Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ToggleButton x:Name="PlainToggleBtn" Style="{StaticResource IconToggle}" Width="28" Height="28" Margin="0,0,6,0"
+                              Content="&#xE8D2;" IsChecked="{Binding PlainTextMode, Mode=TwoWay}"/>
+                <Button x:Name="ClearBtn" Padding="10,4" FontSize="11.5"
+                        IsEnabled="{Binding HasUnpinned}" Click="OnClear"/>
             </StackPanel>
-        </DockPanel>
+        </Grid>
 
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Visibility="{Binding ShowList, Converter={StaticResource BoolToVis}}">
-            <ItemsControl ItemsSource="{Binding View}" ItemTemplate="{StaticResource EntryRow}" Margin="0,0,0,12"/>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Visibility="{Binding ShowList, Converter={StaticResource BoolToVis}}">
+            <ItemsControl ItemsSource="{Binding View}" ItemTemplate="{StaticResource EntryRow}" Margin="0,0,0,10"/>
         </ScrollViewer>
 
         <!-- Empty state -->
-        <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,24"
+        <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,20"
                     Visibility="{Binding ShowEmpty, Converter={StaticResource BoolToVis}}">
             <TextBlock Text="&#xE8C8;" Style="{StaticResource Glyph}" FontSize="22" Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center"/>
             <TextBlock Text="{Binding EmptyTitle}" Style="{StaticResource Title}" Margin="0,8,0,0" HorizontalAlignment="Center"/>
@@ -194,11 +208,11 @@
         </StackPanel>
 
         <!-- Unavailable state -->
-        <StackPanel Grid.Row="0" Grid.RowSpan="3" VerticalAlignment="Center" HorizontalAlignment="Center"
+        <StackPanel Grid.Row="0" Grid.RowSpan="2" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Visibility="{Binding ShowUnavailable, Converter={StaticResource BoolToVis}}">
             <TextBlock Text="&#xE7BA;" Style="{StaticResource Glyph}" FontSize="22" Foreground="{DynamicResource WarningBrush}" HorizontalAlignment="Center"/>
-            <TextBlock Text="Không thể theo dõi Clipboard" Style="{StaticResource Title}" Margin="0,8,0,0" HorizontalAlignment="Center"/>
-            <TextBlock Text="Windows đã từ chối đăng ký lắng nghe Clipboard." Style="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="300" Margin="0,4,0,0"/>
+            <TextBlock x:Name="UnavailableTitle" Style="{StaticResource Title}" Margin="0,8,0,0" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="UnavailableDesc" Style="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="300" Margin="0,4,0,0"/>
         </StackPanel>
     </Grid>
 </UserControl>

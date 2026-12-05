@@ -49,7 +49,7 @@ public sealed partial class PomodoroModule : INotchModule, ICadenceAware
         _tick = new DispatcherTimer(DispatcherPriority.Background, ctx.Dispatcher);
         _tick.Tick += (_, _) => Refresh();
 
-        ctx.Cards.Register(new CardDescriptor(Id, "Timer", 26, Card));
+        ctx.Cards.Register(new CardDescriptor(Id, "Timer", 26, Card, DefaultVisible: false));
         _sound = ctx.Sounds.Add("timer.done", "Timer is up", "A timer reached zero.", "SystemExclamation", 30);
         ctx.Segments.Register(new SegmentDescriptor("timer.pill", SegmentSlot.PillRight, 7, () => Segment(gap: true)));
         ctx.Segments.Register(new SegmentDescriptor("timer.game", SegmentSlot.GameBar, 65, () => Segment(gap: false), "Timer", "Time left, only while a timer runs."));

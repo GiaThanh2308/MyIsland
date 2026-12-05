@@ -10,6 +10,7 @@ using MyIsland.Modules;
 using MyIsland.Modules.Media;
 using MyIsland.Modules.Notifications;
 using MyIsland.Shell;
+using MyIsland.Shell.Settings;
 using MyIsland.Theme;
 using MediaState = MyIsland.Modules.Media.MediaState;
 
@@ -22,12 +23,15 @@ internal static class LyricsAndChatChecks
         LyricsNormalizationAndPickBest();
         YouTubeCaptionsAndLrcConversion();
         LyricsBarModeBehavior();
+        MediaPillDisplaySettingsBehavior();
         ChatAppMatchingAndToastXml();
         InPlaceWpnUpdateAndBrowserDetection();
         StartupBadgeNoAccumulationAndTabReset();
         SelectiveNativeBannerSuppression();
         ZaloPopupUiaAndFiltering();
         IconsFriendlyNamesAndGlancePriority();
+        NotificationFormatterAndBrandIconChecks();
+        MorphAlertDisplayUiScaleAndCountdownChecks();
     }
 
     static void LrcParsingAndSync()
@@ -328,6 +332,208 @@ internal static class LyricsAndChatChecks
                 Require(cfg.LyricsBarMode == LyricsBarMode.OnlyWhenLyricsFound);
                 Require(mediaCombo.SelectedIndex == 0);
             }
+        });
+    }
+
+    static void MediaPillDisplaySettingsBehavior()
+    {
+        // Defaults, JSON round-trip, and SetupCode round-trip
+        var def = JsonSerializer.Deserialize<MediaSettings>("{}", SettingsStore.Json)!;
+        Require(def.ShowTitleInPill && def.ShowArtistInPill);
+
+        var mediaShared = ModuleList.All.Single(m => m.Id == "media").Shared;
+        Require(mediaShared is not null);
+        Require(mediaShared!.Fields.Contains("ShowTitleInPill"));
+        Require(mediaShared.Fields.Contains("ShowArtistInPill"));
+
+        var mediaSec = new[] { new SetupCode.Section("media", "Now playing", mediaShared) };
+        var exportStore = new SettingsStore { ReadOnly = true };
+        var exportCfg = exportStore.Get<MediaSettings>("media");
+        exportCfg.ShowTitleInPill = false;
+        exportCfg.ShowArtistInPill = false;
+        var code = SetupCode.Export(exportStore, mediaSec);
+        var plan = SetupCode.Read(code, new SettingsStore { ReadOnly = true }, mediaSec, out _);
+        Require(plan is not null && plan.Files.ContainsKey("media"));
+        var imported = JsonSerializer.Deserialize<MediaSettings>(plan!.Files["media"], SettingsStore.Json)!;
+        Require(!imported.ShowTitleInPill && !imported.ShowArtistInPill);
+
+        WpfTestApp.Run(app =>
+        {
+            var mediaState = new MediaState(new MediaModule())
+            {
+                HasSession = true,
+                IsPlaying = true,
+                Title = "A Very Long Track Title That Widens The Pill",
+                Artist = "M83",
+            };
+
+            var compact = (StackPanel)MediaSegments.Compact(mediaState, new GeneralSettings());
+            var vis = (Grid)compact.Children[0];
+            var compactTitle = (TextBlock)compact.Children[1];
+
+            var pill = (StackPanel)MediaSegments.Pill(mediaState);
+            var artworkTile = (Grid)pill.Children[0];
+            var pillTitle = (TextBlock)pill.Children[1];
+            var pillArtist = (TextBlock)pill.Children[2];
+
+            // Default: everything visible
+            Require(compact.Visibility == Visibility.Visible);
+            Require(vis.Visibility == Visibility.Visible);
+            Require(vis.Margin.Right == 8);
+            Require(compactTitle.Visibility == Visibility.Visible);
+            Require(artworkTile.Visibility == Visibility.Visible);
+            Require(pillTitle.Visibility == Visibility.Visible);
+            Require(pillArtist.Visibility == Visibility.Visible);
+            Require(pillArtist.Margin.Left == 6);
+
+            // Hide title in both Compact and HoverExpanded, keeping visualizer and artwork
+            mediaState.ShowTitleInPill = false;
+            Require(vis.Visibility == Visibility.Visible);
+            Require(vis.Margin.Right == 0);
+            Require(compactTitle.Visibility == Visibility.Collapsed);
+            Require(artworkTile.Visibility == Visibility.Visible);
+            Require(pillTitle.Visibility == Visibility.Collapsed);
+            Require(pillArtist.Visibility == Visibility.Visible);
+            Require(pillArtist.Margin.Left == 8);
+
+            // Hide artist in HoverExpanded
+            mediaState.ShowArtistInPill = false;
+            Require(artworkTile.Visibility == Visibility.Visible);
+            Require(pillTitle.Visibility == Visibility.Collapsed);
+            Require(pillArtist.Visibility == Visibility.Collapsed);
+
+            // Restore title only -> artist stays hidden
+            mediaState.ShowTitleInPill = true;
+            Require(vis.Visibility == Visibility.Visible);
+            Require(vis.Margin.Right == 8);
+            Require(compactTitle.Visibility == Visibility.Visible);
+            Require(pillTitle.Visibility == Visibility.Visible);
+            Require(pillArtist.Visibility == Visibility.Collapsed);
+
+            // Restore artist
+            mediaState.ShowArtistInPill = true;
+            Require(pillArtist.Visibility == Visibility.Visible);
+            Require(pillArtist.Margin.Left == 6);
+
+            // Settings UI toggles + instant NotchWindow width & clip update
+            var wasMotion = Motion.Enabled;
+            Motion.Refresh(userReduce: true);
+            var w = new NotchWindow { Offscreen = true };
+            try
+            {
+                w.CompactLeftHost.Children.Add(compact);
+                w.CompactFallbackLeft.Visibility = Visibility.Collapsed;
+                w.CompactRightHost.Children.Add(new TextBlock { Text = "21:30", Width = 40 });
+                w.PillStrip.Children.Add(pill);
+                w.InitPill(IslandStyle.DynamicIsland);
+                w.RootElement.Measure(new Size(NotchWindow.WinW, NotchWindow.WinH));
+                w.RootElement.Arrange(new Rect(0, 0, NotchWindow.WinW, NotchWindow.WinH));
+                w.RootElement.UpdateLayout();
+
+                static void Pump(System.Windows.Threading.Dispatcher d)
+                {
+                    var frame = new System.Windows.Threading.DispatcherFrame();
+                    d.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => frame.Continue = false);
+                    System.Windows.Threading.Dispatcher.PushFrame(frame);
+                }
+
+                var compactFullW = w.Surface.Width;
+                mediaState.ShowTitleInPill = false;
+                w.InvalidatePill(exact: true);
+                Pump(w.Dispatcher);
+                w.RootElement.UpdateLayout();
+                var compactHiddenW = w.Surface.Width;
+                Require(compactHiddenW < compactFullW);
+                Require(w.PillWidth == compactHiddenW);
+                var compactClip = (RectangleGeometry)w.BgHost.Clip;
+                Require(Math.Abs(compactClip.Rect.Width - (w.BgHost.ActualWidth > 0 ? w.BgHost.ActualWidth : compactHiddenW - 2)) < 1.5);
+
+                // HoverExpanded width shrinks when hiding title & artist
+                mediaState.ShowTitleInPill = true;
+                mediaState.ShowArtistInPill = true;
+                w.SetHoverExpanded(true, animate: false);
+                w.RootElement.UpdateLayout();
+                var expandedFullW = w.Surface.Width;
+
+                mediaState.ShowArtistInPill = false;
+                w.InvalidatePill(exact: true);
+                Pump(w.Dispatcher);
+                w.RootElement.UpdateLayout();
+                var expandedNoArtistW = w.Surface.Width;
+                Require(expandedNoArtistW < expandedFullW);
+
+                mediaState.ShowTitleInPill = false;
+                w.InvalidatePill(exact: true);
+                Pump(w.Dispatcher);
+                w.RootElement.UpdateLayout();
+                var expandedMinimalW = w.Surface.Width;
+                Require(expandedMinimalW < expandedNoArtistW);
+                Require(w.PillWidth == expandedMinimalW);
+                var expandedClip = (RectangleGeometry)w.BgHost.Clip;
+                Require(Math.Abs(expandedClip.Rect.Width - (w.BgHost.ActualWidth > 0 ? w.BgHost.ActualWidth : expandedMinimalW - 2)) < 1.5);
+            }
+            finally
+            {
+                w.Close();
+                Motion.Refresh(userReduce: !wasMotion);
+            }
+
+            // MediaSettingsSection contains both toggles with expected labels/automation ids and binds immediately
+            var store = new SettingsStore { ReadOnly = true };
+            store.Save("media", new MediaSettings());
+            store.Save("general", new GeneralSettings());
+            var cfg = store.Get<MediaSettings>("media");
+            var mod = new MediaModule();
+            var testShell = new TestNotificationsShell();
+            var ctx = new ModuleContext
+            {
+                Bus = new EventBus(app.Dispatcher),
+                Settings = store,
+                Hotkeys = null!,
+                Shortcuts = null!,
+                Sounds = null!,
+                Shell = testShell,
+                Dispatcher = app.Dispatcher,
+                Cards = new Registry<CardDescriptor>(),
+                Tabs = new Registry<TabDescriptor>(),
+                SettingsSections = new Registry<SettingsSectionDescriptor>(),
+                Segments = new Registry<SegmentDescriptor>(),
+                Search = new Registry<SearchSource>(),
+            };
+            mod.Initialize(ctx);
+            var page = (StackPanel)MediaSettingsSection.Create(mod, cfg);
+            var toggles = new List<System.Windows.Controls.CheckBox>();
+            void Collect(DependencyObject parent)
+            {
+                foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+                {
+                    if (child is System.Windows.Controls.CheckBox cb) toggles.Add(cb);
+                    Collect(child);
+                }
+            }
+            Collect(page);
+            var titleToggle = toggles.Single(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "media-show-title-in-pill");
+            var artistToggle = toggles.Single(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "media-show-artist-in-pill");
+            Require(System.Windows.Automation.AutomationProperties.GetName(titleToggle) == Loc.T("settings.media.show_title"));
+            Require(System.Windows.Automation.AutomationProperties.GetName(artistToggle) == Loc.T("settings.media.show_artist"));
+            Require(titleToggle.IsChecked == true && artistToggle.IsChecked == true);
+
+            var beforeCalls = testShell.ExactPillInvalidations;
+            titleToggle.IsChecked = false;
+            artistToggle.IsChecked = false;
+            Require(!cfg.ShowTitleInPill && !cfg.ShowArtistInPill);
+            Require(testShell.ExactPillInvalidations >= beforeCalls + 2);
+            var seg = (StackPanel)ctx.Segments.Find("media.compact")!.Factory();
+            Require(((TextBlock)seg.Children[1]).Visibility == Visibility.Collapsed);
+            Require(((Grid)seg.Children[0]).Visibility == Visibility.Visible);
+            var pillSeg = (StackPanel)ctx.Segments.Find("media.pill")!.Factory();
+            // While synced lyrics are active and ShowLyricsInPill is on, Pill shows the lyric line; turning off ShowLyricsInPill reveals the hidden-title state
+            Require(((Grid)pillSeg.Children[0]).Visibility == Visibility.Visible);
+            Require(((TextBlock)pillSeg.Children[1]).Visibility == Visibility.Visible);
+            Require(((TextBlock)pillSeg.Children[2]).Visibility == Visibility.Collapsed);
+            cfg.ShowLyricsInPill = false;
+            Require(((TextBlock)pillSeg.Children[1]).Visibility == Visibility.Collapsed);
+            Require(((TextBlock)pillSeg.Children[2]).Visibility == Visibility.Collapsed);
         });
     }
 
@@ -767,6 +973,8 @@ internal static class LyricsAndChatChecks
 
     sealed class TestNotificationsShell : IShell
     {
+        public int ExactPillInvalidations { get; private set; }
+        public void InvalidatePill(bool exact = false) { if (exact) ExactPillInvalidations++; }
         string _activeTab = "home";
         public nint Hwnd => 0;
         public void AddHwndHook(HwndSourceHook hook) { }
@@ -839,68 +1047,501 @@ internal static class LyricsAndChatChecks
             Require(snipIcon is not null);
         }
 
-        // Glance priority: ChatPopup temporarily replaces Media Glance while music is playing, then restores Media Glance (Dark & Light)
+        // Morph Alert temporarily hides Media Glance (LyricsBarMode) while active, then restores Media Glance (Dark & Light)
         WpfTestApp.Run(app =>
         {
             foreach (var theme in new[] { ThemeChoice.Dark, ThemeChoice.Light })
             {
                 app.Resources.MergedDictionaries[0] = new ResourceDictionary { Source = new Uri($"pack://application:,,,/MyIsland;component/Theme/Theme.{theme}.xaml") };
 
-                var mediaState = new MediaState(new MediaModule())
+                var w = new NotchWindow { Offscreen = true };
+                w.InitHandle();
+                var hotkeys = new HotkeyService(w.Source);
+                var fg = new ForegroundWatcher();
+                try
                 {
-                    HasSession = true,
-                    IsPlaying = true,
-                    Title = "Midnight City",
-                    Artist = "M83",
-                    HasSyncedLyrics = true,
-                    CurrentLyricLine = "The night city grows",
-                };
-                var mediaGlance = MediaSegments.Glance(mediaState);
+                    var store = new SettingsStore { ReadOnly = true };
+                    var gs = store.Get<GeneralSettings>("general");
+                    var cards = new Registry<CardDescriptor>();
+                    var tabs = new Registry<TabDescriptor>();
+                    var sections = new Registry<SettingsSectionDescriptor>();
+                    var segments = new Registry<SegmentDescriptor>();
+                    var shortcuts = new Shortcuts(hotkeys, store);
+                    var layout = new CardLayout(cards, gs);
 
-                var notifyState = new NotificationsState();
-                var chatGlance = NotificationSegments.Glance(notifyState);
+                    var mediaState = new MediaState(new MediaModule())
+                    {
+                        HasSession = true,
+                        IsPlaying = true,
+                        Title = "Midnight City",
+                        Artist = "M83",
+                        HasSyncedLyrics = true,
+                        CurrentLyricLine = "The night city grows",
+                    };
+                    segments.Register(new SegmentDescriptor("media.glance", SegmentSlot.Glance, 10, () => MediaSegments.Glance(mediaState)));
 
-                var prioDesc = DependencyPropertyDescriptor.FromProperty(GlanceSlot.PriorityProperty, typeof(FrameworkElement));
-                var prioChanges = 0;
-                prioDesc.AddValueChanged(chatGlance, (_, _) => prioChanges++);
+                    var shell = new ShellController(w, gs, store, shortcuts, fg, layout, tabs, sections, segments);
+                    shell.Start();
 
-                // 1. Music playing, no ChatPopup -> only Media Glance is visible
-                Require(mediaGlance.Visibility == Visibility.Visible);
-                Require(chatGlance.Visibility == Visibility.Collapsed);
-                Require(GlanceSlot.GetPriority(mediaGlance) == GlancePriority.Default);
+                    var vm = (ShellViewModel)w.DataContext;
 
-                // 2. ChatPopup arrives -> ChatPopup takes GlancePriority.ChatPopup (10) > Default (0), hiding Media Glance
-                notifyState.Toast = new Note
+                    // 1. Music playing, no Morph Alert -> Media Glance (LyricsBarMode) is visible
+                    Require(vm.ShowGlance);
+                    Require(!w.IsMorphAlertActive);
+
+                    // 2. Morph Alert arrives -> Media Glance hides temporarily while Surface morphs
+                    var notifyState = new NotificationsState
+                    {
+                        Toast = new Note
+                        {
+                            Id = "chat-1",
+                            App = "Zalo",
+                            Title = "Minh Anh",
+                            Body = "Đang họp chưa?",
+                            IsChatMessage = true,
+                            ChatAppId = "zalo",
+                            ChatAccentHex = "#0068FF",
+                            Priority = GlancePriority.ChatPopup,
+                        },
+                    };
+                    var morphView = NotificationSegments.MorphAlert(notifyState);
+                    Require(shell.SetMorphAlert(new MorphAlertRequest(morphView, "#0068FF", 5000, 5000)));
+                    Require(w.IsMorphAlertActive);
+                    Require(!vm.ShowGlance);
+
+                    // 3. Morph Alert dismisses -> Media Glance is restored immediately
+                    shell.SetMorphAlert(null);
+                    Require(!w.IsMorphAlertActive);
+                    Require(vm.ShowGlance);
+                }
+                finally
                 {
-                    Id = "chat-1",
-                    App = "Zalo",
-                    Title = "Minh Anh",
-                    Body = "Đang họp chưa?",
-                    IsChatMessage = true,
-                    ChatAppId = "zalo",
-                    ChatAccentHex = "#0068FF",
-                    Priority = GlancePriority.ChatPopup,
-                };
-                Require(chatGlance.Visibility == Visibility.Visible);
-                Require(GlanceSlot.GetPriority(chatGlance) == GlancePriority.ChatPopup);
-                Require(prioChanges >= 1);
-
-                var active = new[] { mediaGlance, chatGlance }.Where(e => e.Visibility == Visibility.Visible).ToList();
-                var maxPrio = active.Max(GlanceSlot.GetPriority);
-                var shown = active.Where(e => maxPrio == GlancePriority.Default || GlanceSlot.GetPriority(e) == maxPrio).ToList();
-                Require(shown.Count == 1 && ReferenceEquals(shown[0], chatGlance));
-
-                // 3. ChatPopup expires/dismisses -> Media Glance is restored
-                notifyState.Toast = null;
-                Require(chatGlance.Visibility == Visibility.Collapsed);
-                Require(GlanceSlot.GetPriority(chatGlance) == GlancePriority.Default);
-                active = new[] { mediaGlance, chatGlance }.Where(e => e.Visibility == Visibility.Visible).ToList();
-                maxPrio = active.Max(GlanceSlot.GetPriority);
-                shown = active.Where(e => maxPrio == GlancePriority.Default || GlanceSlot.GetPriority(e) == maxPrio).ToList();
-                Require(shown.Count == 1 && ReferenceEquals(shown[0], mediaGlance));
+                    fg.Dispose();
+                    w.Close();
+                }
             }
         });
     }
 
-    static void Require(bool ok) { if (!ok) throw new InvalidOperationException("assertion failed"); }
+    static void NotificationFormatterAndBrandIconChecks()
+    {
+        // 1. Messenger on Chrome/Edge: splits "<Sender>: <Message>" and never repeats "Messenger"
+        var msg = NotificationFormatter.Format("messenger", "Messenger", "Messenger", "cr7 đến thần đằng Cầu Lông: Bn tôi đâu r");
+        Require(msg.Brand == NotificationBrand.Messenger);
+        Require(msg.DisplayApp == "Messenger");
+        Require(msg.DisplayTitle == "cr7 đến thần đằng Cầu Lông");
+        Require(msg.DisplayBody == "Bn tôi đâu r");
+        Require(msg.HasDisplayBody);
+
+        var fbMsg = NotificationFormatter.Format("Chrome", "Google Chrome", "Facebook Messenger", "Minh Anh: Tối nay họp nhé");
+        Require(fbMsg.Brand == NotificationBrand.Messenger);
+        Require(fbMsg.DisplayApp == "Messenger");
+        Require(fbMsg.DisplayTitle == "Minh Anh");
+        Require(fbMsg.DisplayBody == "Tối nay họp nhé");
+
+        // Generic Messenger alert without colon never repeats "Messenger" as both title and app label
+        var msgGeneric = NotificationFormatter.Format("messenger", "Messenger", "Messenger", "Bạn có 2 tin nhắn mới");
+        Require(msgGeneric.Brand == NotificationBrand.Messenger);
+        Require(msgGeneric.DisplayApp == "Messenger");
+        Require(!msgGeneric.DisplayTitle.Equals("Messenger", StringComparison.OrdinalIgnoreCase));
+        Require(msgGeneric.DisplayBody == "Bạn có 2 tin nhắn mới");
+
+        // Does not falsely split URLs on "https:"
+        var msgUrl = NotificationFormatter.Format("messenger", "Messenger", "Messenger", "https://example.com/room");
+        Require(!msgUrl.DisplayTitle.Equals("https", StringComparison.OrdinalIgnoreCase));
+        Require(msgUrl.DisplayBody == "https://example.com/room");
+
+        // 2. Zalo PC multiline collapse + stripping duplicate "<Title>:" prefix
+        var zaloMulti = NotificationFormatter.Format("zalo", "Zalo", "Minh Anh", "  xong rồi  \r\n\n  b  ");
+        Require(zaloMulti.Brand == NotificationBrand.Zalo);
+        Require(zaloMulti.DisplayApp == "Zalo");
+        Require(zaloMulti.DisplayTitle == "Minh Anh");
+        Require(zaloMulti.DisplayBody == "xong rồi · b");
+
+        var zaloDup = NotificationFormatter.Format("com.vng.zalo", "Zalo", "Minh Anh", "Minh Anh: Chiều nay 5h họp nha\nĐừng quên file");
+        Require(zaloDup.Brand == NotificationBrand.Zalo);
+        Require(zaloDup.DisplayTitle == "Minh Anh");
+        Require(zaloDup.DisplayBody == "Chiều nay 5h họp nha · Đừng quên file");
+
+        // 3. Brand recognition across Messenger, Zalo, Discord, Telegram, WhatsApp, Chrome, System
+        Require(NotificationFormatter.ResolveBrand("messenger", "Google Chrome", "Messenger") == NotificationBrand.Messenger);
+        Require(NotificationFormatter.ResolveBrand("com.vng.zalo", "Zalo", "Lan Chi") == NotificationBrand.Zalo);
+        Require(NotificationFormatter.ResolveBrand("com.squirrel.Discord.Discord", "Discord", "Hoàng Nam") == NotificationBrand.Discord);
+        Require(NotificationFormatter.ResolveBrand("Telegram.TelegramDesktop", "Telegram", "Team") == NotificationBrand.Telegram);
+        Require(NotificationFormatter.ResolveBrand("5319275A.WhatsAppDesktop", "WhatsApp", "Group") == NotificationBrand.WhatsApp);
+        Require(NotificationFormatter.ResolveBrand("Chrome", "Google Chrome", "Download finished") == NotificationBrand.Chrome);
+        Require(NotificationFormatter.ResolveBrand("Build", "Build", "Discord bot build failed") == NotificationBrand.System);
+
+        // 4. Render vector logos, circular avatar + 14x14 brand badge, NotificationsTab & ChatPopup in Dark/Light themes
+        WpfTestApp.Run(app =>
+        {
+            var avatarPx = new byte[16 * 16 * 4];
+            for (var i = 0; i < avatarPx.Length; i += 4)
+            {
+                avatarPx[i] = 0xE8;
+                avatarPx[i + 1] = 0x90;
+                avatarPx[i + 2] = 0x30;
+                avatarPx[i + 3] = 0xFF;
+            }
+            var avatarBmp = System.Windows.Media.Imaging.BitmapSource.Create(
+                16, 16, 96, 96, PixelFormats.Bgra32, null, avatarPx, 16 * 4);
+            avatarBmp.Freeze();
+
+            foreach (var theme in new[] { ThemeChoice.Dark, ThemeChoice.Light })
+            {
+                app.Resources.MergedDictionaries[0] = new ResourceDictionary
+                {
+                    Source = new Uri($"pack://application:,,,/MyIsland;component/Theme/Theme.{theme}.xaml"),
+                };
+
+                // Direct vector logos (36x36 list & 14x14 badge)
+                foreach (var brand in new[] { NotificationBrand.Messenger, NotificationBrand.Zalo, NotificationBrand.Discord, NotificationBrand.Telegram, NotificationBrand.WhatsApp })
+                {
+                    var tile = ChatBrandIcons.CreateBrandLogo(brand, 36, cornerRadius: 10, isBadge: false);
+                    tile.Measure(new Size(36, 36));
+                    tile.Arrange(new Rect(0, 0, 36, 36));
+                    var badge = ChatBrandIcons.CreateBrandLogo(brand, 14, isBadge: true);
+                    badge.Measure(new Size(14, 14));
+                    badge.Arrange(new Rect(0, 0, 14, 14));
+                }
+
+                // NotificationAvatarView: no-avatar Messenger + avatar+badge Discord
+                var msgNote = new Note
+                {
+                    Id = "t-msg",
+                    App = "Messenger",
+                    Title = "Messenger",
+                    Body = "cr7 đến thần đằng Cầu Lông: Bn tôi đâu r",
+                    IsChatMessage = true,
+                    ChatAppId = "messenger",
+                    Priority = GlancePriority.ChatPopup,
+                };
+                var discordNote = new Note
+                {
+                    Id = "t-disc",
+                    App = "Discord",
+                    Title = "Hoàng Nam",
+                    Body = "Ping!",
+                    IsChatMessage = true,
+                    ChatAppId = "discord",
+                    HasSenderAvatar = true,
+                    Icon = avatarBmp,
+                    Priority = GlancePriority.ChatPopup,
+                };
+
+                var avatarOnlyBrand = new NotificationAvatarView { Note = msgNote, AvatarSize = 36, TileCornerRadius = 10, BadgeSize = 14 };
+                avatarOnlyBrand.Measure(new Size(36, 36));
+                avatarOnlyBrand.Arrange(new Rect(0, 0, 36, 36));
+                Require(avatarOnlyBrand.Children.Count == 1);
+
+                var avatarWithBadge = new NotificationAvatarView { Note = discordNote, AvatarSize = 36, TileCornerRadius = 10, BadgeSize = 14 };
+                avatarWithBadge.Measure(new Size(36, 36));
+                avatarWithBadge.Arrange(new Rect(0, 0, 36, 36));
+                Require(avatarWithBadge.Children.Count == 3); // circular Image + 1px ring + 14x14 badge frame
+
+                // MorphAlert renders cleanly within [230..390] width
+                var st = new NotificationsState { Toast = msgNote, ChatBurstCount = 2 };
+                var morph = NotificationSegments.MorphAlert(st);
+                morph.Measure(new Size(NotchWindow.MorphMaxW - 2, 140));
+                var morphW = Math.Clamp(Math.Ceiling(morph.DesiredSize.Width + 2), NotchWindow.MorphMinW, NotchWindow.MorphMaxW);
+                morph.Measure(new Size(morphW - 2, 140));
+                morph.Arrange(new Rect(0, 0, morphW - 2, Math.Max(NotchWindow.MorphMinH - 2, morph.DesiredSize.Height)));
+                morph.UpdateLayout();
+                Require(morph.Visibility == Visibility.Visible);
+                Require(morphW is >= NotchWindow.MorphMinW and <= NotchWindow.MorphMaxW);
+            }
+        });
+    }
+
+    static void MorphAlertDisplayUiScaleAndCountdownChecks()
+    {
+        // 1. Model separation: Morph pop-up display omits app name & "Vừa xong" / "Just now", while NotificationsTab retains App · Thời gian
+        var now = DateTime.Now;
+        var messengerNote = new Note
+        {
+            Id = "m-sep-1",
+            App = "Messenger",
+            Title = "Messenger",
+            Body = "Minh Anh: Tối nay đi cà phê nhé",
+            IsChatMessage = true,
+            ChatAppId = "messenger",
+            Created = now,
+        };
+        var zaloNote = new Note
+        {
+            Id = "z-sep-1",
+            App = "Zalo",
+            Title = "Lan Chi",
+            Body = ":))",
+            IsChatMessage = true,
+            ChatAppId = "zalo",
+            Created = now,
+        };
+
+        // Tab model retains App · Time
+        Require(messengerNote.CardMeta.StartsWith("Messenger · ", StringComparison.Ordinal));
+        Require(zaloNote.CardMeta.StartsWith("Zalo · ", StringComparison.Ordinal));
+        Require(NotificationFormatter.FormatHeaderMeta(zaloNote.DisplayApp, now, preferJustNow: true) == "Zalo · Vừa xong");
+
+        // Morph pop-up model has NO app name and NO "Vừa xong" / "Just now"
+        var msgMorphModel = NotificationFormatter.FormatMorphPopup(messengerNote, chatPrivacyMode: false, burstCount: 2);
+        Require(msgMorphModel.SenderTitle == "Minh Anh");
+        Require(msgMorphModel.MessageBody == "Tối nay đi cà phê nhé");
+        Require(msgMorphModel.BurstText == "+2");
+        Require(msgMorphModel.AccentHex == "#0084FF");
+        Require(!msgMorphModel.SenderTitle.Contains("Messenger", StringComparison.OrdinalIgnoreCase));
+        Require(!msgMorphModel.MessageBody.Contains("Vừa xong", StringComparison.OrdinalIgnoreCase));
+        Require(!msgMorphModel.MessageBody.Contains("Just now", StringComparison.OrdinalIgnoreCase));
+
+        var zaloMorphModel = NotificationFormatter.FormatMorphPopup(zaloNote, chatPrivacyMode: false, burstCount: 0);
+        Require(zaloMorphModel.SenderTitle == "Lan Chi");
+        Require(zaloMorphModel.MessageBody == ":))");
+        Require(zaloMorphModel.BurstText is null);
+        Require(zaloMorphModel.AccentHex == "#0068FF");
+        Require(!zaloMorphModel.SenderTitle.Contains("Zalo", StringComparison.OrdinalIgnoreCase));
+        Require(!zaloMorphModel.MessageBody.Contains("Vừa xong", StringComparison.OrdinalIgnoreCase));
+        Require(!zaloMorphModel.MessageBody.Contains("Just now", StringComparison.OrdinalIgnoreCase));
+
+        // 2. Morph Pill size + corner clip + safe margins across UiScale 0.85, 1.00, 1.20 + hover pause + burst + clean animation release
+        WpfTestApp.Run(app =>
+        {
+            ThemeManager.Apply(new GeneralSettings { Theme = ThemeChoice.Dark });
+
+            var w = new NotchWindow { Offscreen = true };
+            w.InitHandle();
+            var hotkeys = new HotkeyService(w.Source);
+            var fg = new ForegroundWatcher();
+            var wasMotion = Motion.Enabled;
+            try
+            {
+                Motion.Refresh(userReduce: false); // enable animations to verify countdown start, hover pause, and clean release
+
+                var store = new SettingsStore { ReadOnly = true };
+                var gs = store.Get<GeneralSettings>("general");
+                var bus = new EventBus(app.Dispatcher);
+                var cards = new Registry<CardDescriptor>();
+                var tabs = new Registry<TabDescriptor>();
+                var sections = new Registry<SettingsSectionDescriptor>();
+                var segments = new Registry<SegmentDescriptor>();
+                var shortcuts = new Shortcuts(hotkeys, store);
+                var sounds = new Sounds(store);
+                var layout = new CardLayout(cards, gs);
+
+                // Register a simulated Recording Live Activity segment whose priority can be toggled to 100
+                var recordingActive = false;
+                var recCompact = new Border { Width = 90, Height = 22, Visibility = Visibility.Collapsed };
+                segments.Register(new SegmentDescriptor("capture.compact.left", SegmentSlot.CompactLeft, 5, () => recCompact));
+
+                var shell = new ShellController(w, gs, store, shortcuts, fg, layout, tabs, sections, segments);
+
+                var ctx = new ModuleContext
+                {
+                    Bus = bus,
+                    Settings = store,
+                    Hotkeys = hotkeys,
+                    Shortcuts = shortcuts,
+                    Sounds = sounds,
+                    Shell = shell,
+                    Dispatcher = app.Dispatcher,
+                    Cards = cards,
+                    Tabs = tabs,
+                    SettingsSections = sections,
+                    Segments = segments,
+                    Search = new Registry<SearchSource>(),
+                    Consumers = new MyIsland.Core.Consumers.ConsumerRegistry(),
+                    Diagnostic = true,
+                };
+
+                using var notifMod = new NotificationsModule();
+                notifMod.Initialize(ctx);
+                notifMod.State.Items.Clear();
+                notifMod.State.Toast = null;
+                shell.SetMorphAlert(null);
+                shell.Start();
+
+                // Verify visual tree of MorphAlert contains no app name and no "Vừa xong"/"Just now"
+                var shortVisual = NotificationSegments.MorphAlert(new NotificationsState { Toast = zaloNote });
+                var (shortW, shortH) = w.MeasureMorphAlert(shortVisual);
+                Require(shortW is >= NotchWindow.MorphMinW and <= 280); // short ":))" stays compact near 230 DIPs
+                Require(shortH is >= NotchWindow.MorphMinH and <= 72);
+
+                var longNote = new Note
+                {
+                    Id = "long-1",
+                    App = "Discord",
+                    Title = "Nhóm Thiết Kế Sản Phẩm MyIsland Windows Desktop Dynamic Island",
+                    Body = "Đã cập nhật lại toàn bộ hệ thống Dynamic Island Biến hình trên pill chính, mọi người pull code về kiểm tra kỹ dark/light mode nhé.",
+                    IsChatMessage = true,
+                    ChatAppId = "discord",
+                    Created = now,
+                };
+                var longVisual = NotificationSegments.MorphAlert(new NotificationsState { Toast = longNote, ChatBurstCount = 3 });
+                var (longW, longH) = w.MeasureMorphAlert(longVisual);
+                Require(longW >= 360 && longW <= NotchWindow.MorphMaxW);
+                Require(longW > shortW);
+                Require(longH is >= NotchWindow.MorphMinH and <= 74);
+
+                // Pending notification with Approve / Deny Row 3 buttons
+                var pendingNote = new Note
+                {
+                    Id = "pend-1",
+                    App = "Claude Code",
+                    Title = "Permission needed",
+                    Body = "Run dotnet test?",
+                    Pending = true,
+                };
+                pendingNote.Actions =
+                [
+                    new NoteAction { Owner = pendingNote, Id = "approve", Label = "Approve" },
+                    new NoteAction { Owner = pendingNote, Id = "deny", Label = "Deny" },
+                ];
+                var pendingVisual = NotificationSegments.MorphAlert(new NotificationsState { Toast = pendingNote });
+                var (pendW, pendH) = w.MeasureMorphAlert(pendingVisual);
+                Require(pendW is >= NotchWindow.MorphMinW and <= NotchWindow.MorphMaxW);
+                Require(pendH > shortH); // Row 3 buttons expand height cleanly
+
+                // 3. UiScale 0.85, 1.00, 1.20 frame bounds, clip geometry, and safe margins
+                foreach (var scale in new[] { 0.85, 1.00, 1.20 })
+                {
+                    var mb = NotchWindow.ComputeMorphAlertBounds(longW, longH, scale, 1920, 1080);
+                    Require(mb.SideMarginDip >= 12);
+                    Require(mb.BottomMarginDip >= 12);
+                    Require(Math.Abs(mb.WidthDip - longW * scale) < 0.5);
+                    Require(Math.Abs(mb.CornerRadiusDip - NotchWindow.MorphCornerR * scale) < 0.5);
+
+                    w.SetUiScale(scale);
+                    w.SetMorphAlert(new MorphAlertRequest(longVisual, "#5865F2", 5000, 5000), animate: false);
+                    w.RootElement.Measure(new Size(NotchWindow.WinW, NotchWindow.WinH));
+                    w.RootElement.Arrange(new Rect(0, 0, NotchWindow.WinW, NotchWindow.WinH));
+                    w.RootElement.UpdateLayout();
+
+                    Require(w.IsMorphAlertActive);
+                    Require(w.Surface.CornerRadius == new CornerRadius(NotchWindow.MorphCornerR));
+                    var bgClip = (RectangleGeometry)w.BgHost.Clip;
+                    var morphClip = (RectangleGeometry)w.MorphAlertLayer.Clip;
+                    Require(Math.Abs(bgClip.RadiusX - (NotchWindow.MorphCornerR - 1)) < 0.5);
+                    Require(Math.Abs(morphClip.RadiusX - (NotchWindow.MorphCornerR - 1)) < 0.5);
+                    Require(Math.Abs(bgClip.Rect.Width - morphClip.Rect.Width) < 0.5);
+                    Require(Math.Abs(bgClip.Rect.Height - morphClip.Rect.Height) < 0.5);
+                    w.ClearMorphAlert(animate: false);
+                }
+
+                w.SetUiScale(1.00);
+
+                // 4. Burst +N, Hover pause/resume countdown, HoverExpanded suppression, and clean animation release
+                notifMod.OnChatNotification(new ChatNotificationEvent("b1", "messenger", "Messenger", "#0084FF", "Minh Anh", "Tin 1", null, null, DateTimeOffset.UtcNow));
+                Require(notifMod.State.Toast is not null && notifMod.State.ChatBurstCount == 0);
+                notifMod.OnChatNotification(new ChatNotificationEvent("b2", "messenger", "Messenger", "#0084FF", "Minh Anh", "Tin 2", null, null, DateTimeOffset.UtcNow));
+                Require(notifMod.State.ChatBurstCount == 1);
+                notifMod.OnChatNotification(new ChatNotificationEvent("b3", "messenger", "Messenger", "#0084FF", "Minh Anh", "Đã đẩy bản cập nhật nhánh main, mọi người pull về test nhé.", null, null, DateTimeOffset.UtcNow));
+                Require(notifMod.State.ChatBurstCount == 2);
+                Require(w.IsMorphAlertActive);
+                Require(w.MorphWidth >= 340);
+                Require(w.MorphCountdownTrack.Visibility == Visibility.Visible);
+                Require(w.MorphCountdownScale.HasAnimatedProperties);
+
+                // Ensure rendered MorphAlert text blocks contain NO app name and NO "Vừa xong"/"Just now"
+                w.RootElement.UpdateLayout();
+                var renderedTexts = new List<string>();
+                void CollectTexts(DependencyObject parent)
+                {
+                    if (parent is TextBlock tb && tb.Visibility == Visibility.Visible && !string.IsNullOrWhiteSpace(tb.Text))
+                        renderedTexts.Add(tb.Text);
+                    for (int i = 0, n = VisualTreeHelper.GetChildrenCount(parent); i < n; i++)
+                        CollectTexts(VisualTreeHelper.GetChild(parent, i));
+                }
+                CollectTexts(w.MorphAlertLayer);
+                Require(renderedTexts.Contains("Minh Anh"));
+                Require(renderedTexts.Contains("Đã đẩy bản cập nhật nhánh main, mọi người pull về test nhé."));
+                Require(renderedTexts.Contains("+2"));
+                Require(!renderedTexts.Any(t => t.Contains("Messenger", StringComparison.OrdinalIgnoreCase)));
+                Require(!renderedTexts.Any(t => t.Contains("Vừa xong", StringComparison.OrdinalIgnoreCase) || t.Contains("Just now", StringComparison.OrdinalIgnoreCase)));
+
+                // Hovering into morphed pill pauses countdown and does NOT expand to HoverExpanded
+                shell.Hover(true);
+                notifMod.OnIslandHoverChanged(true);
+                Require(notifMod.IsToastPausedForTest);
+                Require(!w.IsHoverExpanded);
+                Require(!w.MorphCountdownScale.HasAnimatedProperties);
+
+                // Leaving morphed pill resumes countdown cleanly
+                shell.Hover(false);
+                notifMod.OnIslandHoverChanged(false);
+                Require(!notifMod.IsToastPausedForTest);
+                Require(w.MorphCountdownScale.HasAnimatedProperties);
+
+                // Dismissing releases all countdown animations immediately and collapses MorphAlertLayer after the 170ms EaseOutCubic settle
+                notifMod.DismissTransientToast(notifMod.State.Toast!);
+                Require(notifMod.State.Toast is null);
+                Require(!w.IsMorphAlertActive);
+                Require(!w.MorphCountdownScale.HasAnimatedProperties);
+                var settleStart = Environment.TickCount64;
+                while (w.IsAnimating && Environment.TickCount64 - settleStart < 1000)
+                {
+                    var frame = new System.Windows.Threading.DispatcherFrame();
+                    w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => frame.Continue = false);
+                    System.Windows.Threading.Dispatcher.PushFrame(frame);
+                    Thread.Sleep(16);
+                }
+                Require(!w.IsAnimating);
+                Require(w.MorphAlertLayer.Visibility == Visibility.Collapsed);
+                Require(!w.MorphCountdownScale.HasAnimatedProperties);
+
+                // Recording Live Activity (Priority >= 100) prevents Morph Alert from covering recording controls
+                recordingActive = true;
+                PillSlot.SetPriority(recCompact, recordingActive ? 100 : 0);
+                recCompact.Visibility = Visibility.Visible;
+                Require(!shell.SetMorphAlert(new MorphAlertRequest(shortVisual, "#0068FF", 5000, 5000)));
+                Require(!w.IsMorphAlertActive);
+
+                // 6. Snapshot idle -> chat reuse sequence on NotchWindow must expand to full Discord width (>= 350 DIPs) and 2 lines
+                recordingActive = false;
+                recCompact.Visibility = Visibility.Collapsed;
+                PillSlot.SetPriority(recCompact, 0);
+                var askNote = new Note { Id = "ask-snap", App = "Claude Code", Title = "Permission needed", Body = "Run tests?", Pending = true };
+                askNote.Actions = [new NoteAction { Owner = askNote, Id = "approve", Label = "Approve" }];
+                notifMod.State.Items.Insert(0, askNote);
+                notifMod.State.Toast = askNote;
+                shell.SetMorphAlert(new MorphAlertRequest(NotificationSegments.MorphAlert(notifMod.State), null, 0, 0));
+                w.RootElement.UpdateLayout();
+
+                // Idle hides it (detaches MorphAlertHost.Content = null after collapse)
+                notifMod.Dismiss(askNote);
+                var s2 = Environment.TickCount64;
+                while (w.IsAnimating && Environment.TickCount64 - s2 < 1000)
+                {
+                    var f = new System.Windows.Threading.DispatcherFrame();
+                    w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => f.Continue = false);
+                    System.Windows.Threading.Dispatcher.PushFrame(f);
+                    Thread.Sleep(16);
+                }
+
+                // Chat demo arrives after idle (reusing NotificationsModule's own _morphView via OnChatNotification)
+                notifMod.OnChatNotification(new ChatNotificationEvent("disc-snap", "discord", "Discord", "#5865F2", "Hoàng Nam", "Đã đẩy bản cập nhật nhánh main, mọi người pull về test nhé.", null, null, DateTimeOffset.UtcNow));
+                notifMod.OnChatNotification(new ChatNotificationEvent("disc-snap-2", "discord", "Discord", "#5865F2", "Hoàng Nam", "Đã đẩy bản cập nhật nhánh main, mọi người pull về test nhé.", null, null, DateTimeOffset.UtcNow));
+                var s3 = Environment.TickCount64;
+                while (w.IsAnimating && Environment.TickCount64 - s3 < 1000)
+                {
+                    var f = new System.Windows.Threading.DispatcherFrame();
+                    w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => f.Continue = false);
+                    System.Windows.Threading.Dispatcher.PushFrame(f);
+                    Thread.Sleep(16);
+                }
+                w.RootElement.UpdateLayout();
+                if (w.Surface.ActualWidth < 340)
+                    throw new InvalidOperationException($"Expected Surface.ActualWidth >= 340 after morph, got {w.Surface.ActualWidth} (MorphWidth={w.MorphWidth})");
+            }
+            finally
+            {
+                Motion.Refresh(userReduce: !wasMotion);
+                fg.Dispose();
+                w.Close();
+            }
+        });
+    }
+
+    static void Require(bool ok, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        if (!ok) throw new InvalidOperationException($"assertion failed at line {line}");
+    }
 }

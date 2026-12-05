@@ -266,16 +266,17 @@ internal static class AgentTwoWayChecks
                     var agentGlance = AgentsViews.Glance(module, agentState);
 
                     var notifyState = new NotificationsState();
-                    var chatGlance = NotificationSegments.Glance(notifyState);
+                    var chatMorph = NotificationSegments.MorphAlert(notifyState);
 
                     // Initially collapsed, Default priority
                     Require(agentGlance.Visibility == Visibility.Collapsed);
                     Require(GlanceSlot.GetPriority(agentGlance) == GlancePriority.Default);
 
-                    // ChatPopup active -> priority ChatPopup (10)
+                    // ChatPopup active -> MorphAlert displays message with ChatPopup (10) priority
                     notifyState.Toast = new Note { Id = "c1", App = "Zalo", Title = "Minh Anh", Body = "Hello", IsChatMessage = true, Priority = GlancePriority.ChatPopup };
-                    Require(chatGlance.Visibility == Visibility.Visible);
-                    Require(GlanceSlot.GetPriority(chatGlance) == GlancePriority.ChatPopup);
+                    chatMorph.Measure(new Size(388, 140));
+                    Require(chatMorph.DesiredSize.Width > 0 && chatMorph.DesiredSize.Height > 0);
+                    Require(GlancePriority.AgentPriority > notifyState.Toast.Priority);
 
                     // Agent Situation A active -> priority AgentPriority (20) > ChatPopup (10)
                     var session = new AgentSession("s1") { Agent = "antigravity", Cwd = @"C:\code\qnotch-main", Status = AgentStatus.NeedsYou };
@@ -292,11 +293,11 @@ internal static class AgentTwoWayChecks
                     agentState.ApprovalButtonsEnabled = false;
                     Require(agentGlance.Visibility == Visibility.Visible);
                     Require(GlanceSlot.GetPriority(agentGlance) == GlancePriority.AgentPriority);
-                    Require(GlanceSlot.GetPriority(agentGlance) > GlanceSlot.GetPriority(chatGlance));
+                    Require(GlanceSlot.GetPriority(agentGlance) > notifyState.Toast.Priority);
                     Require(GlanceSlot.GetSuppressHoverOpen(agentGlance));
 
-                    // Verify shell priority selection hides ChatPopup while AgentPriority is visible
-                    var segments = new[] { agentGlance, chatGlance };
+                    // Verify shell priority selection keeps AgentPriority visible over Default Glance segments
+                    var segments = new[] { agentGlance };
                     var max = segments.Where(s => s.Visibility == Visibility.Visible).Max(GlanceSlot.GetPriority);
                     Require(max == GlancePriority.AgentPriority);
                     var shown = segments.Where(s => s.Visibility == Visibility.Visible && GlanceSlot.GetPriority(s) == max).ToList();
@@ -307,9 +308,9 @@ internal static class AgentTwoWayChecks
                     agentGlance.Arrange(new Rect(0, 0, Math.Min(740, agentGlance.DesiredSize.Width), agentGlance.DesiredSize.Height));
                     agentGlance.UpdateLayout();
                     var buttonsLocked = Descendants<Button>(agentGlance).Where(b => b.Visibility == Visibility.Visible).ToList();
-                    Require(buttonsLocked.Any(b => AutomationProperties.GetName(b) == "Đồng ý" && !b.IsEnabled));
-                    Require(buttonsLocked.Any(b => AutomationProperties.GetName(b) == "Từ chối" && !b.IsEnabled));
-                    Require(buttonsLocked.Any(b => AutomationProperties.GetName(b) == "Mở cửa sổ" && b.IsEnabled));
+                    Require(buttonsLocked.Any(b => AutomationProperties.GetName(b) == Loc.T("glance.agents.allow") && !b.IsEnabled));
+                    Require(buttonsLocked.Any(b => AutomationProperties.GetName(b) == Loc.T("glance.agents.deny") && !b.IsEnabled));
+                    Require(buttonsLocked.Any(b => AutomationProperties.GetName(b) == Loc.T("glance.agents.open_window") && b.IsEnabled));
 
                     // Unlock after 700ms and verify layout & accessible names
                     agentState.ApprovalButtonsEnabled = true;
@@ -319,8 +320,8 @@ internal static class AgentTwoWayChecks
                     Require(agentGlance.DesiredSize.Width <= 700 && agentGlance.DesiredSize.Height > 30);
                     var buttonsUnlocked = Descendants<Button>(agentGlance).Where(b => b.Visibility == Visibility.Visible).ToList();
                     Require(buttonsUnlocked.All(b => !string.IsNullOrWhiteSpace(AutomationProperties.GetName(b))));
-                    Require(buttonsUnlocked.Any(b => AutomationProperties.GetName(b) == "Đồng ý" && b.IsEnabled));
-                    Require(buttonsUnlocked.Any(b => AutomationProperties.GetName(b) == "Từ chối" && b.IsEnabled));
+                    Require(buttonsUnlocked.Any(b => AutomationProperties.GetName(b) == Loc.T("glance.agents.allow") && b.IsEnabled));
+                    Require(buttonsUnlocked.Any(b => AutomationProperties.GetName(b) == Loc.T("glance.agents.deny") && b.IsEnabled));
 
                     // Situation B: Done popup rendering
                     agentState.ActiveApproval = null;

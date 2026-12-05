@@ -47,20 +47,36 @@ public static class ThemeManager
         }
 
         var palette = GetPalette(gs.VisualPreset, dark);
-        SetBrush(res, "SurfaceBrush", palette.Surface);
-        SetBrush(res, "SurfaceRaisedBrush", palette.SurfaceRaised);
+        var hasPanelBg = !string.IsNullOrWhiteSpace(gs.BackgroundImagePath)
+            && gs.BackgroundScope == BackgroundScope.PillAndPanel
+            && System.IO.File.Exists(gs.BackgroundImagePath);
+
+        var surfaceCol = ParseColor(palette.Surface);
+        var raisedCol = ParseColor(palette.SurfaceRaised);
+        var cardCol = ParseColor(palette.Card);
+        var cardHoverCol = ParseColor(palette.CardHover);
+        var controlCol = ParseColor(palette.Control);
+        var controlHoverCol = ParseColor(palette.ControlHover);
+        var controlPressedCol = ParseColor(palette.ControlPressed);
+        var textPrimaryCol = ParseColor(palette.TextPrimary);
+        var textSecondaryCol = ParseColor(palette.TextSecondary);
+        var textTertiaryCol = ParseColor(palette.TextTertiary);
+
+        res["SurfaceBrush"] = Frozen(surfaceCol);
+        res["SurfaceRaisedBrush"] = Frozen(hasPanelBg ? WithMinAlpha(raisedCol, 0xEA) : raisedCol);
         SetBrush(res, "WindowBrush", palette.Window);
-        SetBrush(res, "CardBrush", palette.Card);
-        SetBrush(res, "CardHoverBrush", palette.CardHover);
+        res["CardBrush"] = Frozen(hasPanelBg ? WithMinAlpha(cardCol, 0xDF) : cardCol);
+        res["CardHoverBrush"] = Frozen(hasPanelBg ? WithMinAlpha(cardHoverCol, 0xEA) : cardHoverCol);
         SetBrush(res, "StrokeBrush", palette.Stroke);
         SetBrush(res, "StrokeStrongBrush", palette.StrokeStrong);
         SetBrush(res, "SpecularRimBrush", palette.SpecularRim);
-        SetBrush(res, "ControlBrush", palette.Control);
-        SetBrush(res, "ControlHoverBrush", palette.ControlHover);
-        SetBrush(res, "ControlPressedBrush", palette.ControlPressed);
-        SetBrush(res, "TextPrimaryBrush", palette.TextPrimary);
-        SetBrush(res, "TextSecondaryBrush", palette.TextSecondary);
-        SetBrush(res, "TextTertiaryBrush", palette.TextTertiary);
+        res["ControlBrush"] = Frozen(hasPanelBg ? WithAlpha(CompositeOver(controlCol, raisedCol), 0xE0) : controlCol);
+        res["ControlHoverBrush"] = Frozen(hasPanelBg ? WithAlpha(CompositeOver(controlHoverCol, raisedCol), 0xEB) : controlHoverCol);
+        res["ControlPressedBrush"] = Frozen(hasPanelBg ? WithAlpha(CompositeOver(controlPressedCol, raisedCol), 0xF0) : controlPressedCol);
+        res["TextPrimaryBrush"] = Frozen(textPrimaryCol);
+        res["TextSecondaryBrush"] = Frozen(hasPanelBg ? Blend(textSecondaryCol, textPrimaryCol, 0.45) : textSecondaryCol);
+        res["TextTertiaryBrush"] = Frozen(hasPanelBg ? Blend(textTertiaryCol, textPrimaryCol, 0.50) : textTertiaryCol);
+        res["PillSecondaryBrush"] = Frozen(Color.FromArgb(0xD4, textPrimaryCol.R, textPrimaryCol.G, textPrimaryCol.B));
         SetBrush(res, "DangerBrush", palette.Danger);
         SetBrush(res, "SuccessBrush", palette.Success);
         SetBrush(res, "WarningBrush", palette.Warning);
@@ -73,7 +89,7 @@ public static class ThemeManager
         }
         else if (gs.AdaptiveAlbumAccent && _albumAccent is { } albumCol)
         {
-            accent = EnsureReadableAccent(albumCol, dark);
+            accent = EnsureReadableAccent(albumCol, dark, minSaturation: 0.48);
         }
         else if (gs.UseWindowsAccent && TryGetWindowsAccent(out var winCol))
         {
@@ -181,8 +197,18 @@ public static class ThemeManager
         _ => GetPalette(VisualPreset.Obsidian, dark)
     };
 
-    static void SetBrush(ResourceDictionary res, string key, string hex) =>
-        res[key] = Frozen((Color)ColorConverter.ConvertFromString(hex));
+    static Color ParseColor(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+    static void SetBrush(ResourceDictionary res, string key, string hex) => res[key] = Frozen(ParseColor(hex));
+    static Color WithAlpha(Color c, byte alpha) => Color.FromArgb(alpha, c.R, c.G, c.B);
+    static Color WithMinAlpha(Color c, byte minAlpha) => Color.FromArgb(Math.Max(minAlpha, c.A), c.R, c.G, c.B);
+    static Color CompositeOver(Color fg, Color bg)
+    {
+        double a = fg.A / 255.0;
+        return Color.FromRgb(
+            (byte)Math.Clamp(bg.R + (fg.R - bg.R) * a, 0, 255),
+            (byte)Math.Clamp(bg.G + (fg.G - bg.G) * a, 0, 255),
+            (byte)Math.Clamp(bg.B + (fg.B - bg.B) * a, 0, 255));
+    }
 
     public static bool TryParseHex(string? hex, out Color color)
     {
@@ -224,13 +250,13 @@ public static class ThemeManager
         return false;
     }
 
-    /// <summary>Extracts a dominant, contrast-safe accent color from album artwork.</summary>
+    /// <summary>Extracts a vivid, contrast-safe accent color from album artwork using HSV hue bucketing; returns null for monochrome/gray artwork.</summary>
     public static Color? ExtractAlbumAccent(BitmapSource? artwork)
     {
         if (artwork is null || artwork.PixelWidth <= 0 || artwork.PixelHeight <= 0) return null;
         try
         {
-            const int target = 24;
+            const int target = 32;
             var scale = new TransformedBitmap(artwork, new ScaleTransform(
                 (double)target / artwork.PixelWidth,
                 (double)target / artwork.PixelHeight));
@@ -239,40 +265,125 @@ public static class ThemeManager
             var pixels = new byte[w * h * 4];
             bgra.CopyPixels(pixels, w * 4, 0);
 
-            double rSum = 0, gSum = 0, bSum = 0, weightSum = 0;
+            const int bucketCount = 18; // 20 degrees per hue bucket
+            var bucketW = new double[bucketCount];
+            var bucketR = new double[bucketCount];
+            var bucketG = new double[bucketCount];
+            var bucketB = new double[bucketCount];
+            int opaqueCount = 0, vividCount = 0;
+
             for (int i = 0; i < pixels.Length; i += 4)
             {
                 byte b = pixels[i], g = pixels[i + 1], r = pixels[i + 2], a = pixels[i + 3];
                 if (a < 128) continue;
-                var max = Math.Max(r, Math.Max(g, b));
-                var min = Math.Min(r, Math.Min(g, b));
-                var sat = max == 0 ? 0 : (double)(max - min) / max;
-                var lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
-                if (lum < 0.08 || lum > 0.94) continue;
-                var wgt = 0.25 + sat * 2.5;
-                rSum += r * wgt;
-                gSum += g * wgt;
-                bSum += b * wgt;
-                weightSum += wgt;
+                opaqueCount++;
+                var (hue, sat, val) = RgbToHsv(r, g, b);
+                if (sat < 0.25 || val < 0.22 || (val > 0.94 && sat < 0.20)) continue;
+                vividCount++;
+
+                int bucket = Math.Clamp((int)(hue / (360.0 / bucketCount)), 0, bucketCount - 1);
+                double wgt = sat * sat * (0.4 + 0.6 * val);
+                bucketW[bucket] += wgt;
+                bucketR[bucket] += r * wgt;
+                bucketG[bucket] += g * wgt;
+                bucketB[bucket] += b * wgt;
             }
 
-            if (weightSum <= 0.01) return null;
-            return Color.FromRgb(
-                (byte)Math.Clamp(rSum / weightSum, 0, 255),
-                (byte)Math.Clamp(gSum / weightSum, 0, 255),
-                (byte)Math.Clamp(bSum / weightSum, 0, 255));
+            if (opaqueCount == 0 || vividCount < 12 || (double)vividCount / opaqueCount < 0.02)
+                return null;
+
+            int best = 0;
+            for (int i = 1; i < bucketCount; i++)
+                if (bucketW[i] > bucketW[best]) best = i;
+            if (bucketW[best] <= 0.01) return null;
+
+            int prev = (best - 1 + bucketCount) % bucketCount;
+            int next = (best + 1) % bucketCount;
+            double totalW = bucketW[best], sumR = bucketR[best], sumG = bucketG[best], sumB = bucketB[best];
+            if (bucketW[prev] >= bucketW[best] * 0.35) { totalW += bucketW[prev]; sumR += bucketR[prev]; sumG += bucketG[prev]; sumB += bucketB[prev]; }
+            if (bucketW[next] >= bucketW[best] * 0.35) { totalW += bucketW[next]; sumR += bucketR[next]; sumG += bucketG[next]; sumB += bucketB[next]; }
+
+            byte avgR = (byte)Math.Clamp(sumR / totalW, 0, 255);
+            byte avgG = (byte)Math.Clamp(sumG / totalW, 0, 255);
+            byte avgB = (byte)Math.Clamp(sumB / totalW, 0, 255);
+            var (fh, fs, fv) = RgbToHsv(avgR, avgG, avgB);
+            fs = Math.Clamp(fs, 0.48, 0.78);
+            fv = Math.Clamp(fv, 0.55, 0.90);
+            return HsvToRgb(fh, fs, fv);
         }
         catch { return null; }
     }
 
-    static Color EnsureReadableAccent(Color c, bool dark)
+    static Color EnsureReadableAccent(Color c, bool dark, double minSaturation = 0)
     {
         var bg = dark ? Color.FromRgb(0x14, 0x14, 0x18) : Color.FromRgb(0xF7, 0xF7, 0xFA);
-        var target = dark ? Colors.White : Colors.Black;
-        var current = c;
-        for (int i = 0; i < 8 && ContrastRatio(current, bg) < 4.5; i++)
-            current = Blend(current, target, 0.2);
+        var (h, s, v) = RgbToHsv(c.R, c.G, c.B);
+        if (minSaturation > 0) s = Math.Max(s, minSaturation);
+        var current = HsvToRgb(h, s, v);
+        for (int i = 0; i < 16 && !MeetsAccentContrast(current, bg); i++)
+        {
+            if (dark)
+            {
+                if (v < 0.96) v = Math.Min(1.0, v + 0.05);
+                else s = Math.Max(minSaturation, s - 0.05);
+            }
+            else
+            {
+                if (v > 0.34) v = Math.Max(0.28, v - 0.05);
+                else s = Math.Max(minSaturation, s - 0.05);
+            }
+            current = HsvToRgb(h, s, v);
+        }
+        if (!MeetsAccentContrast(current, bg))
+        {
+            var target = dark ? Colors.White : Colors.Black;
+            for (int i = 0; i < 8 && !MeetsAccentContrast(current, bg); i++)
+                current = Blend(current, target, 0.15);
+        }
         return current;
+    }
+
+    static bool MeetsAccentContrast(Color accent, Color bg) =>
+        ContrastRatio(accent, bg) >= 4.5
+        && Math.Max(ContrastRatio(accent, Color.FromRgb(0x0B, 0x0B, 0x0D)), ContrastRatio(accent, Colors.White)) >= 4.5;
+
+    static (double H, double S, double V) RgbToHsv(byte r, byte g, byte b)
+    {
+        double rd = r / 255.0, gd = g / 255.0, bd = b / 255.0;
+        double max = Math.Max(rd, Math.Max(gd, bd));
+        double min = Math.Min(rd, Math.Min(gd, bd));
+        double delta = max - min;
+        double h = 0;
+        if (delta > 1e-6)
+        {
+            if (max == rd) h = 60.0 * (((gd - bd) / delta) % 6.0);
+            else if (max == gd) h = 60.0 * ((bd - rd) / delta + 2.0);
+            else h = 60.0 * ((rd - gd) / delta + 4.0);
+            if (h < 0) h += 360.0;
+        }
+        double s = max <= 1e-6 ? 0 : delta / max;
+        return (h, s, max);
+    }
+
+    static Color HsvToRgb(double h, double s, double v)
+    {
+        h = ((h % 360.0) + 360.0) % 360.0;
+        double c = v * s;
+        double x = c * (1.0 - Math.Abs((h / 60.0) % 2.0 - 1.0));
+        double m = v - c;
+        var (r1, g1, b1) = h switch
+        {
+            < 60 => (c, x, 0.0),
+            < 120 => (x, c, 0.0),
+            < 180 => (0.0, c, x),
+            < 240 => (0.0, x, c),
+            < 300 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        return Color.FromRgb(
+            (byte)Math.Clamp(Math.Round((r1 + m) * 255.0), 0, 255),
+            (byte)Math.Clamp(Math.Round((g1 + m) * 255.0), 0, 255),
+            (byte)Math.Clamp(Math.Round((b1 + m) * 255.0), 0, 255));
     }
 
     public static double ContrastRatio(Color a, Color b)

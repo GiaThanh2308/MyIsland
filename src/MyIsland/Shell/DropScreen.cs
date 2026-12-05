@@ -37,14 +37,15 @@ internal sealed class DropScreen : Grid
         _recheck.Tick += (_, _) => Build();
         Visibility = Visibility.Collapsed;
         AllowDrop = true;
-        SetResourceReference(BackgroundProperty, "SurfaceBrush");
+        Background = Brushes.Transparent;
         AutomationProperties.SetAutomationId(this, "drop-screen");
         AutomationProperties.SetName(this, "Drop files");
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(70) });
         RowDefinitions.Add(new RowDefinition());
 
-        var hint = UiKit.Text("Choose where they go", "Muted");
+        var hint = UiKit.Text(Loc.T("drop.choose"), "Muted");
         hint.Margin = new Thickness(0, 3, 0, 0);
+        UiKit.Localize(hint, () => hint.Text = Loc.T("drop.choose"));
         var header = new StackPanel { Margin = new Thickness(23, 18, 23, 0), VerticalAlignment = VerticalAlignment.Top };
         header.Children.Add(_title);
         header.Children.Add(hint);
@@ -77,9 +78,9 @@ internal sealed class DropScreen : Grid
         _files = files;
         _title.Text = files.Count switch
         {
-            0 => "Drop files",
-            1 => $"Drop {FileName(files[0])}",
-            _ => $"Drop {files.Count} items",
+            0 => Loc.T("drop.title"),
+            1 => Loc.F("drop.one", FileName(files[0])),
+            _ => Loc.F("drop.many", files.Count),
         };
         _shown = "";
         Build();
@@ -103,7 +104,7 @@ internal sealed class DropScreen : Grid
         _shown = key;
         _groups.Children.Clear();
         foreach (var (source, targets) in lists) _groups.Children.Add(Group(source, targets));
-        _empty.Content = lists.Count == 0 ? Placeholder.Create("", "", "Nothing can take these files right now.") : null;
+        _empty.Content = lists.Count == 0 ? Placeholder.Create("", "", Loc.T("drop.none")) : null;
         _empty.Visibility = lists.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

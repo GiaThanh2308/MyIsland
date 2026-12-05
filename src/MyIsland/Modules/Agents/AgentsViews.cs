@@ -33,9 +33,13 @@ internal static class AgentsViews
     static string Status(AgentSession s) => s.Status switch
     {
         AgentStatus.NeedsYou => s.Message,
-        AgentStatus.Working => DateTime.UtcNow - s.Since < TimeSpan.FromMinutes(1) ? "Working" : $"Working for {Span(DateTime.UtcNow - s.Since)}",
-        AgentStatus.Done => DateTime.UtcNow - s.Since < TimeSpan.FromMinutes(1) ? "Done just now" : $"Done {Span(DateTime.UtcNow - s.Since)} ago",
-        _ => "Ready",
+        AgentStatus.Working => DateTime.UtcNow - s.Since < TimeSpan.FromMinutes(1)
+            ? Loc.T("agents.status.working")
+            : Loc.F("agents.status.working_for", Span(DateTime.UtcNow - s.Since)),
+        AgentStatus.Done => DateTime.UtcNow - s.Since < TimeSpan.FromMinutes(1)
+            ? Loc.T("agents.status.done_now")
+            : Loc.F("agents.status.done_ago", Span(DateTime.UtcNow - s.Since)),
+        _ => Loc.T("agents.status.ready"),
     };
 
     static string Span(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}h" : $"{Math.Max(1, (int)t.TotalMinutes)}m";
@@ -46,13 +50,14 @@ internal static class AgentsViews
         var dot = new Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
         var text = new TextBlock { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis };
         UiKit.Bind(text, TextBlock.TextProperty, st, nameof(AgentsState.PillText));
-        var doneDot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Có tác vụ Agent vừa hoàn thành" };
+        var doneDot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
         doneDot.SetResourceReference(Shape.FillProperty, "SuccessBrush");
 
         var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         p.Children.Add(dot);
         p.Children.Add(text);
         p.Children.Add(doneDot);
+        UiKit.Localize(doneDot, () => doneDot.ToolTip = Loc.T("glance.agents.done_tip"));
 
         void Sync()
         {
@@ -115,50 +120,42 @@ internal static class AgentsViews
 
         var allowBtn = new Button
         {
-            Content = "Đồng ý",
             Style = (Style)Application.Current.FindResource("AccentButton"),
             Padding = new Thickness(10, 4, 10, 4),
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Đồng ý cho Agent tiếp tục chạy ngầm (khóa an toàn 700 ms khi mới hiện)",
         };
-        AutomationProperties.SetName(allowBtn, "Đồng ý");
 
         var denyBtn = new Button
         {
-            Content = "Từ chối",
             Padding = new Thickness(10, 4, 10, 4),
             Margin = new Thickness(6, 0, 0, 0),
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Từ chối hành động này",
         };
         denyBtn.SetResourceReference(Control.ForegroundProperty, "DangerBrush");
-        AutomationProperties.SetName(denyBtn, "Từ chối");
 
         var focusContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var focusGlyph = UiKit.Glyph(ShowGlyph, 11, "TextPrimaryBrush");
         focusGlyph.VerticalAlignment = VerticalAlignment.Center;
         focusGlyph.Margin = new Thickness(0, 0, 5, 0);
+        var focusLabel = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
         focusContent.Children.Add(focusGlyph);
-        focusContent.Children.Add(new TextBlock { Text = "Mở", FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+        focusContent.Children.Add(focusLabel);
         var focusBtn = new Button
         {
             Content = focusContent,
             Padding = new Thickness(9, 4, 9, 4),
             Margin = new Thickness(6, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Mở cửa sổ IDE / Terminal của phiên Agent này",
         };
-        AutomationProperties.SetName(focusBtn, "Mở cửa sổ");
 
         var dismissAppBtn = new Button
         {
             Width = 24, Height = 24, Padding = new Thickness(0), Margin = new Thickness(6, 0, 0, 0),
             Style = (Style)Application.Current.FindResource("IconButton"),
-            Content = Glyphs.Close, ToolTip = "Đóng",
+            Content = Glyphs.Close,
         };
-        AutomationProperties.SetName(dismissAppBtn, "Đóng thẻ");
 
         allowBtn.Click += (_, e) => { e.Handled = true; if (st.ActiveApproval is { } req) module.RespondApproval(req, "allow"); };
         denyBtn.Click += (_, e) => { e.Handled = true; if (st.ActiveApproval is { } req) module.RespondApproval(req, "deny"); };
@@ -220,22 +217,18 @@ internal static class AgentsViews
 
         var doneOpenBtn = new Button
         {
-            Content = "Mở cửa sổ",
             Padding = new Thickness(10, 4, 10, 4),
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Đưa cửa sổ IDE / Terminal của phiên Agent này lên phía trước",
         };
-        AutomationProperties.SetName(doneOpenBtn, "Mở cửa sổ");
         doneOpenBtn.Click += (_, e) => { e.Handled = true; module.OpenDoneNotice(); };
 
         var doneCloseBtn = new Button
         {
             Width = 24, Height = 24, Padding = new Thickness(0), Margin = new Thickness(6, 0, 0, 0),
             Style = (Style)Application.Current.FindResource("IconButton"),
-            Content = Glyphs.Close, ToolTip = "Đóng",
+            Content = Glyphs.Close,
         };
-        AutomationProperties.SetName(doneCloseBtn, "Đóng thông báo");
         doneCloseBtn.Click += (_, e) => { e.Handled = true; module.DismissDoneNotice(); };
 
         var doneRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 6, 0, 6) };
@@ -259,6 +252,26 @@ internal static class AgentsViews
         root.Children.Add(approvalCard);
         root.Children.Add(doneCard);
 
+        void ApplyLang()
+        {
+            allowBtn.Content = Loc.T("glance.agents.allow");
+            allowBtn.ToolTip = Loc.T("glance.agents.allow_tip");
+            AutomationProperties.SetName(allowBtn, (string)allowBtn.Content);
+            denyBtn.Content = Loc.T("glance.agents.deny");
+            denyBtn.ToolTip = Loc.T("glance.agents.deny_tip");
+            AutomationProperties.SetName(denyBtn, (string)denyBtn.Content);
+            focusLabel.Text = Loc.T("glance.agents.open");
+            focusBtn.ToolTip = Loc.T("glance.agents.open_tip");
+            AutomationProperties.SetName(focusBtn, Loc.T("glance.agents.open_window"));
+            dismissAppBtn.ToolTip = Loc.T("glance.dismiss");
+            AutomationProperties.SetName(dismissAppBtn, Loc.T("glance.dismiss"));
+            doneOpenBtn.Content = Loc.T("glance.agents.open_window");
+            doneOpenBtn.ToolTip = Loc.T("glance.agents.open_window_tip");
+            AutomationProperties.SetName(doneOpenBtn, (string)doneOpenBtn.Content);
+            doneCloseBtn.ToolTip = Loc.T("glance.dismiss");
+            AutomationProperties.SetName(doneCloseBtn, Loc.T("glance.dismiss"));
+        }
+
         void Sync()
         {
             var req = st.ActiveApproval;
@@ -274,7 +287,7 @@ internal static class AgentsViews
                 queueLabel.Text = st.QueuedApprovalsCount > 0 ? $"+{st.QueuedApprovalsCount}" : "";
                 queueLabel.Visibility = st.QueuedApprovalsCount > 0 ? Visibility.Visible : Visibility.Collapsed;
                 appProject.Text = string.IsNullOrWhiteSpace(req.Project) ? AgentHook.DisplayName(req.Agent) : req.Project;
-                appSummary.Text = string.IsNullOrWhiteSpace(req.Summary) ? "Cần bạn xác nhận thao tác" : req.Summary;
+                appSummary.Text = string.IsNullOrWhiteSpace(req.Summary) ? Loc.T("glance.agents.confirm_prompt") : req.Summary;
                 appSummary.ToolTip = appSummary.Text;
 
                 allowBtn.Visibility = denyBtn.Visibility = req.CanRespond2Way ? Visibility.Visible : Visibility.Collapsed;
@@ -295,7 +308,7 @@ internal static class AgentsViews
 
                 doneAgentName.Text = done.AgentName;
                 doneProject.Text = string.IsNullOrWhiteSpace(done.Project) ? done.AgentName : done.Project;
-                doneStatus.Text = string.IsNullOrWhiteSpace(done.Detail) ? "Đã hoàn thành tác vụ" : $"Hoàn thành · {done.Detail}";
+                doneStatus.Text = string.IsNullOrWhiteSpace(done.Detail) ? Loc.T("glance.agents.done_default") : Loc.F("glance.agents.done_detail", done.Detail);
                 doneStatus.ToolTip = doneStatus.Text;
 
                 GlanceSlot.SetPriority(root, GlancePriority.AgentPriority);
@@ -319,22 +332,39 @@ internal static class AgentsViews
                 or nameof(AgentsState.ApprovalButtonsEnabled) or nameof(AgentsState.ActiveDone))
                 Sync();
         };
-        Sync();
+        UiKit.Localize(root, () => { ApplyLang(); Sync(); });
         return root;
     }
 
     public static Border Hover(UIElement child)
     {
-        var b = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 4), Child = child };
-        b.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
-        b.MouseEnter += (_, _) => b.SetResourceReference(Border.BackgroundProperty, "ControlHoverBrush");
-        b.MouseLeave += (_, _) => b.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(0, 0, 0, 4),
+            Child = child,
+        };
+        b.SetResourceReference(Border.BackgroundProperty, "CardBrush");
+        b.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
+        b.MouseEnter += (_, _) =>
+        {
+            b.SetResourceReference(Border.BackgroundProperty, "CardHoverBrush");
+            b.SetResourceReference(Border.BorderBrushProperty, "StrokeStrongBrush");
+        };
+        b.MouseLeave += (_, _) =>
+        {
+            b.SetResourceReference(Border.BackgroundProperty, "CardBrush");
+            b.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
+        };
         return b;
     }
 
     public static Button IconButton(string glyph, string tip, Action click)
     {
         var b = new Button { Content = glyph, ToolTip = tip, Width = 26, Height = 26, Margin = new Thickness(4, 0, 0, 0), Style = (Style)Application.Current.FindResource("IconButton") };
+        AutomationProperties.SetName(b, tip);
         b.Click += (_, _) => click();
         return b;
     }
@@ -344,13 +374,16 @@ internal static class AgentsViews
     static FrameworkElement? UsageColumn(AgentsState st, AgentSession s)
     {
         if (!st.Usage.TryGetValue(s.Id, out var u) || u.Today.Tokens == 0) return null;
-        var cost = new TextBlock { Text = Usage.FormatCost(u.Today), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
-        var tokens = UiKit.Text($"{Usage.FormatTokens(u.Today.Tokens)} tokens", "Muted");
+        var cost = new TextBlock { Text = Usage.FormatCost(u.Today), FontSize = 11.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right };
+        System.Windows.Documents.Typography.SetNumeralAlignment(cost, FontNumeralAlignment.Tabular);
+        var tokens = UiKit.Text(Loc.F("agents.tokens", Usage.FormatTokens(u.Today.Tokens)), "Muted");
+        tokens.FontSize = 10.5;
+        System.Windows.Documents.Typography.SetNumeralAlignment(tokens, FontNumeralAlignment.Tabular);
         tokens.HorizontalAlignment = HorizontalAlignment.Right;
-        tokens.Margin = new Thickness(0, 2, 0, 0);
-        var tip = $"Today: {u.Today}";
+        tokens.Margin = new Thickness(0, 1, 0, 0);
+        var tip = $"{Loc.T("agents.today")}: {u.Today}";
         if (u.Total.Tokens != u.Today.Tokens) tip += $"\nWhole session: {u.Total}";
-        if (st.ProjectToday(s.Cwd) is var p && p.Tokens != u.Today.Tokens) tip += $"\nToday in {s.Name}: {p}";
+        if (st.ProjectToday(s.Cwd) is var p && p.Tokens != u.Today.Tokens) tip += $"\n{Loc.T("agents.today")} ({s.Name}): {p}";
         var col = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), Background = Brushes.Transparent, ToolTip = $"{tip}\n{PriceNote}" };
         col.Children.Add(cost);
         col.Children.Add(tokens);
@@ -361,10 +394,12 @@ internal static class AgentsViews
     {
         var today = st.Today;
         if (today.Tokens == 0) return null;
-        var label = UiKit.Text("Today", "Muted");
+        var label = UiKit.Text(Loc.T("agents.today"), "Muted");
+        label.FontWeight = FontWeights.SemiBold;
         var value = UiKit.Text(today.ToString(), "Muted");
+        System.Windows.Documents.Typography.SetNumeralAlignment(value, FontNumeralAlignment.Tabular);
         value.HorizontalAlignment = HorizontalAlignment.Right;
-        var g = new Grid { Margin = new Thickness(10, 0, 10, 6), Background = Brushes.Transparent, ToolTip = $"Every Claude Code session today.\n{PriceNote}" };
+        var g = new Grid { Margin = new Thickness(10, 0, 10, 6), Background = Brushes.Transparent, ToolTip = PriceNote };
         g.Children.Add(label);
         g.Children.Add(value);
         return g;
@@ -372,42 +407,104 @@ internal static class AgentsViews
 
     public static UIElement Row(AgentsModule module, AgentsState st, AgentSession s, UIElement? below = null)
     {
-        var icon = UiKit.Glyph(s.Status == AgentStatus.Done ? Glyphs.Accept : AgentsModule.Icon, 14, s.Status == AgentStatus.Done && s.HasUnseenDone ? "SuccessBrush" : StatusBrush(s.Status));
+        var icon = UiKit.Glyph(s.Status == AgentStatus.Done ? Glyphs.Accept : AgentsModule.Icon, 13.5,
+            s.Status == AgentStatus.Done && s.HasUnseenDone ? "SuccessBrush" : StatusBrush(s.Status));
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         icon.VerticalAlignment = VerticalAlignment.Center;
-        var tile = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(6), Child = icon };
+        var tile = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(7), Child = icon };
         tile.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
 
+        var statusDot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        statusDot.SetResourceReference(Shape.FillProperty,
+            s.Status == AgentStatus.Done && s.HasUnseenDone ? "SuccessBrush" : StatusBrush(s.Status));
+
         var titleText = s.Title.Length > 0 ? s.Title : s.Name;
-        var name = new TextBlock { Text = titleText, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = s.Cwd.Length > 0 ? s.Cwd : null };
-        var titleLine = new StackPanel { Orientation = Orientation.Horizontal };
-        titleLine.Children.Add(name);
-        if (s.HasUnseenDone)
+        var name = new TextBlock
         {
-            var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            dot.SetResourceReference(Shape.FillProperty, "SuccessBrush");
-            titleLine.Children.Add(dot);
-        }
+            Text = titleText,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = s.Cwd.Length > 0 ? s.Cwd : null,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var titleLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        titleLine.Children.Add(statusDot);
+        titleLine.Children.Add(name);
 
         var meta = UiKit.Text(Meta(s), "Muted");
+        meta.FontSize = 11;
         meta.TextWrapping = TextWrapping.NoWrap;
         meta.TextTrimming = TextTrimming.CharacterEllipsis;
-        meta.Margin = new Thickness(0, 2, 0, 0);
+        meta.Margin = new Thickness(0, 1.5, 0, 0);
         if (s.Status == AgentStatus.NeedsYou) meta.SetResourceReference(TextBlock.ForegroundProperty, "WarningBrush");
+
         var text = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(titleLine);
         text.Children.Add(meta);
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), MinWidth = 60 };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+
+        if (s.Status == AgentStatus.NeedsYou && st.ActiveApproval is { CanRespond2Way: true } req && ReferenceEquals(req.Session, s))
+        {
+            var allowBtn = new Button
+            {
+                Style = (Style)Application.Current.FindResource("AccentButton"),
+                Content = Loc.T("glance.agents.allow"),
+                ToolTip = Loc.T("glance.agents.allow_tip"),
+                Padding = new Thickness(10, 3, 10, 3),
+                FontSize = 11,
+                IsEnabled = st.ApprovalButtonsEnabled,
+            };
+            AutomationProperties.SetName(allowBtn, Loc.T("glance.agents.allow"));
+            allowBtn.Click += (_, _) => module.RespondApproval(req, "allow");
+
+            var denyBtn = new Button
+            {
+                Content = Loc.T("glance.agents.deny"),
+                ToolTip = Loc.T("glance.agents.deny_tip"),
+                Padding = new Thickness(9, 3, 9, 3),
+                Margin = new Thickness(5, 0, 2, 0),
+                FontSize = 11,
+                IsEnabled = st.ApprovalButtonsEnabled,
+            };
+            denyBtn.SetResourceReference(Control.ForegroundProperty, "DangerBrush");
+            AutomationProperties.SetName(denyBtn, Loc.T("glance.agents.deny"));
+            denyBtn.Click += (_, _) => module.RespondApproval(req, "deny");
+
+            void OnApprovalSync(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName is nameof(AgentsState.ApprovalButtonsEnabled) or nameof(AgentsState.ActiveApproval))
+                {
+                    var active = ReferenceEquals(st.ActiveApproval, req) && st.ApprovalButtonsEnabled;
+                    allowBtn.IsEnabled = active;
+                    denyBtn.IsEnabled = active;
+                }
+            }
+            st.PropertyChanged += OnApprovalSync;
+            buttons.Unloaded += (_, _) => st.PropertyChanged -= OnApprovalSync;
+
+            buttons.Children.Add(allowBtn);
+            buttons.Children.Add(denyBtn);
+        }
+
         if (s.Window != 0 || s.Link.Length > 0 || s.Agent == "antigravity")
-            buttons.Children.Add(IconButton(ShowGlyph, s.Link.Length > 0 ? "Open the session" : s.T3Thread is not null ? "Show T3 Code" : s.Agent == "antigravity" ? "Show Antigravity" : "Show its terminal", () => module.Show(s)));
-        if (s.Status is AgentStatus.Done or AgentStatus.Ready) buttons.Children.Add(IconButton(Glyphs.Close, "Clear", () => module.Dismiss(s)));
+        {
+            var showTip = s.Link.Length > 0 ? Loc.T("agents.show_session")
+                : s.T3Thread is not null ? Loc.T("agents.show_t3")
+                : s.Agent == "antigravity" ? Loc.T("agents.show_agy")
+                : Loc.T("agents.show_term");
+            buttons.Children.Add(IconButton(ShowGlyph, showTip, () => module.Show(s)));
+        }
+        if (s.Status is AgentStatus.Done or AgentStatus.Ready)
+            buttons.Children.Add(IconButton(Glyphs.Close, Loc.T("agents.clear"), () => module.Dismiss(s)));
 
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(tile, 0);
         Grid.SetColumn(text, 1);
         Grid.SetColumn(buttons, 3);
         g.Children.Add(tile);
@@ -429,12 +526,13 @@ internal static class AgentsViews
 /// <summary>The tab: every session, the ones that need you first, then what agents left running.</summary>
 internal sealed class AgentsTab : Grid
 {
-    const string Expand = "", Collapse = "";
+    const string Expand = "\uE76C", Collapse = "\uE70D";
 
     readonly AgentsModule _module;
     readonly AgentsState _st;
     readonly StackPanel _rows = new() { Margin = new Thickness(0, 0, 0, 12) };
     readonly FrameworkElement _empty;
+    readonly Button? _openSettingsBtn;
     readonly Dictionary<int, TextBlock> _metas = [];
     readonly Dictionary<string, TextBlock> _summaries = [];
     string _shape = "";
@@ -444,22 +542,28 @@ internal sealed class AgentsTab : Grid
     {
         _module = module;
         _st = st;
-        Margin = new Thickness(19, 2, 19, 0);
-        _empty = Placeholder.Create(AgentsModule.Icon, "No agents running", "");
+        Margin = new Thickness(19, 6, 19, 0);
+        _empty = Placeholder.Create(AgentsModule.Icon, Loc.T("agents.empty_title"), "");
         if (_empty is Panel p)
         {
-            var open = new Button { Content = "Open settings", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(12, 4, 12, 4) };
-            open.Click += (_, _) => module.OpenSettings();
-            p.Children.Add(open);
+            _openSettingsBtn = new Button
+            {
+                Content = Loc.T("agents.open_settings"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 12, 0, 0),
+                Padding = new Thickness(12, 4, 12, 4),
+            };
+            _openSettingsBtn.Click += (_, _) => module.OpenSettings();
+            p.Children.Add(_openSettingsBtn);
         }
         var texts = ((Panel)_empty).Children.OfType<TextBlock>().Skip(1).ToList();
         void Empty()
         {
             (texts[0].Text, texts[1].Text) = AgentsStatus.Empty(module.ConnectedKinds());
+            if (_openSettingsBtn is not null) _openSettingsBtn.Content = Loc.T("agents.open_settings");
         }
         module.HooksChanged += Empty;
         IsVisibleChanged += (_, e) => { if (e.NewValue is true) Empty(); };
-        Empty();
         Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = _rows });
         Children.Add(_empty);
         st.Changed += Render;
@@ -469,7 +573,7 @@ internal sealed class AgentsTab : Grid
             foreach (var g in _st.Groups) if (_metas.TryGetValue(g.Root, out var t)) t.Text = Meta(g);
             foreach (var (id, t) in _summaries) t.Text = Summary(Groups(id));
         };
-        Render();
+        UiKit.Localize(this, () => { Empty(); Render(); });
     }
 
     string Shape() => string.Join(",", _st.Groups.Select(g => $"{g.Session}:{g.Root}:{g.LeftRunning}"));
@@ -488,10 +592,10 @@ internal sealed class AgentsTab : Grid
         if (_st.Sessions.Count > 0 && AgentsViews.TodayLine(_st) is { } today) _rows.Children.Add(today);
         foreach (var s in _st.Sessions) _rows.Children.Add(AgentsViews.Row(_module, _st, s, Processes(s)));
         if (left.Count == 0) return;
-        var header = new TextBlock { Text = "Left running", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 8, 0, 0) };
+        var header = new TextBlock { Text = Loc.T("agents.left_running"), FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 8, 0, 0) };
         _rows.Children.Add(header);
-        var hint = UiKit.Text("Started by agents whose shell or session has ended. Nothing will stop these for you.", "Muted");
-        hint.Margin = new Thickness(2, 2, 0, 8);
+        var hint = UiKit.Text(Loc.T("agents.left_hint"), "Muted");
+        hint.Margin = new Thickness(2, 2, 0, 6);
         _rows.Children.Add(hint);
         foreach (var g in left) _rows.Children.Add(AgentsViews.Hover(GroupRow(g)));
     }
@@ -505,6 +609,7 @@ internal sealed class AgentsTab : Grid
         chevron.Margin = new Thickness(0, 0, 6, 0);
         var text = UiKit.Text(Summary(groups), "Muted");
         text.TextWrapping = TextWrapping.NoWrap;
+        System.Windows.Documents.Typography.SetNumeralAlignment(text, FontNumeralAlignment.Tabular);
         _summaries[s.Id] = text;
         var line = new StackPanel { Orientation = Orientation.Horizontal };
         line.Children.Add(chevron);
@@ -512,9 +617,9 @@ internal sealed class AgentsTab : Grid
         var toggle = new Button
         {
             Content = line, Padding = new Thickness(8, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left,
-            ToolTip = s.Expanded ? "Hide processes" : "Show processes",
+            ToolTip = Loc.T(s.Expanded ? "agents.proc_hide" : "agents.proc_show"),
         };
-        AutomationProperties.SetName(toggle, toggle.ToolTip as string);
+        AutomationProperties.SetName(toggle, (string)toggle.ToolTip);
         toggle.Click += (_, _) => { s.Expanded = !s.Expanded; Render(); };
 
         var panel = new StackPanel { Margin = new Thickness(32, 4, 0, 0) };
@@ -523,7 +628,7 @@ internal sealed class AgentsTab : Grid
             foreach (var g in groups)
             {
                 var row = GroupRow(g);
-                row.Margin = new Thickness(6, 6, 0, 0);
+                row.Margin = new Thickness(6, 5, 0, 0);
                 panel.Children.Add(row);
             }
         return panel;
@@ -535,7 +640,7 @@ internal sealed class AgentsTab : Grid
         var count = list.Sum(g => g.Members.Length);
         return string.Join(" · ", new[]
         {
-            count == 1 ? "1 process" : $"{count} processes",
+            count == 1 ? Loc.T("agents.proc_one") : Loc.F("agents.proc_many", count),
             ProcessTracker.Size(list.Sum(g => g.Memory)),
             ProcessTracker.PortText([.. list.SelectMany(g => g.Ports).Distinct().Order()]),
         }.Where(t => t.Length > 0));
@@ -545,11 +650,13 @@ internal sealed class AgentsTab : Grid
 
     FrameworkElement GroupRow(ProcGroup g)
     {
-        var label = new TextBlock { Text = g.Label, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = g.Label };
+        var label = new TextBlock { Text = g.Label, FontSize = 11.5, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = g.Label };
         var meta = UiKit.Text(Meta(g), "Muted");
+        meta.FontSize = 10.5;
+        System.Windows.Documents.Typography.SetNumeralAlignment(meta, FontNumeralAlignment.Tabular);
         meta.TextWrapping = TextWrapping.NoWrap;
         meta.TextTrimming = TextTrimming.CharacterEllipsis;
-        meta.Margin = new Thickness(0, 2, 0, 0);
+        meta.Margin = new Thickness(0, 1, 0, 0);
         _metas[g.Root] = meta;
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(label);
@@ -558,18 +665,18 @@ internal sealed class AgentsTab : Grid
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
         if (_confirm == g.Root)
         {
-            var ask = UiKit.Text(g.Members.Length == 1 ? "End this process?" : $"End {g.Members.Length} processes?", "Muted");
+            var ask = UiKit.Text(g.Members.Length == 1 ? Loc.T("agents.end_one") : Loc.F("agents.end_many", g.Members.Length), "Muted");
             ask.VerticalAlignment = VerticalAlignment.Center;
             ask.TextWrapping = TextWrapping.NoWrap;
-            var stop = new Button { Content = "Stop", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 2, 12, 2), Style = (Style)Application.Current.FindResource("AccentButton") };
+            var stop = new Button { Content = Loc.T("agents.stop"), Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 2, 10, 2), Style = (Style)Application.Current.FindResource("AccentButton") };
             stop.Click += (_, _) => { _confirm = 0; _module.Stop(g); Render(); };
             buttons.Children.Add(ask);
             buttons.Children.Add(stop);
-            buttons.Children.Add(AgentsViews.IconButton(Glyphs.Close, "Cancel", () => { _confirm = 0; Render(); }));
+            buttons.Children.Add(AgentsViews.IconButton(Glyphs.Close, Loc.T("agents.cancel"), () => { _confirm = 0; Render(); }));
         }
         else
         {
-            var stop = new Button { Content = "Stop", Padding = new Thickness(12, 2, 12, 2), ToolTip = "End it and everything it started" };
+            var stop = new Button { Content = Loc.T("agents.stop"), Padding = new Thickness(10, 2, 10, 2), FontSize = 11, ToolTip = Loc.T("agents.stop_tip") };
             stop.Click += (_, _) => { _confirm = g.Root; Render(); };
             buttons.Children.Add(stop);
         }
@@ -591,8 +698,8 @@ internal static class AgentsSettings
 
     public static FrameworkElement Create(AgentsModule m, AgentsConfig cfg, bool readOnly)
     {
-        var page = UiKit.Page("Agents");
-        page.Children.Add(UiKit.SettingsIntro("T3 Code tự động đồng bộ khi chạy. Claude Code, Codex và Google Antigravity sử dụng hook cục bộ trỏ về MyIsland.exe (luôn sao lưu .bak trước khi sửa)."));
+        var page = UiKit.Page(Loc.T("settings.agents.title"));
+        page.Children.Add(UiKit.SettingsIntro(Loc.T("settings.agents.intro")));
 
         // ----- hook connections -----
         var syncs = new List<Action>();
@@ -606,7 +713,7 @@ internal static class AgentsSettings
         {
             if (readOnly) hooks.Demo = hooks is AntigravityHooks ? HookStatus.NotInstalled : HookStatus.Connected;
             var button = new Button { MinWidth = 96, IsEnabled = !readOnly };
-            AutomationProperties.SetName(button, $"Connect {hooks.Title}");
+            AutomationProperties.SetName(button, Loc.F("settings.agents.connect", hooks.Title));
             var row = UiKit.SettingsRow(hooks.Title, "", button);
             var hint = (TextBlock)((StackPanel)row.Children[0]).Children[1];
             hookRows.Add(row);
@@ -616,15 +723,15 @@ internal static class AgentsSettings
             {
                 var (status, detail) = hooks.Check();
                 connected = status == HookStatus.Connected;
-                button.Content = connected ? "Disconnect" : status == HookStatus.OtherCopy ? "Use this copy" : $"Connect {hooks.Title}";
+                button.Content = connected ? Loc.T("settings.agents.disconnect") : status == HookStatus.OtherCopy ? Loc.T("settings.agents.use_copy") : Loc.F("settings.agents.connect", hooks.Title);
                 if (connected) button.ClearValue(FrameworkElement.StyleProperty);
                 else button.Style = (Style)Application.Current.FindResource("AccentButton");
                 var (text, brush) = status switch
                 {
                     HookStatus.Connected => AgentsStatus.Connected(hooks.Kind, readOnly ? hooks is ClaudeHooks : m.Seen(hooks.Kind)),
-                    HookStatus.OtherCopy => ($"Connected to another copy of MyIsland ({detail}).", "WarningBrush"),
-                    HookStatus.Error => ($"Could not read {hooks.FileName}: {detail}", "DangerBrush"),
-                    _ => ($"Gắn hook vào {hooks.ShownPath} và sao lưu tệp .bak trước khi sửa.", "TextSecondaryBrush"),
+                    HookStatus.OtherCopy => (Loc.F("settings.agents.other_copy", detail), "WarningBrush"),
+                    HookStatus.Error => (Loc.F("settings.agents.read_err", hooks.FileName, detail), "DangerBrush"),
+                    _ => (Loc.F("settings.agents.add_hint", hooks.ShownPath), "TextSecondaryBrush"),
                 };
                 hint.Text = text;
                 hint.SetResourceReference(TextBlock.ForegroundProperty, brush);
@@ -639,12 +746,12 @@ internal static class AgentsSettings
                 catch (Exception ex) { error = ex.Message; Core.Log.Warn($"Changing {hooks.Title} hooks failed", ex); }
                 if (error is null) m.ConnectionChanged(hooks.Kind);
                 Sync();
-                if (error is not null) { hint.Text = $"Could not change {hooks.FileName}: {error}"; hint.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush"); }
+                if (error is not null) { hint.Text = Loc.F("settings.agents.change_err", hooks.FileName, error); hint.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush"); }
                 button.IsEnabled = true;
             };
             Sync();
         }
-        page.Children.Add(UiKit.SettingsGroup(hookRows, "Kết nối Agent"));
+        page.Children.Add(UiKit.SettingsGroup(hookRows, Loc.T("settings.agents.group_hooks")));
 
         void SyncAll() { foreach (var sync in syncs) sync(); }
         page.Loaded += (_, _) => { m.HooksChanged += SyncAll; SyncAll(); };
@@ -652,7 +759,7 @@ internal static class AgentsSettings
 
         // ----- pop-up & 2-way approval -----
         var doneDuration = new ComboBox { Width = 140 };
-        foreach (var s in DonePopupSeconds) doneDuration.Items.Add($"{s} giây");
+        foreach (var s in DonePopupSeconds) doneDuration.Items.Add(Loc.F("settings.agents.seconds_n", s));
         doneDuration.SelectedIndex = Array.IndexOf(DonePopupSeconds, DonePopupSeconds.MinBy(v => Math.Abs(v - cfg.DonePopupSeconds)));
         doneDuration.SelectionChanged += (_, _) =>
         {
@@ -661,46 +768,46 @@ internal static class AgentsSettings
 
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Duyệt lệnh 2 chiều ngay trên thanh nổi",
-                "Tự bung thẻ Đồng ý / Từ chối / Mở cửa sổ khi Agent xin phép chạy lệnh (có khóa an toàn 700 ms chống bấm nhầm).",
+            UiKit.SettingsRow(Loc.T("settings.agents.two_way"),
+                Loc.T("settings.agents.two_way_hint"),
                 UiKit.Toggle(cfg.TwoWayApproval, on => { cfg.TwoWayApproval = on; m.SaveSettings(); })),
-            UiKit.SettingsRow("Pop-up khi Agent hoàn thành",
-                "Tự bung thẻ thông báo trên Glance khi một phiên Agent chạy xong tác vụ.",
+            UiKit.SettingsRow(Loc.T("settings.agents.popup_done"),
+                Loc.T("settings.agents.popup_done_hint"),
                 UiKit.Toggle(cfg.PopupDone, on => { cfg.PopupDone = on; m.SaveSettings(); })),
-            UiKit.SettingsRow("Thời gian hiển thị pop-up hoàn thành",
-                "Tạm dừng đếm ngược khi rê chuột lên đảo (mặc định 7 giây).",
+            UiKit.SettingsRow(Loc.T("settings.agents.done_sec"),
+                Loc.T("settings.agents.done_sec_hint"),
                 doneDuration),
-        ], "Pop-up trên thanh nổi"));
+        ], Loc.T("settings.agents.group_popup")));
 
         // ----- sounds -----
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Âm báo khi Agent cần duyệt",
-                "Không phát trong Game mode hoặc khi micro đang họp. Đổi âm thanh tại Settings, Sounds.",
+            UiKit.SettingsRow(Loc.T("settings.agents.sound_needs"),
+                Loc.T("settings.agents.sound_hint"),
                 UiKit.Toggle(cfg.SoundNeedsYou, on => { cfg.SoundNeedsYou = on; m.SaveSettings(); })),
-            UiKit.SettingsRow("Âm báo khi Agent xong việc",
-                "Không phát trong Game mode hoặc khi micro đang họp. Đổi âm thanh tại Settings, Sounds.",
+            UiKit.SettingsRow(Loc.T("settings.agents.sound_done"),
+                Loc.T("settings.agents.sound_hint"),
                 UiKit.Toggle(cfg.SoundDone, on => { cfg.SoundDone = on; m.SaveSettings(); })),
-        ], "Âm báo"));
+        ], Loc.T("settings.agents.group_sounds")));
 
         // ----- quick tests -----
-        var testApproval = new Button { Content = "Thử pop-up Agent xin duyệt", Padding = new Thickness(14, 6, 14, 6), IsEnabled = !readOnly };
-        AutomationProperties.SetName(testApproval, "Thử pop-up Agent xin duyệt");
+        var testApproval = new Button { Content = Loc.T("settings.agents.test_approval_btn"), Padding = new Thickness(12, 6, 12, 6), IsEnabled = !readOnly };
+        AutomationProperties.SetName(testApproval, Loc.T("settings.agents.test_approval_btn"));
         testApproval.Click += (_, _) => m.SendApprovalTest();
 
-        var testDone = new Button { Content = "Thử pop-up Agent hoàn thành", Padding = new Thickness(14, 6, 14, 6), IsEnabled = !readOnly };
-        AutomationProperties.SetName(testDone, "Thử pop-up Agent hoàn thành");
+        var testDone = new Button { Content = Loc.T("settings.agents.test_done_btn"), Padding = new Thickness(12, 6, 12, 6), IsEnabled = !readOnly };
+        AutomationProperties.SetName(testDone, Loc.T("settings.agents.test_done_btn"));
         testDone.Click += (_, _) => m.SendDoneTest();
 
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Kiểm thử thẻ xin duyệt 2 chiều",
-                "Kiểm tra ngay bố cục Đồng ý / Từ chối / Mở cửa sổ và khóa an toàn 700 ms trên Glance.",
+            UiKit.SettingsRow(Loc.T("settings.agents.test_approval_row"),
+                Loc.T("settings.agents.test_approval_hint"),
                 testApproval),
-            UiKit.SettingsRow("Kiểm thử thẻ hoàn thành",
-                "Kiểm tra ngay thẻ thông báo hoàn thành và cơ chế tạm dừng khi rê chuột.",
+            UiKit.SettingsRow(Loc.T("settings.agents.test_done_row"),
+                Loc.T("settings.agents.test_done_hint"),
                 testDone),
-        ], "Kiểm thử nhanh"));
+        ], Loc.T("settings.agents.group_test")));
 
         return page;
     }

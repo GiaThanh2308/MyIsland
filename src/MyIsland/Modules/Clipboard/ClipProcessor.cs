@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using MyIsland.Core;
 
 namespace MyIsland.Modules.Clipboard;
 
@@ -37,16 +38,16 @@ internal static class ClipProcessor
             case ClipKind.Path:
                 preview = Cut(Collapse(t), 150);
                 var linesCount = t.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
-                meta = linesCount > 1 ? $"Đường dẫn · {linesCount} mục" : "Đường dẫn";
+                meta = linesCount > 1 ? Loc.F("clipboard.meta.path_n", linesCount) : Loc.T("clipboard.meta.path");
                 break;
             case ClipKind.Code:
                 var lines = t.Split('\n');
                 preview = string.Join('\n', lines.Select(l => l.Trim()).Where(l => l.Length > 1 || !"{}();".Contains(l)).Take(2).Select(l => Cut(l, 80)));
-                meta = $"Mã nguồn · {lines.Length} dòng";
+                meta = Loc.F("clipboard.meta.code_n", lines.Length);
                 break;
             default:
                 preview = Cut(Collapse(t), 150);
-                meta = $"Văn bản · {t.Length:N0} ký tự";
+                meta = Loc.F("clipboard.meta.text_n", t.Length);
                 break;
         }
         return new ClipEntry
@@ -73,7 +74,7 @@ internal static class ClipProcessor
             Text = text,
             Preview = preview,
             Line = Cut(preview, 60),
-            Meta = paths.Count == 1 ? "Đường dẫn tệp" : $"Đường dẫn · {paths.Count} tệp",
+            Meta = paths.Count == 1 ? Loc.T("clipboard.meta.file_one") : Loc.F("clipboard.meta.file_n", paths.Count),
         };
     }
 
@@ -178,9 +179,9 @@ internal static class ClipProcessor
             Png = png,
             ImageFileName = entryId + ".png",
             Thumb = thumb,
-            Preview = "Hình ảnh",
-            Line = $"Ảnh · {src.PixelWidth} x {src.PixelHeight}",
-            Meta = $"Ảnh · {src.PixelWidth} x {src.PixelHeight} · {Size(png.Length)}",
+            Preview = Loc.T("clipboard.meta.image_preview"),
+            Line = Loc.F("clipboard.meta.image_line", src.PixelWidth, src.PixelHeight),
+            Meta = Loc.F("clipboard.meta.image_meta", src.PixelWidth, src.PixelHeight, Size(png.Length)),
         };
     }
 
@@ -203,9 +204,9 @@ internal static class ClipProcessor
                 Thumb = thumb,
                 Created = created,
                 Pinned = pinned,
-                Preview = "Hình ảnh",
-                Line = $"Ảnh · {w} x {h}",
-                Meta = $"Ảnh · {w} x {h} · {Size(png.Length)}",
+                Preview = Loc.T("clipboard.meta.image_preview"),
+                Line = Loc.F("clipboard.meta.image_line", w, h),
+                Meta = Loc.F("clipboard.meta.image_meta", w, h, Size(png.Length)),
             };
         }
         catch { return null; }

@@ -2,26 +2,30 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:MyIsland.Modules.Clipboard"
-        Title="Quick Paste" Width="316" SizeToContent="Height" MaxHeight="390"
+        Title="Quick Paste" Width="320" SizeToContent="Height" MaxHeight="396"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ShowInTaskbar="False" ShowActivated="False" Topmost="True" ResizeMode="NoResize"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
-        FontFamily="{StaticResource UiFont}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}">
+        FontFamily="{StaticResource UiFont}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}"
+        Typography.NumeralAlignment="Tabular">
     <Window.Resources>
         <Style x:Key="FlyoutRow" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource ControlBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource StrokeBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="9,7"/>
+            <Setter Property="Padding" Value="8,8"/>
             <Setter Property="Margin" Value="0,0,0,4"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource StrokeStrongBrush}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
         <DataTemplate x:Key="FlyoutItemTemplate" DataType="{x:Type local:ClipEntry}">
-            <Border Style="{StaticResource FlyoutRow}" MouseLeftButtonUp="OnItemClick" ToolTip="Nhấn để dán trực tiếp">
+            <Border Style="{StaticResource FlyoutRow}" MouseLeftButtonUp="OnItemClick" ToolTip="{Binding DataContext.ItemTip, RelativeSource={RelativeSource AncestorType=Window}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -79,7 +83,7 @@
 
     <Grid>
         <Border x:Name="Frame" Margin="8" Background="{DynamicResource SurfaceRaisedBrush}" BorderBrush="{DynamicResource StrokeStrongBrush}"
-                BorderThickness="1" CornerRadius="14" Padding="10,9,10,8">
+                BorderThickness="1" CornerRadius="16" Padding="8,8,8,8">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -88,15 +92,15 @@
             </Grid.RowDefinitions>
 
             <!-- Header -->
-            <DockPanel Margin="2,0,0,7" LastChildFill="False">
+            <DockPanel Margin="4,2,0,8" LastChildFill="False">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="&#xE77F;" Style="{StaticResource Glyph}" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="Quick Paste" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="&#xE77F;" Style="{StaticResource Glyph}" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="HeaderTitle" Text="Quick Paste" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                 </StackPanel>
-                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="24" Height="24" Content="&#xE711;"
-                        ToolTip="Đóng Quick Paste" AutomationProperties.Name="Đóng Quick Paste" Click="OnCloseClick"/>
+                <Button x:Name="CloseBtn" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="24" Height="24" Content="&#xE711;"
+                        ToolTip="Close Quick Paste" AutomationProperties.Name="Close Quick Paste" Click="OnCloseClick"/>
                 <ToggleButton x:Name="PlainTextToggle" DockPanel.Dock="Right" Style="{StaticResource IconToggle}" Width="24" Height="24"
-                              Content="&#xE8D2;" ToolTip="Dán văn bản thuần (Plain Text)" AutomationProperties.Name="Dán văn bản thuần"
+                              Content="&#xE8D2;" ToolTip="Paste as plain text" AutomationProperties.Name="Plain text mode"
                               Margin="0,0,4,0" Checked="OnPlainChanged" Unchecked="OnPlainChanged"/>
             </DockPanel>
 
@@ -106,16 +110,16 @@
                     <ItemsControl x:Name="ItemsList" ItemTemplate="{StaticResource FlyoutItemTemplate}"/>
                     <StackPanel x:Name="EmptyState" Margin="8,16" HorizontalAlignment="Center" Visibility="Collapsed">
                         <TextBlock Text="&#xE8C8;" Style="{StaticResource Glyph}" FontSize="18" Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center"/>
-                        <TextBlock Text="Clipboard đang trống" Style="{StaticResource Muted}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="EmptyText" Text="Clipboard is empty" Style="{StaticResource Caption}" Margin="0,8,0,0" HorizontalAlignment="Center"/>
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
 
             <!-- Footer -->
-            <DockPanel Grid.Row="2" Margin="2,5,2,0">
-                <TextBlock x:Name="PlainBadge" DockPanel.Dock="Right" Text="Văn bản thuần" FontSize="10.5" FontWeight="SemiBold"
+            <DockPanel Grid.Row="2" Margin="4,6,4,0">
+                <TextBlock x:Name="PlainBadge" DockPanel.Dock="Right" Text="Plain text" FontSize="10.5" FontWeight="SemiBold"
                            Foreground="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
-                <TextBlock Text="Nhấn mục để dán vào vị trí con trỏ" Style="{StaticResource Muted}" FontSize="10.5"/>
+                <TextBlock x:Name="FooterHint" Text="Click an item to paste at cursor" Style="{StaticResource Caption}" FontSize="11"/>
             </DockPanel>
         </Grid>
     </Border>

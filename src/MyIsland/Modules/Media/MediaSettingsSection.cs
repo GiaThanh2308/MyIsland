@@ -2,45 +2,59 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Modules.Media;
 
 internal static class MediaSettingsSection
 {
-    static readonly (LyricsBarMode Mode, string Label, string ShortLabel, string Tip)[] LyricsBarModes =
+    static readonly (LyricsBarMode Mode, string LabelKey, string ShortKey, string TipKey)[] LyricsBarModes =
     [
-        (LyricsBarMode.OnlyWhenLyricsFound, "Chỉ khi có lời đồng bộ (Mặc định)", "Khi có lời",
-            "Chỉ hiện dải bên dưới khi tìm thấy lời bài hát đồng bộ (LRC); tự động ẩn khi mở video YouTube hoặc bài hát không có lời."),
-        (LyricsBarMode.AlwaysWithFallback, "Luôn hiện (kèm Tên bài hát · Ca sĩ)", "Luôn hiện",
-            "Hiện lời đồng bộ nếu có, nếu không có thì hiện Tên bài hát · Ca sĩ."),
-        (LyricsBarMode.Off, "Tắt hẳn", "Tắt",
-            "Tắt hoàn toàn dải hiển thị lời bài hát bên dưới thanh nổi."),
+        (LyricsBarMode.OnlyWhenLyricsFound, "settings.media.mode_when_found", "settings.media.mode_when_found_short", "settings.media.mode_when_found_tip"),
+        (LyricsBarMode.AlwaysWithFallback, "settings.media.mode_always", "settings.media.mode_always_short", "settings.media.mode_always_tip"),
+        (LyricsBarMode.Off, "settings.media.mode_off", "settings.media.mode_off_short", "settings.media.mode_off_tip"),
     ];
 
     public static FrameworkElement Create(MediaModule module, MediaSettings cfg)
     {
-        var page = UiKit.Page("Now playing");
-        page.Children.Add(UiKit.SettingsIntro("Configure synchronized lyrics and how media appears in the collapsed pill."));
+        var page = UiKit.Page(Loc.T("settings.media.title"));
+        page.Children.Add(UiKit.SettingsIntro(Loc.T("settings.media.intro")));
+
+        var showTitleToggle = UiKit.Toggle(cfg.ShowTitleInPill, on => { cfg.ShowTitleInPill = on; module.SaveSettings(); });
+        AutomationProperties.SetAutomationId(showTitleToggle, "media-show-title-in-pill");
+        var showArtistToggle = UiKit.Toggle(cfg.ShowArtistInPill, on => { cfg.ShowArtistInPill = on; module.SaveSettings(); });
+        AutomationProperties.SetAutomationId(showArtistToggle, "media-show-artist-in-pill");
+
+        var pillRows = new List<FrameworkElement>
+        {
+            UiKit.SettingsRow(Loc.T("settings.media.show_title"),
+                Loc.T("settings.media.show_title_hint"),
+                showTitleToggle),
+            UiKit.SettingsRow(Loc.T("settings.media.show_artist"),
+                Loc.T("settings.media.show_artist_hint"),
+                showArtistToggle),
+        };
+        page.Children.Add(UiKit.SettingsGroup(pillRows, Loc.T("settings.media.pill_group")));
 
         var lyricsBarCombo = CreateLyricsBarModeCombo(cfg, module.SaveSettings);
 
         var rows = new List<FrameworkElement>
         {
-            UiKit.SettingsRow("Dải lời bài hát bên dưới thanh nổi",
-                "Chỉ hiện khi có lời đồng bộ (tự ẩn khi mở YouTube/không có lời), luôn hiện kèm tên bài hát dự phòng, hoặc tắt hẳn.",
+            UiKit.SettingsRow(Loc.T("settings.media.lyrics_bar"),
+                Loc.T("settings.media.lyrics_bar_hint"),
                 lyricsBarCombo),
-            UiKit.SettingsRow("Show lyrics in pill",
-                "Display the active synced lyric line in place of the track title on the left of the collapsed pill.",
+            UiKit.SettingsRow(Loc.T("settings.media.show_lyrics_pill"),
+                Loc.T("settings.media.show_lyrics_pill_hint"),
                 UiKit.Toggle(cfg.ShowLyricsInPill, on => { cfg.ShowLyricsInPill = on; module.SaveSettings(); })),
-            UiKit.SettingsRow("Fetch lyrics online",
-                "Look up lyrics from lrclib.net when not found in %LocalAppData%\\MyIsland\\lyrics\\*.lrc.",
+            UiKit.SettingsRow(Loc.T("settings.media.fetch_online"),
+                Loc.T("settings.media.fetch_online_hint"),
                 UiKit.Toggle(cfg.OnlineLyricsEnabled, on => { cfg.OnlineLyricsEnabled = on; module.SaveSettings(); })),
-            UiKit.SettingsRow("Cho phép dùng phụ đề tự động của YouTube khi không có lời",
-                "Khi không tìm thấy lời chuẩn hoặc phụ đề thủ công trên YouTube, thử dùng phụ đề tự động (tắt mặc định để tránh sai chữ).",
+            UiKit.SettingsRow(Loc.T("settings.media.yt_auto"),
+                Loc.T("settings.media.yt_auto_hint"),
                 UiKit.Toggle(cfg.AllowYouTubeAutoCaptions, on => { cfg.AllowYouTubeAutoCaptions = on; module.SaveSettings(); })),
         };
-        page.Children.Add(UiKit.SettingsGroup(rows, "Lyrics"));
+        page.Children.Add(UiKit.SettingsGroup(rows, Loc.T("settings.media.lyrics_group")));
         return page;
     }
 
@@ -48,8 +62,8 @@ internal static class MediaSettingsSection
     {
         var combo = new ComboBox { Width = 260 };
         AutomationProperties.SetAutomationId(combo, "media-lyrics-bar-mode");
-        foreach (var (_, label, _, _) in LyricsBarModes)
-            combo.Items.Add(label);
+        foreach (var (_, labelKey, _, _) in LyricsBarModes)
+            combo.Items.Add(Loc.T(labelKey));
 
         var syncing = false;
         void Sync()
@@ -81,14 +95,14 @@ internal static class MediaSettingsSection
         var buttons = new List<(LyricsBarMode Mode, RadioButton Button)>(LyricsBarModes.Length);
         var syncing = false;
 
-        foreach (var (mode, _, shortLabel, tip) in LyricsBarModes)
+        foreach (var (mode, _, shortKey, tipKey) in LyricsBarModes)
         {
             var m = mode;
             var rb = new RadioButton
             {
                 Style = (Style)Application.Current.FindResource("SegmentButton"),
-                Content = shortLabel,
-                ToolTip = tip,
+                Content = Loc.T(shortKey),
+                ToolTip = Loc.T(tipKey),
                 GroupName = "general-lyrics-bar-mode",
             };
             AutomationProperties.SetAutomationId(rb, "general-lyrics-bar-mode-" + m.ToString().ToLowerInvariant());

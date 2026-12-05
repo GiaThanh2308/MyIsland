@@ -27,7 +27,12 @@ public sealed class StatsModule : INotchModule, ICadenceAware
     {
         _ctx = ctx;
         ctx.Cards.Register(new CardDescriptor("stats", "System", 10, () => new StatsCard { DataContext = _st }));
-        ctx.Segments.Register(new SegmentDescriptor("stats.pill", SegmentSlot.PillRight, 10, () => StatsSegments.Pill(_st, on => _gpuPill = on)));
+        ctx.Segments.Register(new SegmentDescriptor("stats.pill", SegmentSlot.PillRight, 10, () => StatsSegments.Pill(_st, on =>
+        {
+            var prev = _gpuPill;
+            _gpuPill = on;
+            if (on && !prev) _sampleTimer?.Change(0, Timeout.Infinite);
+        })));
         ctx.Segments.Register(new SegmentDescriptor("stats.compact", SegmentSlot.CompactRight, 10, () => StatsSegments.CompactClock(_st)));
         ctx.Segments.Register(new SegmentDescriptor("stats.game.cpu", SegmentSlot.GameBar, 20, () => StatsSegments.GameCpu(_st), "CPU"));
         ctx.Segments.Register(new SegmentDescriptor("stats.game.gpu", SegmentSlot.GameBar, 30, () => StatsSegments.GameGpu(_st, on => _gpuGame = on), "GPU", "Usage and temperature. Only when the system reports GPU usage."));

@@ -8,6 +8,7 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using Windows.Data.Pdf;
 using Windows.Storage.Streams;
+using MyIsland.Core;
 using MyIsland.Theme;
 using IOPath = System.IO.Path;
 
@@ -65,7 +66,88 @@ public partial class PdfWorkspaceWindow : Window
         _mode = initialMode is OfficeToolId.PdfOrganize or OfficeToolId.PdfAnnotate ? initialMode : OfficeToolId.PdfViewer;
 
         InitToolbarChoices();
+        ApplyLocalization();
         ApplyMode(_mode);
+        Loc.LanguageChanged += RefreshLocalization;
+        Closed += (_, _) => Loc.LanguageChanged -= RefreshLocalization;
+    }
+
+    void RefreshLocalization()
+    {
+        ApplyLocalization();
+        ApplyMode(_mode);
+        if (_winPdfDoc is not null)
+        {
+            FileMetaText.Text = Loc.F("pdf.meta_pages", _pageCount, OfficeOutputPaths.FormatBytes(_pdfBytes?.LongLength ?? 0));
+            _ = RenderThumbnailsAsync();
+            RebuildOrganizeGrid();
+        }
+    }
+
+    void ApplyLocalization()
+    {
+        Title = string.IsNullOrEmpty(_pdfPath) ? Loc.T("pdf.title") : $"{IOPath.GetFileName(_pdfPath)} · {Loc.T("pdf.title")}";
+        OpenPdfBtn.Content = Loc.T("pdf.open");
+        AutomationProperties.SetName(OpenPdfBtn, Loc.T("pdf.open_name"));
+        if (string.IsNullOrEmpty(_pdfPath))
+        {
+            FileNameText.Text = Loc.T("pdf.no_file");
+            StatusFooterText.Text = Loc.T("pdf.ready");
+        }
+
+        ModeViewerBtn.Content = Loc.T("pdf.mode.viewer");
+        AutomationProperties.SetName(ModeViewerBtn, Loc.T("pdf.mode.viewer"));
+        ModeOrganizeBtn.Content = Loc.T("pdf.mode.organize");
+        AutomationProperties.SetName(ModeOrganizeBtn, Loc.T("pdf.mode.organize"));
+        ModeAnnotateBtn.Content = Loc.T("pdf.mode.annotate");
+        AutomationProperties.SetName(ModeAnnotateBtn, Loc.T("pdf.mode.annotate"));
+
+        ExportOrganizeBtn.Content = Loc.T("pdf.save_organized");
+        AutomationProperties.SetName(ExportOrganizeBtn, Loc.T("pdf.save_organized"));
+        ExportAnnotateBtn.Content = Loc.T("pdf.export_annotated");
+        AutomationProperties.SetName(ExportAnnotateBtn, Loc.T("pdf.export_annotated"));
+
+        PrevPageBtn.ToolTip = Loc.T("pdf.prev_page");
+        NextPageBtn.ToolTip = Loc.T("pdf.next_page");
+        AutomationProperties.SetName(ViewerPageBox, Loc.T("pdf.page_box_name"));
+        ZoomOutBtn.ToolTip = Loc.T("pdf.zoom_out");
+        AutomationProperties.SetName(ZoomOutBtn, Loc.T("pdf.zoom_out"));
+        AutomationProperties.SetName(ZoomCombo, Loc.T("pdf.zoom_name"));
+        ZoomInBtn.ToolTip = Loc.T("pdf.zoom_in");
+        AutomationProperties.SetName(ZoomInBtn, Loc.T("pdf.zoom_in"));
+        FitWidthBtn.Content = Loc.T("pdf.fit_width");
+        AutomationProperties.SetName(FitWidthBtn, Loc.T("pdf.fit_width"));
+        RotateViewBtn.Content = Loc.T("pdf.rotate_view");
+        AutomationProperties.SetName(RotateViewBtn, Loc.T("pdf.rotate_view"));
+
+        OrgRotateLeftBtn.Content = Loc.T("pdf.org.rotate_left");
+        AutomationProperties.SetName(OrgRotateLeftBtn, Loc.T("pdf.org.rotate_left"));
+        OrgRotateRightBtn.Content = Loc.T("pdf.org.rotate_right");
+        AutomationProperties.SetName(OrgRotateRightBtn, Loc.T("pdf.org.rotate_right"));
+        OrgDuplicateBtn.Content = Loc.T("pdf.org.duplicate");
+        AutomationProperties.SetName(OrgDuplicateBtn, Loc.T("pdf.org.duplicate"));
+        OrgDeleteBtn.Content = Loc.T("pdf.org.delete");
+        AutomationProperties.SetName(OrgDeleteBtn, Loc.T("pdf.org.delete"));
+        OrgUndoBtn.Content = Loc.T("pdf.org.undo");
+        AutomationProperties.SetName(OrgUndoBtn, Loc.T("pdf.org.undo"));
+        OrgHintText.Text = Loc.T("pdf.org.hint");
+
+        AnnPenBtn.Content = Loc.T("pdf.ann.pen");
+        AutomationProperties.SetName(AnnPenBtn, Loc.T("pdf.ann.pen"));
+        AnnHiBtn.Content = Loc.T("pdf.ann.highlighter");
+        AutomationProperties.SetName(AnnHiBtn, Loc.T("pdf.ann.highlighter"));
+        AnnRectBtn.Content = Loc.T("pdf.ann.rect");
+        AutomationProperties.SetName(AnnRectBtn, Loc.T("pdf.ann.rect"));
+        AnnArrowBtn.Content = Loc.T("pdf.ann.arrow");
+        AutomationProperties.SetName(AnnArrowBtn, Loc.T("pdf.ann.arrow"));
+        AnnTextBtn.Content = Loc.T("pdf.ann.text");
+        AutomationProperties.SetName(AnnTextBtn, Loc.T("pdf.ann.text"));
+        AnnStrokeLabel.Text = Loc.T("pdf.ann.stroke");
+        AutomationProperties.SetName(ThicknessCombo, Loc.T("pdf.ann.stroke_name"));
+        AnnUndoBtn.ToolTip = Loc.T("pdf.ann.undo");
+        AnnClearBtn.ToolTip = Loc.T("pdf.ann.clear_page");
+        AnnPrevBtn.ToolTip = Loc.T("pdf.prev_page");
+        AnnNextBtn.ToolTip = Loc.T("pdf.next_page");
     }
 
     void InitToolbarChoices()
@@ -101,7 +183,7 @@ public partial class PdfWorkspaceWindow : Window
                 BorderThickness = new Thickness(selected ? 2 : 1),
                 Margin = new Thickness(2, 0, 2, 0),
                 Cursor = Cursors.Hand,
-                ToolTip = $"Màu {hex}",
+                ToolTip = Loc.F("pdf.color_tip", hex),
             };
             swatch.SetResourceReference(Border.BorderBrushProperty, selected ? "TextPrimaryBrush" : "StrokeStrongBrush");
             swatch.MouseLeftButtonUp += (_, _) =>
@@ -120,7 +202,7 @@ public partial class PdfWorkspaceWindow : Window
 
         try
         {
-            StatusFooterText.Text = "Đang nạp tài liệu PDF...";
+            StatusFooterText.Text = Loc.T("pdf.loading");
             var bytes = await File.ReadAllBytesAsync(full);
             using var ms = new MemoryStream(bytes, writable: false);
             using var ras = ms.AsRandomAccessStream();
@@ -143,17 +225,17 @@ public partial class PdfWorkspaceWindow : Window
 
             FileNameText.Text = IOPath.GetFileName(full);
             FileNameText.ToolTip = full;
-            FileMetaText.Text = $"{_pageCount} trang · {OfficeOutputPaths.FormatBytes(bytes.LongLength)}";
-            Title = $"{IOPath.GetFileName(full)} · MyIsland Office";
+            FileMetaText.Text = Loc.F("pdf.meta_pages", _pageCount, OfficeOutputPaths.FormatBytes(bytes.LongLength));
+            Title = $"{IOPath.GetFileName(full)} · {Loc.T("pdf.title")}";
 
             await RenderThumbnailsAsync();
             await RenderCurrentPageAsync();
             RebuildOrganizeGrid();
-            StatusFooterText.Text = $"Đã mở {IOPath.GetFileName(full)} ({_pageCount} trang)";
+            StatusFooterText.Text = Loc.F("pdf.loaded", IOPath.GetFileName(full), _pageCount);
         }
         catch (Exception ex)
         {
-            StatusFooterText.Text = "Không mở được tệp PDF: " + ex.Message;
+            StatusFooterText.Text = Loc.F("pdf.open_failed", ex.Message);
         }
     }
 
@@ -178,7 +260,7 @@ public partial class PdfWorkspaceWindow : Window
             };
             var lbl = new TextBlock
             {
-                Text = $"Trang {idx + 1}",
+                Text = Loc.F("pdf.page_n", idx + 1),
                 FontSize = 10.5,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 4, 0, 0),
@@ -282,9 +364,9 @@ public partial class PdfWorkspaceWindow : Window
 
         ModeHintFooterText.Text = mode switch
         {
-            OfficeToolId.PdfViewer => "Xem PDF · Cuộn hoặc nhập số trang để nhảy nhanh",
-            OfficeToolId.PdfOrganize => "Sắp xếp trang · Kéo thả đổi vị trí, xoay 90°, xóa/nhân bản rồi Lưu PDF mới",
-            OfficeToolId.PdfAnnotate => "Tô vẽ · Ctrl+Z để hoàn tác nét vừa vẽ",
+            OfficeToolId.PdfViewer => Loc.T("pdf.hint.viewer"),
+            OfficeToolId.PdfOrganize => Loc.T("pdf.hint.organize"),
+            OfficeToolId.PdfAnnotate => Loc.T("pdf.hint.annotate"),
             _ => "",
         };
 
@@ -298,8 +380,8 @@ public partial class PdfWorkspaceWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = "Chọn tệp PDF",
-            Filter = "Tệp PDF|*.pdf",
+            Title = Loc.T("pdf.open_dialog_title"),
+            Filter = Loc.T("pdf.open_dialog_filter"),
             Multiselect = false,
         };
         if (dlg.ShowDialog(this) == true)
@@ -423,8 +505,8 @@ public partial class PdfWorkspaceWindow : Window
             };
 
             var captionText = item.RotationDegrees != 0
-                ? $"Trang {tileIdx + 1} (gốc {item.SourcePageIndex + 1} · {item.RotationDegrees}°)"
-                : $"Trang {tileIdx + 1} (gốc {item.SourcePageIndex + 1})";
+                ? Loc.F("pdf.page_tile_rot", tileIdx + 1, item.SourcePageIndex + 1, item.RotationDegrees)
+                : Loc.F("pdf.page_tile", tileIdx + 1, item.SourcePageIndex + 1);
 
             var caption = new TextBlock
             {
@@ -550,17 +632,17 @@ public partial class PdfWorkspaceWindow : Window
         if (string.IsNullOrEmpty(_pdfPath) || _organizeItems.Count == 0) return;
         try
         {
-            StatusFooterText.Text = "Đang lưu tệp PDF mới...";
+            StatusFooterText.Text = Loc.T("pdf.saving_organized");
             var specs = _organizeItems.Select(x => new OrganizedPageSpec(x.SourcePageIndex, x.RotationDegrees)).ToList();
             var dir = OfficeOutputPaths.ResolveOutputDir(_settings, _pdfPath);
             var forbidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { IOPath.GetFullPath(_pdfPath) };
             var result = await Task.Run(() => PdfToolsEngine.SaveOrganizedPdf(_pdfPath, specs, dir, forbidden));
             _runner?.NotifyWorkspaceSaved(OfficeToolId.PdfOrganize, result);
-            StatusFooterText.Text = $"Đã lưu: {result.PrimaryOutputPath}";
+            StatusFooterText.Text = Loc.F("pdf.saved", result.PrimaryOutputPath);
         }
         catch (Exception ex)
         {
-            StatusFooterText.Text = "Lỗi lưu PDF: " + ex.Message;
+            StatusFooterText.Text = Loc.F("pdf.save_failed", ex.Message);
         }
     }
 
@@ -660,7 +742,7 @@ public partial class PdfWorkspaceWindow : Window
             Tag = normPos,
             Padding = new Thickness(6, 3, 6, 3),
         };
-        AutomationProperties.SetName(tb, "Nhập chú thích tiếng Việt trên PDF");
+        AutomationProperties.SetName(tb, Loc.T("pdf.text_input_name"));
         Canvas.SetLeft(tb, canvasPos.X);
         Canvas.SetTop(tb, canvasPos.Y);
         tb.KeyDown += (_, ke) =>
@@ -835,17 +917,17 @@ public partial class PdfWorkspaceWindow : Window
         if (string.IsNullOrEmpty(_pdfPath)) return;
         try
         {
-            StatusFooterText.Text = "Đang nhúng chú thích vào PDF...";
+            StatusFooterText.Text = Loc.T("pdf.saving_annotated");
             var dict = _annotations.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<PdfAnnotationItem>)kv.Value.ToList());
             var dir = OfficeOutputPaths.ResolveOutputDir(_settings, _pdfPath);
             var forbidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { IOPath.GetFullPath(_pdfPath) };
             var result = await Task.Run(() => PdfToolsEngine.SaveAnnotatedPdf(_pdfPath, dict, dir, forbidden));
             _runner?.NotifyWorkspaceSaved(OfficeToolId.PdfAnnotate, result);
-            StatusFooterText.Text = $"Đã xuất: {result.PrimaryOutputPath}";
+            StatusFooterText.Text = Loc.F("pdf.exported", result.PrimaryOutputPath);
         }
         catch (Exception ex)
         {
-            StatusFooterText.Text = "Lỗi xuất PDF: " + ex.Message;
+            StatusFooterText.Text = Loc.F("pdf.export_failed", ex.Message);
         }
     }
 

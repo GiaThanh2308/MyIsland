@@ -9,12 +9,12 @@ using static MyIsland.Shell.EditModeController;
 namespace MyIsland.Shell;
 
 /// <summary>
-/// Edit mode for the tab strip: tabs jiggle like the cards and are dragged sideways to reorder (ShellController.MoveTab saves it).
+/// Edit mode for the vertical tab menu: tabs jiggle like the cards and are dragged vertically to reorder (ShellController.MoveTab saves it).
 /// A press without a drag still opens the tab. Transforms are removed as soon as edit mode ends.
 /// </summary>
 internal sealed class TabReorderController
 {
-    const double Lift = 1.15, Threshold = 4, Angle = 2.5;
+    const double Lift = 1.03, Threshold = 4, Angle = 1.2;
     const int ReorderCooldownMs = 140;
 
     sealed class Fx
@@ -31,7 +31,7 @@ internal sealed class TabReorderController
     bool _editing;
 
     RadioButton? _press;
-    double _pressX, _grab;
+    double _pressY, _grab;
     bool _dragging;
     long _lastReorder;
     IDisposable? _hold;
@@ -49,7 +49,7 @@ internal sealed class TabReorderController
     {
         if (_editing) return;
         _editing = true;
-        foreach (RadioButton rb in Strip.Children)
+        foreach (var rb in Strip.Children.OfType<RadioButton>())
         {
             var f = new Fx();
             var g = new TransformGroup();
@@ -83,13 +83,12 @@ internal sealed class TabReorderController
             Snap(f.Rot, RotateTransform.AngleProperty);
             Snap(f.Scale, ScaleTransform.ScaleXProperty);
             Snap(f.Scale, ScaleTransform.ScaleYProperty);
-            Snap(f.Move, TranslateTransform.XProperty);
+            Snap(f.Move, TranslateTransform.YProperty);
             rb.ClearValue(UIElement.RenderTransformProperty);
             rb.ClearValue(UIElement.RenderTransformOriginProperty);
             rb.ClearValue(Panel.ZIndexProperty);
         }
         _fx.Clear();
-        IndicatorToActive(false);
     }
 
     static string Id(RadioButton rb) => (string)rb.Tag;
@@ -100,7 +99,7 @@ internal sealed class TabReorderController
         if (rb == null || !_fx.ContainsKey(rb) || _press != null) return;
         e.Handled = true; // a click opens the tab on release, unless it turned into a drag
         _press = rb;
-        _pressX = e.GetPosition(Strip).X;
+        _pressY = e.GetPosition(Strip).Y;
         Strip.CaptureMouse();
     }
 
@@ -109,7 +108,7 @@ internal sealed class TabReorderController
         if (_press == null) return;
         if (!_dragging)
         {
-            if (Math.Abs(e.GetPosition(Strip).X - _pressX) < Threshold) return;
+            if (Math.Abs(e.GetPosition(Strip).Y - _pressY) < Threshold) return;
             BeginDrag();
         }
         Update();
@@ -133,59 +132,51 @@ internal sealed class TabReorderController
         _dragging = true;
         _hold = _shell.HoldOpen();
         f.Gen++;
-        Snap(f.Move, TranslateTransform.XProperty);
-        _grab = _pressX - (VisualTreeHelper.GetOffset(rb).X + f.Move.X);
+        Snap(f.Move, TranslateTransform.YProperty);
+        _grab = _pressY - (VisualTreeHelper.GetOffset(rb).Y + f.Move.Y);
         Panel.SetZIndex(rb, 10);
         Tween(f.Rot, RotateTransform.AngleProperty, f.Rot.Angle, 0, 120);
         Tween(f.Scale, ScaleTransform.ScaleXProperty, f.Scale.ScaleX, Lift, 140);
         Tween(f.Scale, ScaleTransform.ScaleYProperty, f.Scale.ScaleY, Lift, 140);
     }
 
-    /// <summary>Keeps the dragged tab under the pointer (inside the strip) and reorders when its center enters another tab's slot.</summary>
+    /// <summary>Keeps the dragged tab under the pointer (inside the vertical list) and reorders when its center enters another tab's slot.</summary>
     void Update()
     {
         var rb = _press!;
-        var x = Place(rb);
+        var y = Place(rb);
         if (Environment.TickCount64 - _lastReorder < ReorderCooldownMs) return;
-        var center = x + rb.ActualWidth / 2;
-        foreach (RadioButton o in Strip.Children)
+        var center = y + rb.ActualHeight / 2;
+        foreach (var o in Strip.Children.OfType<RadioButton>())
         {
-            var ox = VisualTreeHelper.GetOffset(o).X;
-            if (o == rb || o.Visibility != Visibility.Visible || center < ox || center > ox + o.ActualWidth) continue;
+            var oy = VisualTreeHelper.GetOffset(o).Y;
+            if (o == rb || o.Visibility != Visibility.Visible || center < oy || center > oy + o.ActualHeight) continue;
             Reorder(rb, o);
             Place(rb);
             return;
         }
     }
 
-    /// <summary>Moves the tab to the pointer and returns its left edge in strip coordinates. The indicator follows the selected tab.</summary>
+    /// <summary>Moves the tab vertically to the pointer and returns its top edge in strip coordinates.</summary>
     double Place(RadioButton rb)
     {
-        var x = Math.Clamp(Mouse.GetPosition(Strip).X - _grab, 0, Strip.ActualWidth - rb.ActualWidth);
-        _fx[rb].Move.X = x - VisualTreeHelper.GetOffset(rb).X;
-        if (rb.IsChecked == true) _w.MoveTabIndicator(x, false);
-        return x;
+        var y = Math.Clamp(Mouse.GetPosition(Strip).Y - _grab, 0, Math.Max(0, Strip.ActualHeight - rb.ActualHeight));
+        _fx[rb].Move.Y = y - VisualTreeHelper.GetOffset(rb).Y;
+        return y;
     }
 
     void Reorder(RadioButton dragged, RadioButton target)
     {
-        var before = _fx.Keys.ToDictionary(x => x, x => VisualTreeHelper.GetOffset(x).X);
+        var before = _fx.Keys.ToDictionary(x => x, x => VisualTreeHelper.GetOffset(x).Y);
         _shell.MoveTab(Id(dragged), Id(target));
         Strip.UpdateLayout();
         _lastReorder = Environment.TickCount64;
         foreach (var (o, f) in _fx)
         {
             if (o == dragged) continue;
-            var d = before[o] - VisualTreeHelper.GetOffset(o).X;
-            if (d != 0) Tween(f.Move, TranslateTransform.XProperty, f.Move.X + d, 0, 220);
+            var d = before[o] - VisualTreeHelper.GetOffset(o).Y;
+            if (d != 0) Tween(f.Move, TranslateTransform.YProperty, f.Move.Y + d, 0, 220);
         }
-        if (dragged.IsChecked != true) IndicatorToActive(true);
-    }
-
-    void IndicatorToActive(bool animate)
-    {
-        foreach (RadioButton rb in Strip.Children)
-            if (rb.IsChecked == true) _w.MoveTabIndicator(VisualTreeHelper.GetOffset(rb).X, animate);
     }
 
     void EndDrag(bool settle)
@@ -202,12 +193,11 @@ internal sealed class TabReorderController
         var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 };
         Tween(f.Scale, ScaleTransform.ScaleXProperty, f.Scale.ScaleX, 1, 240, ease);
         Tween(f.Scale, ScaleTransform.ScaleYProperty, f.Scale.ScaleY, 1, 240, ease);
-        Tween(f.Move, TranslateTransform.XProperty, f.Move.X, 0, 240, ease, () =>
+        Tween(f.Move, TranslateTransform.YProperty, f.Move.Y, 0, 240, ease, () =>
         {
             if (f.Gen != gen) return;
             rb.ClearValue(Panel.ZIndexProperty);
             if (_editing) Jiggle(f.Rot, Id(rb), Angle);
         });
-        IndicatorToActive(true);
     }
 }

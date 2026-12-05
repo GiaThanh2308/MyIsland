@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Modules.Office;
@@ -121,9 +122,9 @@ internal static class OfficeSegments
         textCol.Children.Add(title);
         textCol.Children.Add(meta);
 
-        var openFileBtn = MakeGlanceButton("Mở tệp", "Mở tệp kết quả", onOpenFile, accent: true);
-        var openFolderBtn = MakeGlanceButton("Thư mục", "Mở thư mục chứa tệp", onOpenFolder);
-        var transferBtn = MakeGlanceButton("Gửi sang Transfer", "Đưa tệp vào hàng đợi Transfer", onSendToTransfer);
+        var openFileBtn = MakeGlanceButton(Loc.T("glance.open_file"), Loc.T("glance.open_file_tip"), onOpenFile, accent: true);
+        var openFolderBtn = MakeGlanceButton(Loc.T("glance.folder"), Loc.T("glance.open_folder_tip"), onOpenFolder);
+        var transferBtn = MakeGlanceButton(Loc.T("glance.send_transfer"), Loc.T("glance.send_transfer_tip"), onSendToTransfer);
 
         var dismissBtn = new Button
         {
@@ -131,10 +132,10 @@ internal static class OfficeSegments
             Width = 24,
             Height = 24,
             Content = Glyphs.Close,
-            ToolTip = "Đóng thông báo",
+            ToolTip = Loc.T("glance.dismiss"),
             Margin = new Thickness(4, 0, 0, 0),
         };
-        AutomationProperties.SetName(dismissBtn, "Đóng thông báo Office");
+        AutomationProperties.SetName(dismissBtn, Loc.T("glance.dismiss"));
         dismissBtn.Click += (_, e) => { e.Handled = true; onDismiss(); };
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -156,6 +157,21 @@ internal static class OfficeSegments
 
         row.MouseLeftButtonDown += (_, e) => e.Handled = true;
         row.MouseLeftButtonUp += (_, e) => e.Handled = true;
+
+        UiKit.Localize(row, () =>
+        {
+            openFileBtn.Content = Loc.T("glance.open_file");
+            openFileBtn.ToolTip = Loc.T("glance.open_file_tip");
+            AutomationProperties.SetName(openFileBtn, Loc.T("glance.open_file_tip"));
+            openFolderBtn.Content = Loc.T("glance.folder");
+            openFolderBtn.ToolTip = Loc.T("glance.open_folder_tip");
+            AutomationProperties.SetName(openFolderBtn, Loc.T("glance.open_folder_tip"));
+            transferBtn.Content = Loc.T("glance.send_transfer");
+            transferBtn.ToolTip = Loc.T("glance.send_transfer_tip");
+            AutomationProperties.SetName(transferBtn, Loc.T("glance.send_transfer_tip"));
+            dismissBtn.ToolTip = Loc.T("glance.dismiss");
+            AutomationProperties.SetName(dismissBtn, Loc.T("glance.dismiss"));
+        });
 
         GlanceSlot.SetSuppressHoverOpen(row, true);
         UiKit.Bind(row, GlanceSlot.PriorityProperty, st, nameof(OfficeState.GlancePriority));

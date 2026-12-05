@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Shell.Settings;
@@ -10,9 +11,9 @@ public static class HotkeysSection
 {
     public static FrameworkElement Create(Shortcuts keys)
     {
-        var page = UiKit.Page("Hotkeys");
-        var intro = UiKit.Text("Click a box, then press the new shortcut. Esc cancels, Backspace turns the shortcut off.");
-        intro.Margin = new Thickness(0, -6, 0, 16);
+        var page = UiKit.Page(Loc.T("settings.hotkeys.title"));
+        var intro = UiKit.Text(Loc.T("settings.hotkeys.intro"));
+        intro.Margin = new Thickness(0, -4, 0, 16);
         page.Children.Add(intro);
 
         var refresh = new List<Action>();
@@ -45,7 +46,7 @@ public static class HotkeysSection
         var box = new TextBox
         {
             Width = 180, IsReadOnly = true, IsReadOnlyCaretVisible = false, TextAlignment = TextAlignment.Center,
-            FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12, Cursor = Cursors.Arrow, ToolTip = "Click, then press the new shortcut",
+            FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12, Cursor = Cursors.Arrow, ToolTip = Loc.T("settings.hotkeys.box_tip"),
         };
         var note = new TextBlock { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
         note.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
@@ -54,21 +55,21 @@ public static class HotkeysSection
 
         void Update()
         {
-            if (!box.IsKeyboardFocused) box.Text = s.Gesture.Length > 0 ? s.Gesture : "None";
+            if (!box.IsKeyboardFocused) box.Text = s.Gesture.Length > 0 ? s.Gesture : Loc.T("settings.hotkeys.none");
             var hidden = clash.Length == 0 && s.Group is not null && !s.Enabled && s.Gesture.Length > 0;
-            note.Text = clash.Length > 0 ? clash : s.UsedBy is { } user ? $"Used by {user.Title}" : s.Taken ? "Taken by another app" : hidden ? "Tab hidden, key is free" : "";
+            note.Text = clash.Length > 0 ? clash : s.UsedBy is { } user ? Loc.F("settings.hotkeys.used_by", user.Title) : s.Taken ? Loc.T("settings.hotkeys.taken") : hidden ? Loc.T("settings.hotkeys.hidden") : "";
             note.SetResourceReference(TextBlock.ForegroundProperty, hidden ? "TextSecondaryBrush" : "DangerBrush");
-            reset.ToolTip = s.Default.Length > 0 ? $"Reset to {s.Default}" : "Turn off";
+            reset.ToolTip = s.Default.Length > 0 ? Loc.F("settings.hotkeys.reset_tip", s.Default) : Loc.T("settings.hotkeys.off_tip");
             reset.Visibility = s.Gesture == s.Default ? Visibility.Hidden : Visibility.Visible;
         }
         void Set(string gesture)
         {
-            clash = keys.Set(s, gesture) is { } other ? $"Used by {other.Title}" : "";
+            clash = keys.Set(s, gesture) is { } other ? Loc.F("settings.hotkeys.used_by", other.Title) : "";
             Update();
         }
 
         reset.Click += (_, _) => Set(s.Default);
-        box.GotKeyboardFocus += (_, _) => { keys.Suspended = true; clash = ""; box.Text = "Press shortcut"; };
+        box.GotKeyboardFocus += (_, _) => { keys.Suspended = true; clash = ""; box.Text = Loc.T("settings.hotkeys.press"); };
         box.LostKeyboardFocus += (_, _) => { keys.Suspended = false; Update(); }; // re-registers and refreshes the "taken" notes
         box.PreviewKeyDown += (_, e) =>
         {
@@ -77,8 +78,8 @@ public static class HotkeysSection
             {
                 case Chord.Incomplete: return;
                 case Chord.Clear: Set(""); break;
-                case Chord.NeedsModifier: box.Text = "Add Ctrl or Alt"; return;
-                case Chord.Unsupported: box.Text = "Not supported"; return;
+                case Chord.NeedsModifier: box.Text = Loc.T("settings.hotkeys.needs_mod"); return;
+                case Chord.Unsupported: box.Text = Loc.T("settings.hotkeys.unsupported"); return;
                 case Chord.Gesture: if (gesture != s.Gesture) Set(gesture); break;
             }
             Keyboard.ClearFocus();

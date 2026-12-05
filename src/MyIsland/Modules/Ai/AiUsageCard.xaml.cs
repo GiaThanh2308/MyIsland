@@ -1,5 +1,7 @@
 using System.Windows.Controls;
+using MyIsland.Core;
 using MyIsland.Shell;
+using MyIsland.Theme;
 
 namespace MyIsland.Modules.Ai;
 
@@ -12,6 +14,7 @@ public partial class AiUsageCard : UserControl
     {
         _shell = shell;
         InitializeComponent();
+        UiKit.Localize(this, () => NoProvidersText.Text = Loc.T("ai.no_providers"));
     }
 
     // The dropdown is its own window: keep the panel open while the pointer is over it.

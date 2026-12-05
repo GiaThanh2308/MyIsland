@@ -14,7 +14,7 @@
         </ItemsControl>
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding NoApps, Converter={StaticResource BoolToVis}}">
             <TextBlock Text="{Binding AppsEmptyText}" Style="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap"/>
-            <Button Content="Scan again" Command="{Binding RescanCommand}" Padding="10,4" Margin="0,8,0,0" FontSize="11" HorizontalAlignment="Center"/>
+            <Button x:Name="ScanAgainBtn" Content="Scan again" Command="{Binding RescanCommand}" Padding="10,4" Margin="0,8,0,0" FontSize="11" HorizontalAlignment="Center"/>
         </StackPanel>
     </Grid>
 </UserControl>

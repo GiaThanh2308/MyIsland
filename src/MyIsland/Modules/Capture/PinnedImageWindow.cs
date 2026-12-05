@@ -32,13 +32,15 @@ internal sealed class PinnedImageWindow : Window
         _baseW = Math.Max(48, image.PixelWidth / dpiScale);
         _baseH = Math.Max(48, image.PixelHeight / dpiScale);
 
-        Title = "MyIsland Pin";
+        Title = Loc.T("pin.title");
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         Topmost = true;
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Width = _baseW + 4;
         Height = _baseH + 4;
@@ -52,19 +54,29 @@ internal sealed class PinnedImageWindow : Window
 
         var frame = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1.5),
             Padding = new Thickness(1),
             ClipToBounds = true,
             Child = img,
             Cursor = Cursors.SizeAll,
-            ToolTip = "Kéo để di chuyển · Cuộn chuột để phóng to/thu nhỏ · Double-click hoặc Esc để đóng",
+            ToolTip = Loc.T("pin.tooltip"),
         };
         frame.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
         frame.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
 
-        frame.ContextMenu = BuildContextMenu();
+        var (menu, refreshMenu) = BuildContextMenu();
+        frame.ContextMenu = menu;
         Content = frame;
+
+        void RefreshLang()
+        {
+            Title = Loc.T("pin.title");
+            frame.ToolTip = Loc.T("pin.tooltip");
+            refreshMenu();
+        }
+        Loc.LanguageChanged += RefreshLang;
+        Closed += (_, _) => Loc.LanguageChanged -= RefreshLang;
 
         MouseLeftButtonDown += OnMouseLeftButtonDown;
         MouseWheel += OnMouseWheel;
@@ -83,29 +95,37 @@ internal sealed class PinnedImageWindow : Window
         };
     }
 
-    ContextMenu BuildContextMenu()
+    (ContextMenu Menu, Action Refresh) BuildContextMenu()
     {
         var menu = new ContextMenu();
 
-        var copyItem = new MenuItem { Header = "Sao chép ảnh (Ctrl+C)" };
+        var copyItem = new MenuItem { Header = Loc.T("pin.copy") };
         copyItem.Click += (_, _) => CopyImage();
         menu.Items.Add(copyItem);
 
-        var saveItem = new MenuItem { Header = "Lưu tệp (.png)" };
+        var saveItem = new MenuItem { Header = Loc.T("pin.save") };
         saveItem.Click += (_, _) => _onSave(_image);
         menu.Items.Add(saveItem);
 
-        var resetItem = new MenuItem { Header = "Kích thước gốc (100%)" };
+        var resetItem = new MenuItem { Header = Loc.T("pin.actual_size") };
         resetItem.Click += (_, _) => SetZoom(1.0);
         menu.Items.Add(resetItem);
 
         menu.Items.Add(new Separator());
 
-        var closeItem = new MenuItem { Header = "Đóng (Esc)" };
+        var closeItem = new MenuItem { Header = Loc.T("pin.close") };
         closeItem.Click += (_, _) => Close();
         menu.Items.Add(closeItem);
 
-        return menu;
+        void Refresh()
+        {
+            copyItem.Header = Loc.T("pin.copy");
+            saveItem.Header = Loc.T("pin.save");
+            resetItem.Header = Loc.T("pin.actual_size");
+            closeItem.Header = Loc.T("pin.close");
+        }
+
+        return (menu, Refresh);
     }
 
     void CopyImage()

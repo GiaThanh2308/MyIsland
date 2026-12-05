@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using MyIsland.Core;
 using MyIsland.Theme;
 
 namespace MyIsland.Modules.FileTray;
@@ -122,9 +123,9 @@ internal static class PhoneShareSegments
         textCol.Children.Add(title);
         textCol.Children.Add(meta);
 
-        var openFileBtn = MakeGlanceButton("Mở tệp", "Mở tệp vừa nhận", onOpenFile, accent: true);
-        var openFolderBtn = MakeGlanceButton("Thư mục", "Mở thư mục lưu tệp", onOpenFolder);
-        var copyBtn = MakeGlanceButton("Sao chép", "Sao chép vào Smart Clipboard", onCopy);
+        var openFileBtn = MakeGlanceButton(Loc.T("glance.open_file"), Loc.T("glance.open_file_tip"), onOpenFile, accent: true);
+        var openFolderBtn = MakeGlanceButton(Loc.T("glance.folder"), Loc.T("glance.open_folder_tip"), onOpenFolder);
+        var copyBtn = MakeGlanceButton(Loc.T("glance.copy"), Loc.T("glance.copy_text_tip"), onCopy);
 
         UiKit.BindVisible(openFileBtn, st, nameof(PhoneShareState.GlanceHasFile));
         UiKit.BindVisible(openFolderBtn, st, nameof(PhoneShareState.GlanceHasFile));
@@ -132,7 +133,7 @@ internal static class PhoneShareSegments
         void SyncCopyButtonStyle()
         {
             copyBtn.Style = (Style)Application.Current.FindResource(st.GlanceIsText ? "AccentButton" : (object)typeof(Button));
-            copyBtn.ToolTip = st.GlanceIsText ? "Sao chép nội dung vào Smart Clipboard" : "Sao chép đường dẫn tệp";
+            copyBtn.ToolTip = Loc.T(st.GlanceIsText ? "glance.copy_text_tip" : "glance.copy_path_tip");
             AutomationProperties.SetName(copyBtn, (string)copyBtn.ToolTip);
         }
         st.PropertyChanged += (_, e) =>
@@ -148,10 +149,10 @@ internal static class PhoneShareSegments
             Width = 24,
             Height = 24,
             Content = Glyphs.Close,
-            ToolTip = "Đóng thông báo",
+            ToolTip = Loc.T("glance.dismiss"),
             Margin = new Thickness(4, 0, 0, 0),
         };
-        AutomationProperties.SetName(dismissBtn, "Đóng thông báo truyền tệp");
+        AutomationProperties.SetName(dismissBtn, Loc.T("glance.dismiss"));
         dismissBtn.Click += (_, e) => { e.Handled = true; onDismiss(); };
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -173,6 +174,20 @@ internal static class PhoneShareSegments
 
         row.MouseLeftButtonDown += (_, e) => e.Handled = true;
         row.MouseLeftButtonUp += (_, e) => e.Handled = true;
+
+        UiKit.Localize(row, () =>
+        {
+            openFileBtn.Content = Loc.T("glance.open_file");
+            openFileBtn.ToolTip = Loc.T("glance.open_file_tip");
+            AutomationProperties.SetName(openFileBtn, Loc.T("glance.open_file_tip"));
+            openFolderBtn.Content = Loc.T("glance.folder");
+            openFolderBtn.ToolTip = Loc.T("glance.open_folder_tip");
+            AutomationProperties.SetName(openFolderBtn, Loc.T("glance.open_folder_tip"));
+            copyBtn.Content = Loc.T("glance.copy");
+            SyncCopyButtonStyle();
+            dismissBtn.ToolTip = Loc.T("glance.dismiss");
+            AutomationProperties.SetName(dismissBtn, Loc.T("glance.dismiss"));
+        });
 
         GlanceSlot.SetSuppressHoverOpen(row, true);
         UiKit.Bind(row, GlanceSlot.PriorityProperty, st, nameof(PhoneShareState.GlancePriority));

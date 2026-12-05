@@ -1,16 +1,17 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using MyIsland.Core;
 using MyIsland.Shell;
 using MyIsland.Theme;
 
 namespace MyIsland.Modules.Notifications;
 
-/// <summary>Pill, glance and game bar views of the Notifications module. Built in code: no XAML parse on the cold start path.</summary>
+/// <summary>Pill, Morph Alert, and game bar views of the Notifications module. Built in code: no XAML parse on the cold start path.</summary>
 internal static class NotificationSegments
 {
     public static string LevelBrush(NoteLevel level) => level switch
@@ -24,13 +25,17 @@ internal static class NotificationSegments
         var bell = UiKit.Glyph(NotifyIcons.Bell, 12, "AccentBrush");
         bell.VerticalAlignment = VerticalAlignment.Center;
         var count = new TextBlock { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
+        count.SetResourceReference(TextBlock.ForegroundProperty, "PillSecondaryBrush");
         UiKit.Bind(count, TextBlock.TextProperty, st, nameof(NotificationsState.UnreadText));
         var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         p.Children.Add(bell);
         p.Children.Add(count);
         var muted = UiKit.Glyph(NotificationMuteViews.MutedGlyph, 12, "WarningBrush");
-        muted.ToolTip = "Notifications muted";
-        AutomationProperties.SetName(muted, "Notifications muted");
+        UiKit.Localize(muted, () =>
+        {
+            muted.ToolTip = Loc.T("glance.notif.muted_tip");
+            AutomationProperties.SetName(muted, Loc.T("glance.notif.muted_tip"));
+        });
         p.Children.Add(muted);
         void Sync()
         {
@@ -45,236 +50,315 @@ internal static class NotificationSegments
     }
 
     /// <summary>
-    /// Glance strip: switches between the compact 1-line alert ("App: Title") and the rounded 2-line Chat Message Pop-up card
-    /// with app badge/icon, bold sender + muted app name, 2-line preview (or privacy fallback), +N burst badge, and quick close button.
+    /// Minimalist 3-cluster True Morph alert hosted directly inside NotchWindow.Surface:
+    /// Left: 36x36 avatar + 14x14 brand badge (or vector brand logo / system icon).
+    /// Center: vertical stack (2 DIP gap) with sender/title + 2-line message body + optional Row 3 action buttons.
+    /// Right: high-contrast +N burst chip + 22x22 dismiss button.
+    /// Never displays app name or timestamp ("Vừa xong" / "Just now").
     /// </summary>
-    public static FrameworkElement Glance(NotificationsState st, Action<Note>? onClickChat = null, Action<Note>? onDismissToast = null)
+    public static FrameworkElement MorphAlert(
+        NotificationsState st,
+        Action<Note>? onClickNote = null,
+        Action<Note>? onDismissToast = null,
+        Action<NoteAction>? onInvokeAction = null,
+        Action? onChanged = null)
     {
-        // ----- 1. Standard 1-line toast -----
-        var stdImage = new Image { Width = 14, Height = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
-        RenderOptions.SetBitmapScalingMode(stdImage, BitmapScalingMode.HighQuality);
-        var stdGlyph = UiKit.Glyph("", 11);
-        stdGlyph.VerticalAlignment = VerticalAlignment.Center;
-        stdGlyph.Margin = new Thickness(0, 0, 7, 0);
-        var stdText = new TextBlock { FontSize = 11, MaxWidth = 340, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var stdRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent, Height = 22 };
-        stdRow.Children.Add(stdImage);
-        stdRow.Children.Add(stdGlyph);
-        stdRow.Children.Add(stdText);
-
-        // ----- 2. Chat Message Pop-up card -----
-        var chatImageClip = new RectangleGeometry(new Rect(0, 0, 26, 26), 6, 6);
-        chatImageClip.Freeze();
-        var chatImage = new Image
+        var morphRoot = new Border
         {
-            Width = 26, Height = 26, Stretch = Stretch.Uniform, Clip = chatImageClip,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(12, 9, 12, 9),
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        RenderOptions.SetBitmapScalingMode(chatImage, BitmapScalingMode.HighQuality);
-        var badgeText = new TextBlock { FontSize = 12, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var chatBadgeBg = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(8), Child = badgeText };
-        var chatIconTile = new Border
-        {
-            Width = 30, Height = 30, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 10, 2),
-        };
-        chatIconTile.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
-        chatIconTile.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
-        var iconGrid = new Grid();
-        iconGrid.Children.Add(chatBadgeBg);
-        iconGrid.Children.Add(chatImage);
-        chatIconTile.Child = iconGrid;
 
-        var senderText = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, MaxWidth = 175, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        // 1. Left (36 x 36 DIPs): circular avatar + 14x14 brand badge, or crisp vector brand logo
+        var avatarView = new NotificationAvatarView
+        {
+            AvatarSize = 36,
+            TileCornerRadius = 10,
+            BadgeSize = 14,
+            BadgeBorderBrushKey = "SurfaceBrush",
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+        };
+
+        // 2. Center (Vertical stack, 2 DIP spacing)
+        var senderText = new TextBlock
+        {
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+        };
         senderText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-        var appText = new TextBlock { FontSize = 11, MaxWidth = 95, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        appText.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
-        var line1 = new StackPanel { Orientation = Orientation.Horizontal };
-        line1.Children.Add(senderText);
-        line1.Children.Add(appText);
 
         var bodyText = new TextBlock
         {
-            FontSize = 11.5, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxHeight = 32, LineHeight = 16, Margin = new Thickness(0, 2, 0, 0),
+            FontSize = 12.5,
+            LineHeight = 17,
+            MaxHeight = 34,
+            Opacity = 0.94,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 2, 0, 0),
         };
-        bodyText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        bodyText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
 
-        var centerStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 10, 2), MinWidth = 190, MaxWidth = 265 };
-        centerStack.Children.Add(line1);
+        var actionsRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 6, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+
+        var centerStack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        centerStack.Children.Add(senderText);
         centerStack.Children.Add(bodyText);
+        centerStack.Children.Add(actionsRow);
 
-        var burstLabel = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        burstLabel.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-        var burstChip = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Child = burstLabel };
-        burstChip.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+        // 3. Right (compact, vertically centered): high-contrast +N burst chip + 22x22 close button
+        var burstLabel = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        burstLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        Typography.SetNumeralAlignment(burstLabel, FontNumeralAlignment.Tabular);
+
+        var burstChip = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(6, 2, 6, 2),
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = burstLabel,
+            Visibility = Visibility.Collapsed,
+        };
 
         var closeBtn = new Button
         {
-            Width = 22, Height = 22, Padding = new Thickness(0), Cursor = Cursors.Hand,
-            Content = NotifyIcons.Dismiss, ToolTip = "Đóng",
+            Width = 22,
+            Height = 22,
+            Padding = new Thickness(0),
+            Cursor = Cursors.Hand,
+            Content = NotifyIcons.Dismiss,
+            VerticalAlignment = VerticalAlignment.Center,
+            Template = BuildDismissTemplate(morphRoot),
         };
-        AutomationProperties.SetName(closeBtn, "Close chat popup");
         closeBtn.SetResourceReference(Control.ForegroundProperty, "TextSecondaryBrush");
-        closeBtn.Template = BuildDismissTemplate();
+        UiKit.Localize(closeBtn, () =>
+        {
+            closeBtn.ToolTip = Loc.T("glance.dismiss");
+            AutomationProperties.SetName(closeBtn, Loc.T("glance.chat.close_name"));
+        });
         closeBtn.Click += (_, e) =>
         {
             e.Handled = true;
             if (st.Toast is { } cur) onDismissToast?.Invoke(cur);
         };
 
-        var rightPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+        var rightPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+        };
         rightPanel.Children.Add(burstChip);
         rightPanel.Children.Add(closeBtn);
 
-        var chatCard = new Grid { Margin = new Thickness(2, 6, 0, 6), Background = Brushes.Transparent, Cursor = Cursors.Hand };
-        chatCard.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        chatCard.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        chatCard.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(chatIconTile, 0);
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(avatarView, 0);
         Grid.SetColumn(centerStack, 1);
         Grid.SetColumn(rightPanel, 2);
-        chatCard.Children.Add(chatIconTile);
-        chatCard.Children.Add(centerStack);
-        chatCard.Children.Add(rightPanel);
-        chatCard.MouseLeftButtonDown += (_, e) => e.Handled = true;
-        chatCard.MouseLeftButtonUp += (_, e) =>
+        grid.Children.Add(avatarView);
+        grid.Children.Add(centerStack);
+        grid.Children.Add(rightPanel);
+
+        morphRoot.Child = grid;
+        morphRoot.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        morphRoot.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            if (st.Toast is { IsChatMessage: true } cur) onClickChat?.Invoke(cur);
+            if (st.Toast is { } cur) onClickNote?.Invoke(cur);
         };
 
-        var root = new Grid();
-        root.Children.Add(stdRow);
-        root.Children.Add(chatCard);
+        Note? wiredNote = null;
 
-        Note? wiredIconNote = null;
-        void RefreshIcon(Note n)
+        void ApplyBurstStyle(string? accentHex)
         {
-            if (n.IsChatMessage)
+            if (ThemeManager.TryParseHex(accentHex, out var col))
             {
-                chatImage.Source = n.Icon;
-                chatImage.Visibility = n.HasIcon ? Visibility.Visible : Visibility.Collapsed;
-                chatBadgeBg.Visibility = n.HasIcon ? Visibility.Collapsed : Visibility.Visible;
-                chatBadgeBg.Background = TryFrozenHexBrush(n.ChatAccentHex);
-                badgeText.Text = n.App.Length > 0 ? char.ToUpperInvariant(n.App[0]).ToString() : "C";
+                var bg = new SolidColorBrush(Color.FromArgb(ThemeManager.IsDark ? (byte)0x42 : (byte)0x26, col.R, col.G, col.B));
+                bg.Freeze();
+                var bd = new SolidColorBrush(Color.FromArgb(ThemeManager.IsDark ? (byte)0x78 : (byte)0x55, col.R, col.G, col.B));
+                bd.Freeze();
+                burstChip.Background = bg;
+                burstChip.BorderBrush = bd;
             }
             else
             {
-                stdImage.Source = n.Icon;
-                stdImage.Visibility = n.HasIcon ? Visibility.Visible : Visibility.Collapsed;
-                stdGlyph.Visibility = n.HasIcon ? Visibility.Collapsed : Visibility.Visible;
+                burstChip.SetResourceReference(Border.BackgroundProperty, "ControlHoverBrush");
+                burstChip.SetResourceReference(Border.BorderBrushProperty, "StrokeStrongBrush");
             }
         }
-        void OnNotePropertyChanged(object? s, System.ComponentModel.PropertyChangedEventArgs e)
+
+        void RebuildActions(Note n)
         {
-            if (s is Note n && n == st.Toast && e.PropertyName is nameof(Note.Icon) or nameof(Note.HasIcon))
-                RefreshIcon(n);
+            actionsRow.Children.Clear();
+            if (!n.HasActions)
+            {
+                actionsRow.Visibility = Visibility.Collapsed;
+                return;
+            }
+            var actionTpl = BuildMorphActionTemplate();
+            foreach (var a in n.Actions)
+            {
+                var action = a;
+                var btn = new Button
+                {
+                    Content = action.Label,
+                    ToolTip = action.Label,
+                    Padding = new Thickness(10, 3, 10, 3),
+                    FontSize = 11.5,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Cursor = Cursors.Hand,
+                    Template = actionTpl,
+                };
+                btn.SetResourceReference(Control.ForegroundProperty, "TextPrimaryBrush");
+                AutomationProperties.SetName(btn, action.Label);
+                btn.Click += (_, e) =>
+                {
+                    e.Handled = true;
+                    onInvokeAction?.Invoke(action);
+                };
+                actionsRow.Children.Add(btn);
+            }
+            actionsRow.Visibility = Visibility.Visible;
         }
 
-        void Sync()
+        void OnNotePropertyChanged(object? s, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (wiredIconNote is not null)
+            if (s is Note n && ReferenceEquals(n, st.Toast))
             {
-                wiredIconNote.PropertyChanged -= OnNotePropertyChanged;
-                wiredIconNote = null;
+                if (e.PropertyName is nameof(Note.Icon) or nameof(Note.HasIcon) or nameof(Note.HasSenderAvatar))
+                {
+                    avatarView.Note = n;
+                    avatarView.Rebuild();
+                }
+                else if (e.PropertyName is nameof(Note.Actions) or nameof(Note.HasActions))
+                {
+                    RebuildActions(n);
+                    onChanged?.Invoke();
+                }
+            }
+        }
+
+        void Sync(bool notifyChanged)
+        {
+            if (wiredNote is not null)
+            {
+                wiredNote.PropertyChanged -= OnNotePropertyChanged;
+                wiredNote = null;
             }
 
             var n = st.Toast;
             if (n is null)
             {
-                root.Visibility = Visibility.Collapsed;
-                stdImage.Source = null;
-                chatImage.Source = null;
-                GlanceSlot.SetPriority(root, GlancePriority.Default);
-                GlanceSlot.SetSuppressHoverOpen(root, false);
+                avatarView.Note = null;
+                actionsRow.Children.Clear();
+                actionsRow.Visibility = Visibility.Collapsed;
+                burstChip.Visibility = Visibility.Collapsed;
+                if (notifyChanged) onChanged?.Invoke();
                 return;
             }
 
-            wiredIconNote = n;
+            wiredNote = n;
             n.PropertyChanged += OnNotePropertyChanged;
 
-            if (n.IsChatMessage)
+            var model = NotificationFormatter.FormatMorphPopup(n, st.ChatPrivacyMode, st.ChatBurstCount);
+            senderText.Text = model.SenderTitle;
+            if (model.HasMessageBody)
             {
-                var wasHidden = chatCard.Visibility != Visibility.Visible || root.Visibility != Visibility.Visible;
-                stdRow.Visibility = Visibility.Collapsed;
-                chatCard.Visibility = Visibility.Visible;
-                senderText.Text = n.Title;
-                appText.Text = $"· {n.App}";
-                if (st.ChatPrivacyMode)
-                {
-                    bodyText.Text = "Có tin nhắn mới";
-                    bodyText.FontStyle = FontStyles.Italic;
-                    bodyText.Visibility = Visibility.Visible;
-                }
-                else if (n.Body.Length > 0)
-                {
-                    bodyText.Text = n.Body;
-                    bodyText.FontStyle = FontStyles.Normal;
-                    bodyText.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    bodyText.Text = "";
-                    bodyText.Visibility = Visibility.Collapsed;
-                }
-                burstChip.Visibility = st.ChatBurstCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-                burstLabel.Text = $"+{st.ChatBurstCount}";
-                RefreshIcon(n);
-                // Set priority before showing so ShellController.UpdateGlance immediately hides lower-priority Glance strips (e.g. Media).
-                GlanceSlot.SetPriority(root, GlancePriority.ChatPopup);
-                GlanceSlot.SetSuppressHoverOpen(root, true);
-                root.Visibility = Visibility.Visible;
-                if (wasHidden && Motion.Enabled)
-                    chatCard.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { FillBehavior = FillBehavior.Stop });
+                bodyText.Text = model.MessageBody;
+                bodyText.Opacity = n.IsChatMessage && st.ChatPrivacyMode ? 0.78 : 0.94;
+                bodyText.Visibility = Visibility.Visible;
             }
             else
             {
-                chatCard.Visibility = Visibility.Collapsed;
-                stdRow.Visibility = Visibility.Visible;
-                stdText.Text = $"{n.App}: {n.Title}";
-                stdGlyph.Text = n.Glyph;
-                stdGlyph.SetResourceReference(TextBlock.ForegroundProperty, LevelBrush(n.Level));
-                RefreshIcon(n);
-                var prio = n.Pending || n.Priority >= GlancePriority.AgentPriority ? GlancePriority.AgentPriority : n.Priority;
-                GlanceSlot.SetPriority(root, prio);
-                GlanceSlot.SetSuppressHoverOpen(root, false);
-                root.Visibility = Visibility.Visible;
+                bodyText.Text = "";
+                bodyText.Visibility = Visibility.Collapsed;
             }
+
+            if (model.BurstText is { } burst)
+            {
+                burstLabel.Text = burst;
+                ApplyBurstStyle(model.AccentHex);
+                burstChip.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                burstChip.Visibility = Visibility.Collapsed;
+            }
+
+            avatarView.Note = n;
+            avatarView.Rebuild();
+            RebuildActions(n);
+
+            if (notifyChanged) onChanged?.Invoke();
         }
 
         st.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(NotificationsState.Toast) or nameof(NotificationsState.ChatBurstCount) or nameof(NotificationsState.ChatPrivacyMode))
-                Sync();
+                Sync(notifyChanged: true);
         };
-        Sync();
-        return root;
+        UiKit.Localize(morphRoot, () => Sync(notifyChanged: false));
+        Sync(notifyChanged: false);
+        return morphRoot;
     }
 
-    static Brush TryFrozenHexBrush(string? hex)
+    static ControlTemplate BuildMorphActionTemplate()
     {
-        try
-        {
-            if (!string.IsNullOrWhiteSpace(hex))
-            {
-                var c = (Color)ColorConverter.ConvertFromString(hex);
-                var b = new SolidColorBrush(c);
-                b.Freeze();
-                return b;
-            }
-        }
-        catch { }
-        var fallback = new SolidColorBrush(Color.FromRgb(0x5B, 0x9D, 0xFF));
-        fallback.Freeze();
-        return fallback;
+        var bd = new FrameworkElementFactory(typeof(Border), "Bd");
+        bd.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
+        bd.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
+        bd.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+
+        var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+        cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        bd.AppendChild(cp);
+
+        var tpl = new ControlTemplate(typeof(Button)) { VisualTree = bd };
+        var over = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        over.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("ControlHoverBrush"), "Bd"));
+        over.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("StrokeStrongBrush"), "Bd"));
+        tpl.Triggers.Add(over);
+
+        var pressed = new Trigger { Property = Button.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("ControlPressedBrush"), "Bd"));
+        tpl.Triggers.Add(pressed);
+        return tpl;
     }
 
-    static ControlTemplate BuildDismissTemplate()
+    static ControlTemplate BuildDismissTemplate(FrameworkElement hoverHost)
     {
         var bd = new FrameworkElementFactory(typeof(Border), "Bd");
         bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        bd.SetValue(UIElement.OpacityProperty, 0.52);
+
         var glyph = new FrameworkElementFactory(typeof(TextBlock));
         glyph.SetValue(TextBlock.TextProperty, new TemplateBindingExtension(ContentControl.ContentProperty));
         glyph.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
@@ -285,10 +369,20 @@ internal static class NotificationSegments
         bd.AppendChild(glyph);
 
         var tpl = new ControlTemplate(typeof(Button)) { VisualTree = bd };
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("ControlHoverBrush"), "Bd"));
-        hover.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("TextPrimaryBrush")));
-        tpl.Triggers.Add(hover);
+
+        var hostHover = new DataTrigger
+        {
+            Binding = new Binding(nameof(UIElement.IsMouseOver)) { Source = hoverHost },
+            Value = true,
+        };
+        hostHover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.85, "Bd"));
+        tpl.Triggers.Add(hostHover);
+
+        var over = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        over.Setters.Add(new Setter(UIElement.OpacityProperty, 1.0, "Bd"));
+        over.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("ControlHoverBrush"), "Bd"));
+        over.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("TextPrimaryBrush")));
+        tpl.Triggers.Add(over);
         return tpl;
     }
 }
@@ -299,7 +393,7 @@ internal sealed class NotificationsCard : Grid
     readonly NotificationsState _st;
     readonly IShell _shell;
     readonly StackPanel _rows = new() { VerticalAlignment = VerticalAlignment.Top };
-    readonly FrameworkElement _empty = Placeholder.Create(NotifyIcons.Bell, "", "No notifications.");
+    readonly FrameworkElement _empty = Placeholder.Create(NotifyIcons.Bell, "", "Chưa có thông báo.");
 
     public NotificationsCard(NotificationsState st, IShell shell)
     {
@@ -324,17 +418,28 @@ internal sealed class NotificationsCard : Grid
     UIElement Row(Note n)
     {
         var line = new DockPanel();
-        var g = UiKit.Glyph(n.Glyph, 12, NotificationSegments.LevelBrush(n.Level));
-        g.Width = 14;
-        g.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(g, Dock.Left);
-        var t = new TextBlock { Text = n.Title, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        FrameworkElement iconEl;
+        if (NotificationFormatter.IsChatBrand(n.Brand))
+        {
+            iconEl = ChatBrandIcons.CreateBrandLogo(n.Brand, 16, cornerRadius: 4, isBadge: false);
+            iconEl.VerticalAlignment = VerticalAlignment.Center;
+        }
+        else
+        {
+            var g = UiKit.Glyph(n.Glyph, 12, NotificationSegments.LevelBrush(n.Level));
+            g.Width = 14;
+            g.VerticalAlignment = VerticalAlignment.Center;
+            iconEl = g;
+        }
+        DockPanel.SetDock(iconEl, Dock.Left);
+
+        var t = new TextBlock { Text = n.DisplayTitle, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         if (!n.Read) t.FontWeight = FontWeights.SemiBold;
         t.SetResourceReference(TextBlock.ForegroundProperty, n.Read ? "TextSecondaryBrush" : "TextPrimaryBrush");
-        line.Children.Add(g);
+        line.Children.Add(iconEl);
         line.Children.Add(t);
 
-        var b = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(-6, 0, -6, 1), Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = line, ToolTip = $"{n.App}: {n.Title}" };
+        var b = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(-6, 0, -6, 1), Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = line, ToolTip = $"{n.DisplayApp} · {n.DisplayTitle}" };
         b.MouseEnter += (_, _) => b.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
         b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
         b.MouseLeftButtonUp += (_, _) => _shell.SelectTab(NotificationsModule.TabId);

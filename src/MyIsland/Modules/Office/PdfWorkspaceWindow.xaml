@@ -2,10 +2,11 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:theme="clr-namespace:MyIsland.Theme"
-        Title="MyIsland Office Workspace"
+        Title="MyIsland PDF Workspace"
         Width="1120" Height="760"
         MinWidth="860" MinHeight="580"
         WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
         Background="{DynamicResource WindowBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{StaticResource UiFont}"
@@ -21,7 +22,7 @@
 
         <!-- Row 0: Workspace Header (File open + Mode switcher + Save) -->
         <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource StrokeBrush}"
-                BorderThickness="0,0,0,1" Padding="16,10">
+                BorderThickness="0,0,0,1" Padding="16,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -30,10 +31,10 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="Mở PDF..." Padding="10,6" Margin="0,0,10,0" Click="OnOpenPdfClick"
-                            AutomationProperties.Name="Mở tệp PDF khác"/>
+                    <Button x:Name="OpenPdfBtn" Content="Open PDF..." Padding="12,6" Margin="0,0,12,0" Click="OnOpenPdfClick"
+                            AutomationProperties.Name="Open another PDF file"/>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="FileNameText" Text="Chưa chọn tệp PDF" FontSize="13" FontWeight="SemiBold"
+                        <TextBlock x:Name="FileNameText" Text="No PDF selected" FontSize="13" FontWeight="SemiBold"
                                    MaxWidth="260" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="FileMetaText" Style="{StaticResource Caption}" FontSize="11"/>
                     </StackPanel>
@@ -43,25 +44,25 @@
                 <Border Grid.Column="1" Background="{DynamicResource ControlBrush}" CornerRadius="8" Padding="2"
                         VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="ModeViewerBtn" Style="{StaticResource SegmentButton}" Content="Xem tài liệu"
+                        <RadioButton x:Name="ModeViewerBtn" Style="{StaticResource SegmentButton}" Content="View"
                                      IsChecked="True" Padding="14,6" FontSize="12" Tag="PdfViewer" Checked="OnModeButtonChecked"
-                                     AutomationProperties.Name="Chế độ xem tài liệu PDF"/>
-                        <RadioButton x:Name="ModeOrganizeBtn" Style="{StaticResource SegmentButton}" Content="Sắp xếp trang"
+                                     AutomationProperties.Name="View"/>
+                        <RadioButton x:Name="ModeOrganizeBtn" Style="{StaticResource SegmentButton}" Content="Organize"
                                      Padding="14,6" FontSize="12" Tag="PdfOrganize" Checked="OnModeButtonChecked"
-                                     AutomationProperties.Name="Chế độ sắp xếp trang PDF"/>
-                        <RadioButton x:Name="ModeAnnotateBtn" Style="{StaticResource SegmentButton}" Content="Tô vẽ lên PDF"
+                                     AutomationProperties.Name="Organize"/>
+                        <RadioButton x:Name="ModeAnnotateBtn" Style="{StaticResource SegmentButton}" Content="Annotate"
                                      Padding="14,6" FontSize="12" Tag="PdfAnnotate" Checked="OnModeButtonChecked"
-                                     AutomationProperties.Name="Chế độ tô vẽ lên PDF"/>
+                                     AutomationProperties.Name="Annotate"/>
                     </StackPanel>
                 </Border>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button x:Name="ExportOrganizeBtn" Style="{StaticResource AccentButton}" Content="Lưu PDF mới"
+                    <Button x:Name="ExportOrganizeBtn" Style="{StaticResource AccentButton}" Content="Save PDF"
                             Padding="14,6" FontSize="12" Visibility="Collapsed" Click="OnSaveOrganizedClick"
-                            AutomationProperties.Name="Lưu PDF đã sắp xếp"/>
-                    <Button x:Name="ExportAnnotateBtn" Style="{StaticResource AccentButton}" Content="Xuất PDF có chú thích"
+                            AutomationProperties.Name="Save PDF"/>
+                    <Button x:Name="ExportAnnotateBtn" Style="{StaticResource AccentButton}" Content="Export annotated PDF"
                             Padding="14,6" FontSize="12" Visibility="Collapsed" Click="OnSaveAnnotatedClick"
-                            AutomationProperties.Name="Xuất PDF đã tô vẽ chú thích"/>
+                            AutomationProperties.Name="Export annotated PDF"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -72,65 +73,65 @@
             <Grid>
                 <!-- Viewer Toolbar -->
                 <StackPanel x:Name="ViewerToolbar" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource IconButton}" Width="28" Height="28" Content="{x:Static theme:Glyphs.Previous}"
-                            ToolTip="Trang trước" Click="OnPrevPageClick"/>
-                    <TextBox x:Name="ViewerPageBox" Width="46" Padding="6,4" Margin="6,0" TextAlignment="Center" FontSize="12"
-                             AutomationProperties.Name="Số trang hiện tại" KeyDown="OnPageBoxKeyDown"/>
+                    <Button x:Name="PrevPageBtn" Style="{StaticResource IconButton}" Width="28" Height="28" Content="{x:Static theme:Glyphs.Previous}"
+                            ToolTip="Previous page" Click="OnPrevPageClick"/>
+                    <TextBox x:Name="ViewerPageBox" Width="46" Padding="6,4" Margin="8,0" TextAlignment="Center" FontSize="12"
+                             AutomationProperties.Name="Current page number" KeyDown="OnPageBoxKeyDown"/>
                     <TextBlock x:Name="ViewerTotalPagesText" Text="/ 0" Style="{StaticResource Caption}" FontSize="12"
-                               VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <Button Style="{StaticResource IconButton}" Width="28" Height="28" Content="{x:Static theme:Glyphs.Next}"
-                            ToolTip="Trang sau" Click="OnNextPageClick"/>
+                               VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <Button x:Name="NextPageBtn" Style="{StaticResource IconButton}" Width="28" Height="28" Content="{x:Static theme:Glyphs.Next}"
+                            ToolTip="Next page" Click="OnNextPageClick"/>
 
                     <Border Width="1" Height="18" Background="{DynamicResource StrokeBrush}" Margin="12,0"/>
 
-                    <Button Content="-" Width="28" Height="28" Padding="0" ToolTip="Thu nhỏ" Click="OnZoomOutClick"
-                            AutomationProperties.Name="Thu nhỏ"/>
-                    <ComboBox x:Name="ZoomCombo" Width="92" Margin="6,0" FontSize="12"
-                              AutomationProperties.Name="Tỷ lệ thu phóng" SelectionChanged="OnZoomComboChanged"/>
-                    <Button Content="+" Width="28" Height="28" Padding="0" ToolTip="Phóng to" Click="OnZoomInClick"
-                            AutomationProperties.Name="Phóng to"/>
-                    <Button Content="Khớp chiều rộng" Padding="10,5" Margin="8,0,0,0" FontSize="11.5"
-                            Click="OnFitWidthClick" AutomationProperties.Name="Khớp chiều rộng khung xem"/>
+                    <Button x:Name="ZoomOutBtn" Content="-" Width="28" Height="28" Padding="0" ToolTip="Zoom out" Click="OnZoomOutClick"
+                            AutomationProperties.Name="Zoom out"/>
+                    <ComboBox x:Name="ZoomCombo" Width="92" Margin="8,0" FontSize="12"
+                              AutomationProperties.Name="Zoom level" SelectionChanged="OnZoomComboChanged"/>
+                    <Button x:Name="ZoomInBtn" Content="+" Width="28" Height="28" Padding="0" ToolTip="Zoom in" Click="OnZoomInClick"
+                            AutomationProperties.Name="Zoom in"/>
+                    <Button x:Name="FitWidthBtn" Content="Fit width" Padding="10,6" Margin="8,0,0,0" FontSize="11.5"
+                            Click="OnFitWidthClick" AutomationProperties.Name="Fit width"/>
 
                     <Border Width="1" Height="18" Background="{DynamicResource StrokeBrush}" Margin="12,0"/>
 
-                    <Button Content="Xoay khung xem 90°" Padding="10,5" FontSize="11.5"
-                            Click="OnRotateViewerClick" AutomationProperties.Name="Xoay khung xem 90 độ"/>
+                    <Button x:Name="RotateViewBtn" Content="Rotate 90°" Padding="10,6" FontSize="11.5"
+                            Click="OnRotateViewerClick" AutomationProperties.Name="Rotate 90°"/>
                 </StackPanel>
 
                 <!-- Organize Toolbar -->
                 <StackPanel x:Name="OrganizeToolbar" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                    <Button Content="Xoay trái 90°" Padding="10,5" Margin="0,0,6,0" FontSize="11.5"
-                            Click="OnOrganizeRotateLeftClick" AutomationProperties.Name="Xoay trang đã chọn sang trái 90 độ"/>
-                    <Button Content="Xoay phải 90°" Padding="10,5" Margin="0,0,6,0" FontSize="11.5"
-                            Click="OnOrganizeRotateRightClick" AutomationProperties.Name="Xoay trang đã chọn sang phải 90 độ"/>
-                    <Button Content="Nhân bản trang" Padding="10,5" Margin="0,0,6,0" FontSize="11.5"
-                            Click="OnOrganizeDuplicateClick" AutomationProperties.Name="Nhân bản trang đã chọn"/>
-                    <Button Content="Xóa trang" Padding="10,5" Margin="0,0,12,0" FontSize="11.5"
-                            Click="OnOrganizeDeleteClick" AutomationProperties.Name="Xóa trang đã chọn"/>
-                    <Button Content="Hoàn tác" Padding="10,5" FontSize="11.5"
-                            Click="OnOrganizeUndoClick" AutomationProperties.Name="Hoàn tác sắp xếp"/>
-                    <TextBlock Text="· Kéo thả thumbnail để đổi vị trí trang" Style="{StaticResource Caption}"
+                    <Button x:Name="OrgRotateLeftBtn" Content="Rotate left 90°" Padding="10,6" Margin="0,0,8,0" FontSize="11.5"
+                            Click="OnOrganizeRotateLeftClick" AutomationProperties.Name="Rotate left 90°"/>
+                    <Button x:Name="OrgRotateRightBtn" Content="Rotate right 90°" Padding="10,6" Margin="0,0,8,0" FontSize="11.5"
+                            Click="OnOrganizeRotateRightClick" AutomationProperties.Name="Rotate right 90°"/>
+                    <Button x:Name="OrgDuplicateBtn" Content="Duplicate" Padding="10,6" Margin="0,0,8,0" FontSize="11.5"
+                            Click="OnOrganizeDuplicateClick" AutomationProperties.Name="Duplicate"/>
+                    <Button x:Name="OrgDeleteBtn" Content="Delete" Padding="10,6" Margin="0,0,12,0" FontSize="11.5"
+                            Click="OnOrganizeDeleteClick" AutomationProperties.Name="Delete"/>
+                    <Button x:Name="OrgUndoBtn" Content="Undo" Padding="10,6" FontSize="11.5"
+                            Click="OnOrganizeUndoClick" AutomationProperties.Name="Undo"/>
+                    <TextBlock x:Name="OrgHintText" Text="· Drag thumbnails to reorder pages" Style="{StaticResource Caption}"
                                FontSize="11.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
                 </StackPanel>
 
                 <!-- Annotate Toolbar -->
                 <StackPanel x:Name="AnnotateToolbar" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                    <RadioButton x:Name="AnnPenBtn" Style="{StaticResource SegmentButton}" Content="Bút vẽ" IsChecked="True"
+                    <RadioButton x:Name="AnnPenBtn" Style="{StaticResource SegmentButton}" Content="Pen" IsChecked="True"
                                  Padding="10,4" FontSize="11.5" Tag="Freehand" Checked="OnAnnotateToolChecked"
-                                 AutomationProperties.Name="Bút vẽ tự do"/>
-                    <RadioButton x:Name="AnnHiBtn" Style="{StaticResource SegmentButton}" Content="Dạ quang"
+                                 AutomationProperties.Name="Pen"/>
+                    <RadioButton x:Name="AnnHiBtn" Style="{StaticResource SegmentButton}" Content="Highlight"
                                  Padding="10,4" FontSize="11.5" Tag="Highlighter" Checked="OnAnnotateToolChecked"
-                                 AutomationProperties.Name="Bút dạ quang"/>
-                    <RadioButton x:Name="AnnRectBtn" Style="{StaticResource SegmentButton}" Content="Khung"
+                                 AutomationProperties.Name="Highlight"/>
+                    <RadioButton x:Name="AnnRectBtn" Style="{StaticResource SegmentButton}" Content="Box"
                                  Padding="10,4" FontSize="11.5" Tag="Rectangle" Checked="OnAnnotateToolChecked"
-                                 AutomationProperties.Name="Vẽ khung chữ nhật"/>
-                    <RadioButton x:Name="AnnArrowBtn" Style="{StaticResource SegmentButton}" Content="Mũi tên"
+                                 AutomationProperties.Name="Box"/>
+                    <RadioButton x:Name="AnnArrowBtn" Style="{StaticResource SegmentButton}" Content="Arrow"
                                  Padding="10,4" FontSize="11.5" Tag="Arrow" Checked="OnAnnotateToolChecked"
-                                 AutomationProperties.Name="Vẽ mũi tên"/>
-                    <RadioButton x:Name="AnnTextBtn" Style="{StaticResource SegmentButton}" Content="Chữ"
+                                 AutomationProperties.Name="Arrow"/>
+                    <RadioButton x:Name="AnnTextBtn" Style="{StaticResource SegmentButton}" Content="Text"
                                  Padding="10,4" FontSize="11.5" Tag="Text" Checked="OnAnnotateToolChecked"
-                                 AutomationProperties.Name="Chèn văn bản tiếng Việt"/>
+                                 AutomationProperties.Name="Text"/>
 
                     <Border Width="1" Height="18" Background="{DynamicResource StrokeBrush}" Margin="10,0"/>
 
@@ -139,25 +140,25 @@
 
                     <Border Width="1" Height="18" Background="{DynamicResource StrokeBrush}" Margin="10,0"/>
 
-                    <TextBlock Text="Nét" Style="{StaticResource Caption}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <ComboBox x:Name="ThicknessCombo" Width="78" FontSize="11.5" AutomationProperties.Name="Độ dày nét vẽ"
+                    <TextBlock x:Name="AnnStrokeLabel" Text="Width" Style="{StaticResource Caption}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="ThicknessCombo" Width="80" FontSize="11.5" AutomationProperties.Name="Stroke width"
                               SelectionChanged="OnThicknessChanged"/>
 
                     <Border Width="1" Height="18" Background="{DynamicResource StrokeBrush}" Margin="10,0"/>
 
-                    <Button Style="{StaticResource IconButton}" Width="28" Height="28" Content="{x:Static theme:Glyphs.Undo}"
-                            ToolTip="Hoàn tác (Ctrl+Z)" Click="OnAnnotateUndoClick"/>
-                    <Button Style="{StaticResource IconButton}" Width="28" Height="28" Content="{x:Static theme:Glyphs.Delete}"
-                            ToolTip="Xóa chú thích trang hiện tại" Margin="2,0,0,0" Click="OnAnnotateClearPageClick"/>
+                    <Button x:Name="AnnUndoBtn" Style="{StaticResource IconButton}" Width="28" Height="28" Content="{x:Static theme:Glyphs.Undo}"
+                            ToolTip="Undo (Ctrl+Z)" Click="OnAnnotateUndoClick"/>
+                    <Button x:Name="AnnClearBtn" Style="{StaticResource IconButton}" Width="28" Height="28" Content="{x:Static theme:Glyphs.Delete}"
+                            ToolTip="Clear page annotations" Margin="4,0,0,0" Click="OnAnnotateClearPageClick"/>
 
                     <Border Width="1" Height="18" Background="{DynamicResource StrokeBrush}" Margin="10,0"/>
 
-                    <Button Style="{StaticResource IconButton}" Width="26" Height="26" Content="{x:Static theme:Glyphs.Previous}"
-                            ToolTip="Trang trước" Click="OnPrevPageClick"/>
+                    <Button x:Name="AnnPrevBtn" Style="{StaticResource IconButton}" Width="26" Height="26" Content="{x:Static theme:Glyphs.Previous}"
+                            ToolTip="Previous page" Click="OnPrevPageClick"/>
                     <TextBlock x:Name="AnnotatePageText" Text="1 / 1" Style="{StaticResource Caption}" FontSize="11.5"
-                               VerticalAlignment="Center" Margin="6,0"/>
-                    <Button Style="{StaticResource IconButton}" Width="26" Height="26" Content="{x:Static theme:Glyphs.Next}"
-                            ToolTip="Trang sau" Click="OnNextPageClick"/>
+                               VerticalAlignment="Center" Margin="8,0"/>
+                    <Button x:Name="AnnNextBtn" Style="{StaticResource IconButton}" Width="26" Height="26" Content="{x:Static theme:Glyphs.Next}"
+                            ToolTip="Next page" Click="OnNextPageClick"/>
                 </StackPanel>
             </Grid>
         </Border>

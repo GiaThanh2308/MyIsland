@@ -15,46 +15,52 @@ namespace MyIsland.Shell.Settings;
 public static class AppearanceSection
 {
     static readonly string[] Accents = ["#5B9DFF", "#4A7CFF", "#0EA5E9", "#10B981", "#F59E0B", "#EF4444", "#EC4899", "#6366F1"];
+    static readonly int[] ScalePresets = [85, 100, 110, 120];
 
-    static readonly (VisualPreset Preset, string Name, string Hint, string SwatchBg, string SwatchAccent)[] Presets =
+    static readonly (VisualPreset Preset, string NameKey, string HintKey, string SwatchBg, string SwatchAccent)[] Presets =
     [
-        (VisualPreset.Obsidian, "Obsidian", "Graphite tối lì", "#0B0B0D", "#5B9DFF"),
-        (VisualPreset.FrostedGlass, "Frosted Glass", "Kính mờ viền sáng", "#181B21", "#7DD3FC"),
-        (VisualPreset.LinearSlate, "Linear Slate", "Xám đá lạnh sắc gọn", "#0F1115", "#6366F1"),
-        (VisualPreset.WarmPaper, "Warm Paper", "Giấy ấm dịu mắt", "#F6F2EA", "#C27803"),
-        (VisualPreset.FluentMica, "Fluent Mica", "Windows 11 Mica", "#1C1D22", "#60CDFF"),
-        (VisualPreset.MonochromeInk, "Monochrome Ink", "Đơn sắc tương phản", "#09090A", "#F5F5F7"),
+        (VisualPreset.Obsidian, "settings.appearance.preset.obsidian", "settings.appearance.preset.obsidian_hint", "#0B0B0D", "#5B9DFF"),
+        (VisualPreset.FrostedGlass, "settings.appearance.preset.frosted", "settings.appearance.preset.frosted_hint", "#181B21", "#7DD3FC"),
+        (VisualPreset.LinearSlate, "settings.appearance.preset.slate", "settings.appearance.preset.slate_hint", "#0F1115", "#6366F1"),
+        (VisualPreset.WarmPaper, "settings.appearance.preset.paper", "settings.appearance.preset.paper_hint", "#F6F2EA", "#C27803"),
+        (VisualPreset.FluentMica, "settings.appearance.preset.mica", "settings.appearance.preset.mica_hint", "#1C1D22", "#60CDFF"),
+        (VisualPreset.MonochromeInk, "settings.appearance.preset.ink", "settings.appearance.preset.ink_hint", "#09090A", "#F5F5F7"),
     ];
 
-    static readonly (MusicVisualizerStyle Style, string Label)[] VisualizerStyles =
+    static readonly (MusicVisualizerStyle Style, string LabelKey)[] VisualizerStyles =
     [
-        (MusicVisualizerStyle.ClassicBars, "Classic bars"),
-        (MusicVisualizerStyle.MirrorWave, "Mirror wave"),
-        (MusicVisualizerStyle.PulseRing, "Pulse ring"),
-        (MusicVisualizerStyle.EqualizerDots, "Equalizer dots"),
-        (MusicVisualizerStyle.SpectrumLine, "Spectrum line"),
-        (MusicVisualizerStyle.None, "Tắt"),
+        (MusicVisualizerStyle.ClassicBars, "settings.appearance.vis.classic"),
+        (MusicVisualizerStyle.MirrorWave, "settings.appearance.vis.mirror"),
+        (MusicVisualizerStyle.PulseRing, "settings.appearance.vis.pulse"),
+        (MusicVisualizerStyle.EqualizerDots, "settings.appearance.vis.dots"),
+        (MusicVisualizerStyle.SpectrumLine, "settings.appearance.vis.line"),
+        (MusicVisualizerStyle.None, "settings.appearance.vis.none"),
     ];
 
     public static FrameworkElement Create(GeneralSettings gs, CardLayout layout)
     {
-        var page = UiKit.Page("Appearance");
+        var page = UiKit.Page(Loc.T("settings.appearance.title"));
 
         // Theme: segmented control
         var seg = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var mode in Enum.GetValues<ThemeChoice>())
+        foreach (var (mode, labelKey) in new[]
+        {
+            (ThemeChoice.System, "settings.appearance.theme_system"),
+            (ThemeChoice.Dark, "settings.appearance.theme_dark"),
+            (ThemeChoice.Light, "settings.appearance.theme_light"),
+        })
         {
             var m = mode;
-            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = m.ToString(), GroupName = "theme", IsChecked = gs.Theme == m };
+            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = Loc.T(labelKey), GroupName = "theme", IsChecked = gs.Theme == m };
             rb.Checked += (_, _) => gs.Theme = m;
             seg.Children.Add(rb);
         }
         var segBox = new Border { CornerRadius = new CornerRadius(8), Child = seg };
         segBox.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
-        page.Children.Add(UiKit.Row("Theme", "Follow Windows, or force dark or light.", segBox));
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.theme"), Loc.T("settings.appearance.theme_hint"), segBox));
 
         // Visual Presets (6 presets in a 3x2 grid)
-        var presetLabel = new TextBlock { Text = "Visual preset", FontSize = 13, Margin = new Thickness(0, 4, 0, 8) };
+        var presetLabel = new TextBlock { Text = Loc.T("settings.appearance.preset_label"), FontSize = 13, Margin = new Thickness(0, 4, 0, 8) };
         presetLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         page.Children.Add(presetLabel);
 
@@ -76,9 +82,11 @@ public static class AppearanceSection
                 }
             }
         }
-        foreach (var (preset, presetName, hint, swatchBg, swatchAccent) in Presets)
+        foreach (var (preset, nameKey, hintKey, swatchBg, swatchAccent) in Presets)
         {
             var p = preset;
+            var presetName = Loc.T(nameKey);
+            var hint = Loc.T(hintKey);
             var dot = new Border
             {
                 Width = 22, Height = 22, CornerRadius = new CornerRadius(6),
@@ -97,7 +105,7 @@ public static class AppearanceSection
 
             var title = new TextBlock { Text = presetName, FontSize = 12, FontWeight = FontWeights.SemiBold };
             title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-            var sub = new TextBlock { Text = hint, Style = (Style)Application.Current.FindResource("Muted"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+            var sub = new TextBlock { Text = hint, Style = (Style)Application.Current.FindResource("Caption"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
             var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             textStack.Children.Add(title);
             textStack.Children.Add(sub);
@@ -108,8 +116,8 @@ public static class AppearanceSection
 
             var card = new Border
             {
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(10, 8, 10, 8),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 8, 12, 8),
                 Margin = new Thickness(0, 0, 8, 8),
                 Cursor = Cursors.Hand,
                 ToolTip = $"{presetName} · {hint}",
@@ -128,22 +136,106 @@ public static class AppearanceSection
 
         // Island style: segmented control
         var styleSeg = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var (style, label) in new[] { (IslandStyle.DynamicIsland, "Dynamic Island"), (IslandStyle.Notch, "Notch") })
+        foreach (var (style, labelKey) in new[] { (IslandStyle.DynamicIsland, "settings.appearance.island_dynamic"), (IslandStyle.Notch, "settings.appearance.island_notch") })
         {
             var st = style;
-            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = label, GroupName = "islandStyle", IsChecked = gs.IslandStyle == st };
+            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = Loc.T(labelKey), GroupName = "islandStyle", IsChecked = gs.IslandStyle == st };
             rb.Checked += (_, _) => gs.IslandStyle = st;
             styleSeg.Children.Add(rb);
         }
         var styleBox = new Border { CornerRadius = new CornerRadius(8), Child = styleSeg };
         styleBox.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
-        page.Children.Add(UiKit.Row("Island style", "Floating 3-state Dynamic Island (default) or classic top-attached Notch.", styleBox));
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.island_style"), Loc.T("settings.appearance.island_style_hint"), styleBox));
+
+        // Island zoom (UiScale): slider 85%-120% (step 5%) + quick presets 85%, 100%, 110%, 120%
+        var currentScalePct = (int)Math.Round(NotchWindow.ClampUiScale(gs.UiScale) * 100);
+        var scaleHost = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Right };
+        var scaleTop = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var scaleSlider = new Slider
+        {
+            Width = 148,
+            Minimum = 85,
+            Maximum = 120,
+            SmallChange = 5,
+            LargeChange = 10,
+            TickFrequency = 5,
+            IsSnapToTickEnabled = true,
+            Value = currentScalePct,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetAutomationId(scaleSlider, "island-scale-slider");
+        AutomationProperties.SetName(scaleSlider, Loc.T("settings.appearance.island_scale"));
+        var scaleReadout = new TextBlock
+        {
+            Text = $"{currentScalePct}%",
+            Width = 44,
+            TextAlignment = TextAlignment.Right,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        scaleReadout.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        Typography.SetNumeralAlignment(scaleReadout, FontNumeralAlignment.Tabular);
+        scaleTop.Children.Add(scaleSlider);
+        scaleTop.Children.Add(scaleReadout);
+
+        var scaleChipsPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        var scaleChipButtons = new List<(int Pct, Button Btn)>();
+        var syncingScale = false;
+
+        void MarkScaleChips(int pct)
+        {
+            foreach (var (p, btn) in scaleChipButtons)
+            {
+                bool active = p == pct;
+                btn.Style = (Style)Application.Current.FindResource(active ? "AccentButton" : (object)typeof(Button));
+            }
+        }
+
+        foreach (var pct in ScalePresets)
+        {
+            var p = pct;
+            var btn = new Button
+            {
+                Content = $"{p}%",
+                Padding = new Thickness(8, 4, 8, 4),
+                FontSize = 11,
+                Margin = new Thickness(scaleChipButtons.Count == 0 ? 0 : 4, 0, 0, 0),
+                ToolTip = $"{p}%",
+            };
+            AutomationProperties.SetAutomationId(btn, $"island-scale-{p}");
+            btn.Click += (_, _) =>
+            {
+                syncingScale = true;
+                scaleSlider.Value = p;
+                syncingScale = false;
+                scaleReadout.Text = $"{p}%";
+                gs.UiScale = p / 100.0;
+                MarkScaleChips(p);
+            };
+            scaleChipButtons.Add((p, btn));
+            scaleChipsPanel.Children.Add(btn);
+        }
+
+        scaleSlider.ValueChanged += (_, e) =>
+        {
+            var pct = (int)Math.Round(e.NewValue / 5.0) * 5;
+            pct = Math.Clamp(pct, 85, 120);
+            scaleReadout.Text = $"{pct}%";
+            MarkScaleChips(pct);
+            if (!syncingScale) gs.UiScale = pct / 100.0;
+        };
+        MarkScaleChips(currentScalePct);
+        scaleHost.Children.Add(scaleTop);
+        scaleHost.Children.Add(scaleChipsPanel);
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.island_scale"), Loc.T("settings.appearance.island_scale_hint"), scaleHost));
 
         // Accent swatches + custom HEX input
         var accentPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var rings = new List<(Border ring, string hex)>();
         var hexBox = new TextBox { Width = 96, Padding = new Thickness(8, 6, 8, 6), Text = gs.AccentColor, FontSize = 12, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
-        AutomationProperties.SetName(hexBox, "Accent hex color");
+        AutomationProperties.SetName(hexBox, Loc.T("settings.appearance.accent"));
         var syncingHex = false;
 
         void Mark()
@@ -190,22 +282,22 @@ public static class AppearanceSection
         };
         accentPanel.Children.Add(hexBox);
         Mark();
-        page.Children.Add(UiKit.Row("Accent color", "Select a curated color or enter a HEX code.", accentPanel));
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.accent"), Loc.T("settings.appearance.accent_hint"), accentPanel));
 
-        page.Children.Add(UiKit.Row("Follow Windows accent", "Use your Windows system accent color.", UiKit.Toggle(gs.UseWindowsAccent, v => gs.UseWindowsAccent = v)));
-        page.Children.Add(UiKit.Row("Adaptive album accent", "Match accent color to the currently playing track artwork.", UiKit.Toggle(gs.AdaptiveAlbumAccent, v => gs.AdaptiveAlbumAccent = v)));
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.win_accent"), Loc.T("settings.appearance.win_accent_hint"), UiKit.Toggle(gs.UseWindowsAccent, v => gs.UseWindowsAccent = v)));
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.album_accent"), Loc.T("settings.appearance.album_accent_hint"), UiKit.Toggle(gs.AdaptiveAlbumAccent, v => gs.AdaptiveAlbumAccent = v)));
 
         // Music Visualizer
         var visGroup = new List<FrameworkElement>();
         var visRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var visCombo = new ComboBox { Width = 148, Margin = new Thickness(0, 0, 12, 0) };
-        AutomationProperties.SetName(visCombo, "Music visualizer style");
-        foreach (var (_, label) in VisualizerStyles) visCombo.Items.Add(label);
+        AutomationProperties.SetName(visCombo, Loc.T("settings.appearance.vis_style"));
+        foreach (var (_, labelKey) in VisualizerStyles) visCombo.Items.Add(Loc.T(labelKey));
         visCombo.SelectedIndex = Math.Max(0, Array.FindIndex(VisualizerStyles, x => x.Style == gs.VisualizerStyle));
 
         var previewHost = new Border
         {
-            Height = 26, MinWidth = 44, Padding = new Thickness(8, 0, 8, 0),
+            Height = 28, MinWidth = 44, Padding = new Thickness(8, 0, 8, 0),
             CornerRadius = new CornerRadius(8), VerticalAlignment = VerticalAlignment.Center,
             Child = MusicVisualizer.CreatePreview(gs)
         };
@@ -221,31 +313,56 @@ public static class AppearanceSection
         };
         visRow.Children.Add(visCombo);
         visRow.Children.Add(previewHost);
-        visGroup.Add(UiKit.SettingsRow("Visualizer style", "Shown beside the track title in the collapsed Dynamic Island.", visRow));
+        visGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.vis_style"), Loc.T("settings.appearance.vis_style_hint"), visRow));
 
         var visColorSeg = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var (mode, label) in new[] { (VisualizerColorMode.Accent, "Accent"), (VisualizerColorMode.Artwork, "Artwork"), (VisualizerColorMode.Neutral, "Neutral") })
+        foreach (var (mode, labelKey) in new[]
+        {
+            (VisualizerColorMode.Accent, "settings.appearance.vis_accent"),
+            (VisualizerColorMode.Artwork, "settings.appearance.vis_artwork"),
+            (VisualizerColorMode.Neutral, "settings.appearance.vis_neutral")
+        })
         {
             var m = mode;
-            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = label, GroupName = "visColor", IsChecked = gs.VisualizerColorMode == m };
+            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = Loc.T(labelKey), GroupName = "visColor", IsChecked = gs.VisualizerColorMode == m };
             rb.Checked += (_, _) => { gs.VisualizerColorMode = m; previewHost.Child = MusicVisualizer.CreatePreview(gs); };
             visColorSeg.Children.Add(rb);
         }
         var visColorBox = new Border { CornerRadius = new CornerRadius(8), Child = visColorSeg };
         visColorBox.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
-        visGroup.Add(UiKit.SettingsRow("Visualizer color", "Source color for the audio bars.", visColorBox));
-        page.Children.Add(UiKit.SettingsGroup(visGroup, "Music visualizer"));
+        visGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.vis_color"), Loc.T("settings.appearance.vis_color_hint"), visColorBox));
+        page.Children.Add(UiKit.SettingsGroup(visGroup, Loc.T("settings.appearance.vis_group")));
 
         // Glass custom background
         var bgGroup = new List<FrameworkElement>();
-        var bgPick = new Button { Content = "Choose image" };
-        var bgClear = new Button { Content = "Remove", Margin = new Thickness(8, 0, 0, 0), IsEnabled = !string.IsNullOrEmpty(gs.BackgroundImagePath) };
+        var bgPick = new Button { Content = Loc.T("settings.appearance.choose_image") };
+        var bgClear = new Button { Content = Loc.T("settings.appearance.remove"), Margin = new Thickness(8, 0, 0, 0), IsEnabled = !string.IsNullOrEmpty(gs.BackgroundImagePath) };
+
+        var scopeSeg = new StackPanel { Orientation = Orientation.Horizontal };
+        RadioButton? pillAndPanelRadio = null;
+        foreach (var (sc, labelKey) in new[] { (BackgroundScope.PillOnly, "settings.appearance.bg_pill_only"), (BackgroundScope.PillAndPanel, "settings.appearance.bg_pill_panel") })
+        {
+            var s = sc;
+            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = Loc.T(labelKey), GroupName = "bgScope", IsChecked = gs.BackgroundScope == s };
+            rb.Checked += (_, _) => gs.BackgroundScope = s;
+            if (sc == BackgroundScope.PillAndPanel) pillAndPanelRadio = rb;
+            scopeSeg.Children.Add(rb);
+        }
+        var scopeBox = new Border { CornerRadius = new CornerRadius(8), Child = scopeSeg };
+        scopeBox.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
+
+        var (blurControl, blurSlider) = SliderWithReadout(gs.BackgroundBlur, 0, 24, "", v => gs.BackgroundBlur = v, Loc.T("settings.appearance.bg_blur"));
+
         bgPick.Click += (_, _) =>
         {
             var dlg = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp|All files|*.*" };
             if (dlg.ShowDialog() == true)
             {
                 gs.BackgroundImagePath = BackgroundBlur.ImportImage(dlg.FileName, gs.BackgroundImagePath);
+                gs.BackgroundBlur = 0;
+                gs.BackgroundScope = BackgroundScope.PillAndPanel;
+                blurSlider.Value = 0;
+                if (pillAndPanelRadio is not null) pillAndPanelRadio.IsChecked = true;
                 bgClear.IsEnabled = true;
             }
         };
@@ -258,35 +375,23 @@ public static class AppearanceSection
         var bgBtns = new StackPanel { Orientation = Orientation.Horizontal };
         bgBtns.Children.Add(bgPick);
         bgBtns.Children.Add(bgClear);
-        bgGroup.Add(UiKit.SettingsRow("Background image", "Copied safely into app data so your original file is never locked.", bgBtns));
+        bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_image"), Loc.T("settings.appearance.bg_image_hint"), bgBtns));
+        bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_scope"), Loc.T("settings.appearance.bg_scope_hint"), scopeBox));
+        bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_blur"), Loc.T("settings.appearance.bg_blur_hint"), blurControl));
+        bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_focal_x"), Loc.T("settings.appearance.bg_focal_x_hint"), SliderWithReadout(gs.BackgroundFocalX, 0, 100, "%", v => gs.BackgroundFocalX = v, Loc.T("settings.appearance.bg_focal_x")).Panel));
+        bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_focal_y"), Loc.T("settings.appearance.bg_focal_y_hint"), SliderWithReadout(gs.BackgroundFocalY, 0, 100, "%", v => gs.BackgroundFocalY = v, Loc.T("settings.appearance.bg_focal_y")).Panel));
+        bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_scrim"), Loc.T("settings.appearance.bg_scrim_hint"), SliderWithReadout(gs.BackgroundScrimOpacity, 25, 85, "%", v => gs.BackgroundScrimOpacity = v, Loc.T("settings.appearance.bg_scrim")).Panel));
+        page.Children.Add(UiKit.SettingsGroup(bgGroup, Loc.T("settings.appearance.bg_group")));
 
-        var scopeSeg = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var (sc, label) in new[] { (BackgroundScope.PillOnly, "Pill only"), (BackgroundScope.PillAndPanel, "Pill & Panel") })
-        {
-            var s = sc;
-            var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = label, GroupName = "bgScope", IsChecked = gs.BackgroundScope == s };
-            rb.Checked += (_, _) => gs.BackgroundScope = s;
-            scopeSeg.Children.Add(rb);
-        }
-        var scopeBox = new Border { CornerRadius = new CornerRadius(8), Child = scopeSeg };
-        scopeBox.SetResourceReference(Border.BackgroundProperty, "ControlBrush");
-        bgGroup.Add(UiKit.SettingsRow("Apply to", "Show the Glass background on the collapsed pill only, or both pill and panel.", scopeBox));
-
-        bgGroup.Add(UiKit.SettingsRow("Blur", "Pre-baked once in background (0 to 24).", SliderWithReadout(gs.BackgroundBlur, 0, 24, "", v => gs.BackgroundBlur = v, "Background blur")));
-        bgGroup.Add(UiKit.SettingsRow("Focal X", "Horizontal crop focus (0% to 100%).", SliderWithReadout(gs.BackgroundFocalX, 0, 100, "%", v => gs.BackgroundFocalX = v, "Background focal X")));
-        bgGroup.Add(UiKit.SettingsRow("Focal Y", "Vertical crop focus (0% to 100%).", SliderWithReadout(gs.BackgroundFocalY, 0, 100, "%", v => gs.BackgroundFocalY = v, "Background focal Y")));
-        bgGroup.Add(UiKit.SettingsRow("Contrast scrim", "Protective tint opacity over the image (25% to 85%).", SliderWithReadout(gs.BackgroundScrimOpacity, 25, 85, "%", v => gs.BackgroundScrimOpacity = v, "Background scrim opacity")));
-        page.Children.Add(UiKit.SettingsGroup(bgGroup, "Glass background"));
-
-        page.Children.Add(UiKit.Row("Reduce motion", "Skips animations. Always on when Windows animation effects are off.", UiKit.Toggle(gs.ReduceMotion, v => gs.ReduceMotion = v)));
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.reduce_motion"), Loc.T("settings.appearance.reduce_motion_hint"), UiKit.Toggle(gs.ReduceMotion, v => gs.ReduceMotion = v)));
 
         // Profile
         var name = new TextBox { Width = 200, Text = gs.ProfileName };
         name.TextChanged += (_, _) => gs.ProfileName = name.Text;
-        page.Children.Add(UiKit.Row("Display name", "Shown in the panel header.", name));
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.display_name"), Loc.T("settings.appearance.display_name_hint"), name));
 
-        var pick = new Button { Content = "Choose image" };
-        var clear = new Button { Content = "Remove", Margin = new Thickness(8, 0, 0, 0) };
+        var pick = new Button { Content = Loc.T("settings.appearance.choose_image") };
+        var clear = new Button { Content = Loc.T("settings.appearance.remove"), Margin = new Thickness(8, 0, 0, 0) };
         pick.Click += (_, _) =>
         {
             var dlg = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*" };
@@ -296,12 +401,12 @@ public static class AppearanceSection
         var pp = new StackPanel { Orientation = Orientation.Horizontal };
         pp.Children.Add(pick);
         pp.Children.Add(clear);
-        page.Children.Add(UiKit.Row("Profile image", "A square image works best.", pp));
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.profile_image"), Loc.T("settings.appearance.profile_image_hint"), pp));
 
         // Cards
         var cards = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-        cards.Children.Add(new TextBlock { Text = "Home cards", Style = (Style)Application.Current.FindResource("Title"), Margin = new Thickness(0, 0, 0, 4) });
-        cards.Children.Add(new TextBlock { Text = "Hidden cards keep their slot and return to it when shown again.", Style = (Style)Application.Current.FindResource("Muted"), Margin = new Thickness(0, 0, 0, 12) });
+        cards.Children.Add(new TextBlock { Text = Loc.T("settings.appearance.home_cards"), Style = (Style)Application.Current.FindResource("Title"), Margin = new Thickness(0, 0, 0, 4) });
+        cards.Children.Add(new TextBlock { Text = Loc.T("settings.appearance.home_cards_hint"), Style = (Style)Application.Current.FindResource("Caption"), FontSize = 12, Margin = new Thickness(0, 0, 0, 12) });
         foreach (var c in layout.Ordered)
         {
             var id = c.Id;
@@ -311,7 +416,7 @@ public static class AppearanceSection
         return page;
     }
 
-    static FrameworkElement SliderWithReadout(int initial, int min, int max, string suffix, Action<int> onChanged, string name)
+    static (FrameworkElement Panel, Slider Slider) SliderWithReadout(int initial, int min, int max, string suffix, Action<int> onChanged, string name)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var slider = new Slider { Width = 140, Minimum = min, Maximum = max, Value = Math.Clamp(initial, min, max), IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
@@ -327,6 +432,6 @@ public static class AppearanceSection
         };
         panel.Children.Add(slider);
         panel.Children.Add(readout);
-        return panel;
+        return (panel, slider);
     }
 }

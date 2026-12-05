@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Interop;
+using MyIsland.Core;
 using MyIsland.Interop;
 using MyIsland.Shell;
 
@@ -13,12 +15,31 @@ public partial class QuickPasteFlyout : Window
     readonly Action<bool> _onPlainTextChanged;
     nint _hwnd;
 
+    public string ItemTip => Loc.T("quickpaste.item_tip");
+
     public QuickPasteFlyout(Action<ClipEntry, bool> onSelect, Action<bool> onPlainTextChanged)
     {
         _onSelect = onSelect;
         _onPlainTextChanged = onPlainTextChanged;
         InitializeComponent();
+        DataContext = this;
+        ApplyLocalization();
+        Loc.LanguageChanged += ApplyLocalization;
+        Closed += (_, _) => Loc.LanguageChanged -= ApplyLocalization;
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { HideFlyout(); e.Handled = true; } };
+    }
+
+    void ApplyLocalization()
+    {
+        Title = Loc.T("quickpaste.title");
+        HeaderTitle.Text = Loc.T("quickpaste.title");
+        CloseBtn.ToolTip = Loc.T("quickpaste.close_tip");
+        AutomationProperties.SetName(CloseBtn, Loc.T("quickpaste.close_tip"));
+        PlainTextToggle.ToolTip = Loc.T("quickpaste.plain_tip");
+        AutomationProperties.SetName(PlainTextToggle, Loc.T("quickpaste.plain_name"));
+        EmptyText.Text = Loc.T("quickpaste.empty");
+        PlainBadge.Text = Loc.T("quickpaste.plain_badge");
+        FooterHint.Text = Loc.T("quickpaste.footer_hint");
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -42,6 +63,7 @@ public partial class QuickPasteFlyout : Window
 
     internal void ShowItems(IReadOnlyList<ClipEntry> items, bool plainTextMode, int cursorPxX, int cursorPxY, bool offscreen = false)
     {
+        ApplyLocalization();
         PlainTextToggle.IsChecked = plainTextMode;
         PlainBadge.Visibility = plainTextMode ? Visibility.Visible : Visibility.Collapsed;
         ItemsList.ItemsSource = items;

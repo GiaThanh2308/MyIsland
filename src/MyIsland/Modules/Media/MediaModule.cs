@@ -31,6 +31,8 @@ public sealed class MediaModule : INotchModule, ICadenceAware
     {
         _ctx = ctx;
         _cfg = ctx.Settings.Get<MediaSettings>(SettingsFile);
+        _m.ShowTitleInPill = _cfg.ShowTitleInPill;
+        _m.ShowArtistInPill = _cfg.ShowArtistInPill;
         _m.ShowLyricsInPill = _cfg.ShowLyricsInPill;
         _m.LyricsBarMode = _cfg.LyricsBarMode;
         _cfg.PropertyChanged += OnSettingsPropertyChanged;
@@ -75,21 +77,28 @@ public sealed class MediaModule : INotchModule, ICadenceAware
 
     void OnSettingsPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MediaSettings.LyricsBarMode) or nameof(MediaSettings.ShowLyricsInPill))
+        if (e.PropertyName is nameof(MediaSettings.ShowTitleInPill) or nameof(MediaSettings.ShowArtistInPill)
+            or nameof(MediaSettings.LyricsBarMode) or nameof(MediaSettings.ShowLyricsInPill))
         {
+            _m.ShowTitleInPill = _cfg.ShowTitleInPill;
+            _m.ShowArtistInPill = _cfg.ShowArtistInPill;
             _m.ShowLyricsInPill = _cfg.ShowLyricsInPill;
             _m.LyricsBarMode = _cfg.LyricsBarMode;
             SyncLyrics();
+            _ctx.Shell.InvalidatePill(exact: true);
         }
     }
 
     internal void SaveSettings()
     {
         _ctx.Settings.Save(SettingsFile, _cfg);
+        _m.ShowTitleInPill = _cfg.ShowTitleInPill;
+        _m.ShowArtistInPill = _cfg.ShowArtistInPill;
         _m.ShowLyricsInPill = _cfg.ShowLyricsInPill;
         _m.LyricsBarMode = _cfg.LyricsBarMode;
         if (_cfg.OnlineLyricsEnabled && _doc is null && _m.HasSession) RequestLyrics(force: true);
         SyncLyrics();
+        _ctx.Shell.InvalidatePill(exact: true);
     }
 
     void SeedDemo()

@@ -7,7 +7,7 @@ public sealed partial class StatsState : ObservableObject
 {
     [ObservableProperty] bool _hasSample;
     /// <summary>False once the GPU counters proved unusable.</summary>
-    [ObservableProperty] bool _gpuAvailable = true;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowGpu))] bool _gpuAvailable = true;
     [ObservableProperty] int _cpuPercent;
     [ObservableProperty] int? _gpuPercent;
     [ObservableProperty] long _ramUsedBytes;
@@ -20,7 +20,7 @@ public sealed partial class StatsState : ObservableObject
     [ObservableProperty] string _clock = "";
 
     [ObservableProperty] string _cpuText = "--";
-    [ObservableProperty] string _gpuText = "n/a";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowGpu))] string _gpuText = "n/a";
     /// <summary>" 61°C" (leading space: it follows the GPU percentage in the game bar), empty when unknown.</summary>
     [ObservableProperty] string _gpuTempText = "";
     [ObservableProperty] string _ramText = "--";
@@ -29,4 +29,8 @@ public sealed partial class StatsState : ObservableObject
     [ObservableProperty] string _netUpText = "--";
     [ObservableProperty] string _batteryText = "";
     [ObservableProperty] string _batteryGlyph = "";
+
+    /// <summary>True only when GPU counters are available and hold a real reading (hides "GPU n/a" on the pill).</summary>
+    public bool ShowGpu => GpuAvailable && !string.IsNullOrWhiteSpace(GpuText)
+        && !string.Equals(GpuText, "n/a", StringComparison.OrdinalIgnoreCase) && GpuText != "--";
 }

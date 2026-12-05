@@ -13,10 +13,10 @@ internal static class PhoneShareSettingsSection
     public static FrameworkElement Create(PhoneShareService svc, PhoneShareState st, bool readOnly)
     {
         var cfg = svc.Settings;
-        var page = UiKit.Page("Transfer (LAN & 4G)");
-        page.Children.Add(UiKit.SettingsIntro("Truyền tệp và văn bản hai chiều không giới hạn dung lượng qua Wi-Fi nội bộ hoặc đường hầm Cloudflare 4G."));
+        var page = UiKit.Page(Loc.T("settings.transfer.title"));
+        page.Children.Add(UiKit.SettingsIntro(Loc.T("settings.transfer.intro")));
 
-        // 1. Thư mục nhận tệp
+        // 1. Receive folder
         var folderText = new TextBlock
         {
             Text = cfg.ResolveReceiveFolder(),
@@ -28,12 +28,12 @@ internal static class PhoneShareSettingsSection
         };
         folderText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
 
-        var chooseBtn = new Button { Content = "Chọn...", Padding = new Thickness(10, 4, 10, 4), ToolTip = "Chọn thư mục lưu tệp nhận từ điện thoại" };
-        AutomationProperties.SetName(chooseBtn, "Chọn thư mục lưu tệp nhận về");
+        var chooseBtn = new Button { Content = Loc.T("settings.capture.choose_btn"), Padding = new Thickness(12, 6, 12, 6), ToolTip = Loc.T("settings.transfer.choose_tip") };
+        AutomationProperties.SetName(chooseBtn, Loc.T("settings.transfer.choose_tip"));
         chooseBtn.Click += (_, _) =>
         {
             if (readOnly) return;
-            var dlg = new OpenFolderDialog { Title = "Chọn thư mục nhận tệp MyIsland", InitialDirectory = cfg.ResolveReceiveFolder() };
+            var dlg = new OpenFolderDialog { Title = Loc.T("settings.transfer.choose_dialog"), InitialDirectory = cfg.ResolveReceiveFolder() };
             if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
             {
                 cfg.ReceiveFolder = dlg.FolderName;
@@ -49,9 +49,9 @@ internal static class PhoneShareSettingsSection
             Width = 28,
             Height = 28,
             Margin = new Thickness(4, 0, 0, 0),
-            ToolTip = "Mở thư mục nhận tệp",
+            ToolTip = Loc.T("settings.transfer.open_tip"),
         };
-        AutomationProperties.SetName(openFolderBtn, "Mở thư mục nhận tệp");
+        AutomationProperties.SetName(openFolderBtn, Loc.T("settings.transfer.open_tip"));
         openFolderBtn.Click += (_, _) =>
         {
             if (readOnly) return;
@@ -60,8 +60,8 @@ internal static class PhoneShareSettingsSection
             catch { }
         };
 
-        var resetFolderBtn = new Button { Content = "Mặc định", Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Khôi phục về Downloads\\MyIsland" };
-        AutomationProperties.SetName(resetFolderBtn, "Khôi phục thư mục mặc định");
+        var resetFolderBtn = new Button { Content = Loc.T("settings.transfer.default_btn"), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(4, 0, 0, 0), ToolTip = Loc.T("settings.transfer.default_tip") };
+        AutomationProperties.SetName(resetFolderBtn, Loc.T("settings.transfer.default_tip"));
         resetFolderBtn.Click += (_, _) =>
         {
             if (readOnly) return;
@@ -78,10 +78,10 @@ internal static class PhoneShareSettingsSection
 
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Thư mục lưu tệp nhận về", "Mặc định lưu qua tệp tạm .part rồi chuyển nguyên tử vào Downloads\\MyIsland\\.", folderCtrl),
-        ], title: "Lưu trữ"));
+            UiKit.SettingsRow(Loc.T("settings.transfer.folder"), Loc.T("settings.transfer.folder_hint"), folderCtrl),
+        ], title: Loc.T("settings.transfer.group_storage")));
 
-        // 2. Bảo mật & Đường hầm 4G
+        // 2. Security & 4G Tunnel
         var lanPinToggle = UiKit.Toggle(cfg.RequirePinInLan, on =>
         {
             cfg.RequirePinInLan = on;
@@ -90,9 +90,9 @@ internal static class PhoneShareSettingsSection
 
         var providerOptions = new (string Label, TunnelProviderPreference Value)[]
         {
-            ("Tự động (Cloudflare → Dự phòng lhr.life)", TunnelProviderPreference.Auto),
-            ("Chỉ Cloudflare Quick Tunnel", TunnelProviderPreference.CloudflareOnly),
-            ("Chỉ kênh dự phòng (lhr.life / SSH)", TunnelProviderPreference.LocalhostRunOnly),
+            (Loc.T("settings.transfer.provider_auto"), TunnelProviderPreference.Auto),
+            (Loc.T("settings.transfer.provider_cf"), TunnelProviderPreference.CloudflareOnly),
+            (Loc.T("settings.transfer.provider_lhr"), TunnelProviderPreference.LocalhostRunOnly),
         };
         var providerCombo = new ComboBox { Width = 250 };
         foreach (var opt in providerOptions) providerCombo.Items.Add(opt.Label);
@@ -106,11 +106,11 @@ internal static class PhoneShareSettingsSection
 
         var idleOptions = new (string Label, int Minutes)[]
         {
-            ("10 phút", 10),
-            ("15 phút", 15),
-            ("30 phút (Mặc định)", 30),
-            ("60 phút", 60),
-            ("Không tự tắt", 0),
+            (Loc.F("settings.transfer.idle_min", 10), 10),
+            (Loc.F("settings.transfer.idle_min", 15), 15),
+            (Loc.T("settings.transfer.idle_min_default"), 30),
+            (Loc.F("settings.transfer.idle_min", 60), 60),
+            (Loc.T("settings.transfer.idle_never"), 0),
         };
         var idleCombo = new ComboBox { Width = 175 };
         foreach (var opt in idleOptions) idleCombo.Items.Add(opt.Label);
@@ -134,12 +134,12 @@ internal static class PhoneShareSettingsSection
         cfStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         UiKit.Bind(cfStatus, TextBlock.TextProperty, st, nameof(PhoneShareState.CloudflaredStatus));
 
-        var cfActionBtn = new Button { Padding = new Thickness(10, 4, 10, 4), ToolTip = "Tải hoặc kiểm tra công cụ cloudflared.exe" };
+        var cfActionBtn = new Button { Padding = new Thickness(12, 6, 12, 6), ToolTip = Loc.T("settings.transfer.cf_tool") };
         void SyncCfBtn()
         {
             cfActionBtn.Content = st.CloudflaredDownloading
-                ? $"Đang tải {st.CloudflaredDownloadPercent}%"
-                : st.CloudflaredAvailable ? "Kiểm tra lại" : "Tải cloudflared (~40 MB)";
+                ? Loc.F("settings.transfer.cf_downloading", st.CloudflaredDownloadPercent)
+                : st.CloudflaredAvailable ? Loc.T("settings.transfer.cf_recheck") : Loc.T("settings.transfer.cf_download");
             cfActionBtn.IsEnabled = !st.CloudflaredDownloading;
             AutomationProperties.SetName(cfActionBtn, (string)cfActionBtn.Content);
         }
@@ -162,18 +162,18 @@ internal static class PhoneShareSettingsSection
 
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Yêu cầu PIN 6 số cho LAN", "Chế độ 4G luôn bắt buộc Token + PIN 6 số (QR quét 1 chạm vào thẳng, mở link tay phải nhập PIN).", lanPinToggle),
-            UiKit.SettingsRow("Nguồn đường hầm 4G", "Tự động thử Cloudflare trước; nếu gặp lỗi 429 hoặc nghẽn IP sẽ tự chuyển ngay sang localhost.run (OpenSSH).", providerCombo),
-            UiKit.SettingsRow("Tự tắt đường hầm 4G khi rảnh", "Tự đóng tiến trình đường hầm và giải phóng cổng khi không có hoạt động truyền tải.", idleCombo),
-            UiKit.SettingsRow("Công cụ Cloudflare (cloudflared.exe)", "Lưu tại %LocalAppData%\\MyIsland\\tools\\cloudflared.exe hoặc dùng bản có sẵn trong PATH.", cfCtrl),
-        ], title: "Bảo mật & Đường hầm 4G"));
+            UiKit.SettingsRow(Loc.T("settings.transfer.lan_pin"), Loc.T("settings.transfer.lan_pin_hint"), lanPinToggle),
+            UiKit.SettingsRow(Loc.T("settings.transfer.provider"), Loc.T("settings.transfer.provider_hint"), providerCombo),
+            UiKit.SettingsRow(Loc.T("settings.transfer.idle"), Loc.T("settings.transfer.idle_hint"), idleCombo),
+            UiKit.SettingsRow(Loc.T("settings.transfer.cf_tool"), Loc.T("settings.transfer.cf_tool_hint"), cfCtrl),
+        ], title: Loc.T("settings.transfer.group_tunnel")));
 
-        // 3. Mạng LAN & Tường lửa Windows
+        // 3. LAN & Windows Firewall
         var adapterCombo = new ComboBox { Width = 210 };
         void PopulateAdapters()
         {
             adapterCombo.Items.Clear();
-            adapterCombo.Items.Add("Tự động (Tốt nhất)");
+            adapterCombo.Items.Add(Loc.T("settings.transfer.adapter_auto"));
             foreach (var a in st.Addresses)
                 adapterCombo.Items.Add(a.Adapter);
 
@@ -207,7 +207,7 @@ internal static class PhoneShareSettingsSection
 
         var fwStatus = new TextBlock
         {
-            Text = readOnly ? "Đã cho phép kết nối LAN (Private)" : "Chưa kiểm tra",
+            Text = readOnly ? Loc.T("settings.transfer.fw_demo") : Loc.T("settings.transfer.fw_unchecked"),
             FontSize = 11.5,
             MaxWidth = 175,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -216,8 +216,8 @@ internal static class PhoneShareSettingsSection
         };
         fwStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
 
-        var fwBtn = new Button { Content = "Kiểm tra / Mở cổng", Padding = new Thickness(10, 4, 10, 4), ToolTip = "Kiểm tra và thêm quy tắc Windows Firewall cho LAN" };
-        AutomationProperties.SetName(fwBtn, "Kiểm tra và mở cổng Windows Firewall cho LAN");
+        var fwBtn = new Button { Content = Loc.T("settings.transfer.fw_btn"), Padding = new Thickness(12, 6, 12, 6), ToolTip = Loc.T("settings.transfer.firewall_hint") };
+        AutomationProperties.SetName(fwBtn, Loc.T("settings.transfer.fw_btn"));
         fwBtn.Click += async (_, _) =>
         {
             if (readOnly) return;
@@ -247,9 +247,9 @@ internal static class PhoneShareSettingsSection
 
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Card mạng LAN mặc định", "Tự lọc bỏ card ảo (WSL, Hyper-V, VMware, Loopback) và ưu tiên Wi-Fi/Ethernet chính.", adapterCombo),
-            UiKit.SettingsRow("Tường lửa Windows (LAN)", "Mở quy tắc cho MyIsland.exe nhận kết nối từ điện thoại trong mạng nội bộ.", fwCtrl),
-        ], title: "Mạng cục bộ (LAN)"));
+            UiKit.SettingsRow(Loc.T("settings.transfer.adapter"), Loc.T("settings.transfer.adapter_hint"), adapterCombo),
+            UiKit.SettingsRow(Loc.T("settings.transfer.firewall"), Loc.T("settings.transfer.firewall_hint"), fwCtrl),
+        ], title: Loc.T("settings.transfer.group_lan")));
 
         return page;
     }

@@ -56,25 +56,65 @@ internal static class WeatherIcons
 }
 
 /// <summary>Current conditions at Small; current conditions and the next days at Medium, with explicit unavailable states.</summary>
-internal sealed class WeatherCard : Grid
+internal sealed class WeatherCard : Grid, ICardHeaderAction
 {
     readonly WeatherState _s;
+    readonly WeatherService _svc;
+    readonly IShell _shell;
     readonly FrameworkElement _ready, _noPlace, _loading, _error;
     readonly UniformGrid _days = new() { Rows = 1, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _place = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 6, 0, 0) };
     readonly TextBlock _errorText = UiKit.Text("", "Muted");
+    TextBlock? _noPlaceTitle, _noPlaceMsg, _loadingTitle, _loadingMsg, _errorTitle;
+    Button? _noPlaceBtn, _errorBtn, _headerYrBtn;
 
     public WeatherCard(WeatherState state, WeatherService svc, IShell shell)
     {
         _s = state;
-        _ready = BuildReady(svc, shell);
-        _noPlace = Centered("Pick a place", "Search for your town in Settings to see its forecast from yr.no.",
-            Action("Pick a place", () => shell.OpenSettings("weather")));
-        _loading = Centered("Loading forecast", "Fetching the forecast from yr.no.", null);
-        _error = Centered("Could not load the forecast", "", Action("Retry", svc.Refresh), _errorText);
+        _svc = svc;
+        _shell = shell;
+        _ready = BuildReady();
+        _noPlace = Centered(Loc.T("weather.pick_place"), Loc.T("weather.pick_place_msg"),
+            Action(Loc.T("weather.pick_place"), () => shell.OpenSettings("weather"), out _noPlaceBtn),
+            out _noPlaceTitle, out _noPlaceMsg);
+        _loading = Centered(Loc.T("weather.loading"), Loc.T("weather.loading_msg"), null,
+            out _loadingTitle, out _loadingMsg);
+        _error = Centered(Loc.T("weather.error"), "",
+            Action(Loc.T("weather.retry"), svc.Refresh, out _errorBtn),
+            out _errorTitle, out _, _errorText);
         foreach (var e in new[] { _ready, _noPlace, _loading, _error }) Children.Add(e);
         _s.PropertyChanged += OnChanged;
+        UiKit.Localize(this, ApplyLang);
         Sync();
+    }
+
+    public FrameworkElement? CreateHeaderAction()
+    {
+        if (_headerYrBtn is not null) return _headerYrBtn;
+        _headerYrBtn = new Button
+        {
+            Style = (Style)Application.Current.FindResource("IconButton"),
+            Content = Glyphs.Link,
+            Width = 22,
+            Height = 22,
+            FontSize = 11.5,
+            ToolTip = Loc.T("weather.open_yr"),
+            Visibility = _s.Status == WeatherStatus.Ready ? Visibility.Visible : Visibility.Collapsed,
+        };
+        _headerYrBtn.Click += (_, _) => { _svc.OpenYr(); _shell.ClosePanel(); };
+        return _headerYrBtn;
+    }
+
+    void ApplyLang()
+    {
+        if (_noPlaceTitle is not null) _noPlaceTitle.Text = Loc.T("weather.pick_place");
+        if (_noPlaceMsg is not null) _noPlaceMsg.Text = Loc.T("weather.pick_place_msg");
+        if (_noPlaceBtn is not null) _noPlaceBtn.Content = Loc.T("weather.pick_place");
+        if (_loadingTitle is not null) _loadingTitle.Text = Loc.T("weather.loading");
+        if (_loadingMsg is not null) _loadingMsg.Text = Loc.T("weather.loading_msg");
+        if (_errorTitle is not null) _errorTitle.Text = Loc.T("weather.error");
+        if (_errorBtn is not null) _errorBtn.Content = Loc.T("weather.retry");
+        if (_headerYrBtn is not null) _headerYrBtn.ToolTip = Loc.T("weather.open_yr");
     }
 
     void OnChanged(object? sender, PropertyChangedEventArgs e)
@@ -90,6 +130,7 @@ internal sealed class WeatherCard : Grid
         _noPlace.Visibility = st == WeatherStatus.NoPlace ? Visibility.Visible : Visibility.Collapsed;
         _loading.Visibility = st == WeatherStatus.Loading ? Visibility.Visible : Visibility.Collapsed;
         _error.Visibility = st == WeatherStatus.Error ? Visibility.Visible : Visibility.Collapsed;
+        if (_headerYrBtn is not null) _headerYrBtn.Visibility = st == WeatherStatus.Ready ? Visibility.Visible : Visibility.Collapsed;
         if (st == WeatherStatus.Error) _errorText.Text = _s.Message;
         if (st != WeatherStatus.Ready) return;
 
@@ -104,27 +145,21 @@ internal sealed class WeatherCard : Grid
         foreach (var d in _s.Days) _days.Children.Add(Day(d));
     }
 
-    FrameworkElement BuildReady(WeatherService svc, IShell shell)
+    FrameworkElement BuildReady()
     {
         var root = new Grid();
         root.ColumnDefinitions.Add(new ColumnDefinition());
         root.ColumnDefinitions.Add(new ColumnDefinition());
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var open = new Button { Style = (Style)Application.Current.FindResource("IconButton"), Content = Glyphs.Link, Width = 24, Height = 24, ToolTip = "Open on yr.no",
-            VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(4, -2, -4, 0) };
-        open.Click += (_, _) => { svc.OpenYr(); shell.ClosePanel(); };
-        Grid.SetColumn(open, 2);
-        root.Children.Add(open);
 
         // Now: icon, temperature and condition, then the place line.
         var now = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var top = new DockPanel();
-        var icon = WeatherIcons.Bound(44, _s, nameof(WeatherState.Symbol));
-        icon.Margin = new Thickness(-2, 0, 8, 0);
+        var icon = WeatherIcons.Bound(46, _s, nameof(WeatherState.Symbol));
+        icon.Margin = new Thickness(-2, 0, 10, 0);
         top.Children.Add(icon);
         var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var temp = new TextBlock { FontSize = 26, FontWeight = FontWeights.SemiBold, LineHeight = 30, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+        var temp = new TextBlock { FontSize = 28, FontWeight = FontWeights.SemiBold, LineHeight = 32, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+        System.Windows.Documents.Typography.SetNumeralAlignment(temp, FontNumeralAlignment.Tabular);
         UiKit.Bind(temp, TextBlock.TextProperty, _s, nameof(WeatherState.TempText));
         var cond = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
         cond.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
@@ -143,7 +178,7 @@ internal sealed class WeatherCard : Grid
         {
             var small = ActualWidth < 300;
             _days.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
-            root.ColumnDefinitions[0].Width = small ? new GridLength(1, GridUnitType.Star) : new GridLength(176);
+            root.ColumnDefinitions[0].Width = small ? new GridLength(1, GridUnitType.Star) : new GridLength(182);
             root.ColumnDefinitions[1].Width = small ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         };
         return root;
@@ -157,9 +192,10 @@ internal sealed class WeatherCard : Grid
         p.Children.Add(name);
         var img = WeatherIcons.Image(30);
         img.Source = WeatherIcons.Get(d.Symbol);
-        img.Margin = new Thickness(0, 3, 0, 3);
+        img.Margin = new Thickness(0, 4, 0, 4);
         p.Children.Add(img);
-        var t = new TextBlock { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center };
+        var t = new TextBlock { FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Center };
+        System.Windows.Documents.Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
         t.Inlines.Add(new System.Windows.Documents.Run(d.High) { FontWeight = FontWeights.SemiBold });
         var low = new System.Windows.Documents.Run(" " + d.Low);
         low.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextTertiaryBrush");
@@ -168,15 +204,16 @@ internal sealed class WeatherCard : Grid
         return p;
     }
 
-    static Button Action(string text, System.Action onClick)
+    static Button Action(string text, System.Action onClick, out Button created)
     {
         var b = new Button { Content = text, Style = (Style)Application.Current.FindResource("AccentButton"), Padding = new Thickness(12, 5, 12, 5), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         b.Click += (_, _) => onClick();
+        created = b;
         return b;
     }
 
     /// <summary>Sun icon, title and message on the left, optional action button on the right.</summary>
-    static FrameworkElement Centered(string title, string message, Button? action, TextBlock? messageBlock = null)
+    static FrameworkElement Centered(string title, string message, Button? action, out TextBlock titleBlock, out TextBlock msgBlock, TextBlock? messageBlock = null)
     {
         var row = new Grid { VerticalAlignment = VerticalAlignment.Center };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -189,8 +226,9 @@ internal sealed class WeatherCard : Grid
         icon.Margin = new Thickness(0, 0, 12, 0);
         row.Children.Add(icon);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, MaxWidth = 230 };
-        text.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = title });
-        var m = messageBlock ?? UiKit.Text(message, "Muted");
+        titleBlock = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = title };
+        text.Children.Add(titleBlock);
+        var m = msgBlock = messageBlock ?? UiKit.Text(message, "Muted");
         m.Margin = new Thickness(0, 2, 0, 0);
         m.MaxHeight = 42;
         m.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -232,6 +270,7 @@ internal static class WeatherSegments
         icon.VerticalAlignment = VerticalAlignment.Center;
         icon.Margin = new Thickness(0, 0, 4, 0);
         var text = new TextBlock { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "PillSecondaryBrush");
         UiKit.Bind(text, TextBlock.TextProperty, s, nameof(WeatherState.TempText));
         var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (gap) p.Margin = new Thickness(0, 0, 12, 0); // same gap the stats pill puts between its parts

@@ -25,7 +25,7 @@ public sealed class FileTrayModule : INotchModule, ICadenceAware, ISnapshotViews
 
         ctx.Tabs.Register(new TabDescriptor("files", "Files", Glyphs.Folder, 40, () => new FileTrayView(svc, state, shell, share), () => state.IsEmpty && !state.Share.IsActive));
         ctx.Tabs.Register(new TabDescriptor(TransferTabId, "Transfer", "\uE8EA", 42, () => new PhoneShareView(share, state.Share, shell)));
-        ctx.Cards.Register(new CardDescriptor("files", "File tray", 80, () => new FileTrayCard(shell) { DataContext = state }));
+        ctx.Cards.Register(new CardDescriptor("files", "File tray", 80, () => new FileTrayCard(shell) { DataContext = state }, DefaultVisible: false));
         ctx.SettingsSections.Register(new SettingsSectionDescriptor(TransferTabId, "Transfer", "\uE8EA", 42,
             () => PhoneShareSettingsSection.Create(share, state.Share, ctx.Settings.ReadOnly)));
 

@@ -84,10 +84,12 @@ internal static partial class Snapshot
             if (height < 160)
             {
                 w.RootElement.UpdateLayout();
+                if (w.Surface.ActualHeight > NotchWindow.PillH && w.PanelLayer.Visibility != Visibility.Visible)
+                    height = Math.Max(height, Math.Ceiling(w.SurfaceTopOffset + w.Surface.ActualHeight + 14));
                 if (w.Glance.Visibility == Visibility.Visible)
                     height = Math.Max(height, Math.Ceiling(w.GlanceTopOffset + w.Glance.ActualHeight + 12));
             }
-            Render.Save(w.RootElement, new Rect(0, 0, NotchWindow.WinW, height), path, Desk);
+            Render.Save(w.RootElement, new Rect(0, 0, w.ScaledWinW, Math.Ceiling(height * w.EffectiveUiScale)), path, Desk);
         }
 
         Hotkeys(dir, Fail);
@@ -124,7 +126,11 @@ internal static partial class Snapshot
                     await View("pill-" + state, async p =>
                     {
                         var undo = Demo(scene.Demos, state);
-                        try { await Task.Delay(400); Notch(p, 92); }
+                        try
+                        {
+                            await Task.Delay(400);
+                            Notch(p, 92);
+                        }
                         finally { undo(); }
                     });
             }

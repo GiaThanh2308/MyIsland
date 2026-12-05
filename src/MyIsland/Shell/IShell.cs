@@ -1,6 +1,14 @@
+using System.Windows;
 using System.Windows.Interop;
 
 namespace MyIsland.Shell;
+
+public sealed record MorphAlertRequest(
+    FrameworkElement Content,
+    string? AccentHex = null,
+    long CountdownTotalMs = 0,
+    long CountdownRemainingMs = 0,
+    bool CountdownPaused = false);
 
 /// <summary>The shell as seen by modules. Modules never read shell internals or window state directly. All members: UI thread only.</summary>
 public interface IShell
@@ -52,6 +60,16 @@ public interface IShell
 
     /// <summary>Sets WDA_EXCLUDEFROMCAPTURE on the MyIsland window so screen recordings omit the floating pill/timer.</summary>
     void SetExcludeFromCapture(bool exclude);
+
+    /// <summary>Re-measures the collapsed pill width when visible segment content or visibility preferences change.</summary>
+    void InvalidatePill(bool exact = false) { }
+
+    /// <summary>Morphs the collapsed pill surface into an expanded inline alert sharing the pill's Glass background and rim.
+    /// Pass null to collapse back to the normal pill. Returns false if Game mode, open panel, or high-priority live activity owns the pill.</summary>
+    bool SetMorphAlert(MorphAlertRequest? alert) => false;
+
+    /// <summary>Updates the pause/resume state of the active Morph Alert's 2 DIP bottom countdown bar.</summary>
+    void UpdateMorphAlertCountdown(bool paused, long remainingMs = 0) { }
 
     /// <summary>Files are being dragged over the notch. The shell opens the panel itself; a module may switch to its tab here.</summary>
     event Action? FileDragEntered;

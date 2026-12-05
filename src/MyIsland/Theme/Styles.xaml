@@ -159,23 +159,37 @@
         </Setter>
     </Style>
 
-    <!-- Panel tab strip: RadioButton whose Content is a glyph. The selected background is the sliding indicator in NotchWindow. -->
+    <!-- Panel vertical nav item: RadioButton whose Content is the short tab label and TabSlot.Glyph holds the icon. -->
     <Style x:Key="TabButton" TargetType="RadioButton">
-        <Setter Property="Width" Value="40"/>
-        <Setter Property="Height" Value="30"/>
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="AutomationProperties.Name" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="9">
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="10,0">
                         <Grid>
-                            <TextBlock Text="{TemplateBinding Content}" Style="{StaticResource Glyph}" FontSize="15"
-                                       Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Ellipse x:Name="BadgeDot" Width="5.5" Height="5.5" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                     Margin="0,5,5,0" Fill="{DynamicResource SuccessBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <Border x:Name="ActiveBar" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Margin="-10,0,0,0" Background="{DynamicResource AccentBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="20"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="Icon" Grid.Column="0" Text="{Binding (modules:TabSlot.Glyph), RelativeSource={RelativeSource TemplatedParent}}"
+                                           Style="{StaticResource Glyph}" FontSize="14" Foreground="{TemplateBinding Foreground}"
+                                           HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="Label" Grid.Column="1" Text="{TemplateBinding Content}" FontSize="12"
+                                           Foreground="{TemplateBinding Foreground}" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"/>
+                                <Ellipse x:Name="BadgeDot" Grid.Column="2" Width="6" Height="6" Margin="6,0,0,0"
+                                         VerticalAlignment="Center" Fill="{DynamicResource SuccessBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            </Grid>
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -184,8 +198,10 @@
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="Transparent"/>
-                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
+                            <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                            <Setter TargetName="Label" Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                         <Trigger Property="modules:TabSlot.HasBadge" Value="True">
                             <Setter TargetName="BadgeDot" Property="Visibility" Value="Visible"/>
@@ -204,8 +220,12 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="12,9">
-                        <ContentPresenter/>
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="12,8">
+                        <Grid>
+                            <Border x:Name="ActiveBar" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Margin="-12,0,0,0" Background="{DynamicResource AccentBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <ContentPresenter/>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -214,6 +234,7 @@
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                            <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible"/>
                             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -697,10 +718,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type shell:CardHost}">
                     <Grid>
-                    <Border x:Name="Bd" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" CornerRadius="{x:Static theme:PanelMetrics.Card}" Padding="14,12">
+                    <Border x:Name="Bd" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" CornerRadius="{x:Static theme:PanelMetrics.Card}" Padding="14,10">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                            <DockPanel>
+                            <DockPanel MinHeight="20">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
                                             Visibility="{TemplateBinding IsEditMode, Converter={StaticResource BoolToVis}}">
                                     <Border x:Name="Badge" Width="20" Height="20" CornerRadius="10" Background="{DynamicResource AccentBrush}">
@@ -708,6 +729,8 @@
                                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
                                 </StackPanel>
+                                <ContentPresenter x:Name="HeaderActionHost" DockPanel.Dock="Right" Content="{TemplateBinding HeaderAction}"
+                                                  Margin="6,0,0,0" VerticalAlignment="Center" Focusable="False"/>
                                 <TextBlock Text="{TemplateBinding Title}" Style="{StaticResource Caption}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </DockPanel>
                             <ContentPresenter Grid.Row="1" Margin="0,8,0,0" ClipToBounds="True"/>
@@ -725,6 +748,9 @@
                         </Trigger>
                         <Trigger Property="IsLifted" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEditMode" Value="True">
+                            <Setter TargetName="HeaderActionHost" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

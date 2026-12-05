@@ -269,6 +269,15 @@ internal static class NotifyIcons
 
     public static string LevelGlyph(NoteLevel level) => Glyphs[level switch { NoteLevel.Success => "success", NoteLevel.Warning => "warning", NoteLevel.Error => "error", _ => "bell" }];
 
+    public static bool IsImageFileSpec(string? spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec) || Glyphs.ContainsKey(spec)) return false;
+        var ext = Path.GetExtension(spec);
+        return ImageExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)
+            || ext.Equals(".tmp", StringComparison.OrdinalIgnoreCase)
+            || ext.Length == 0;
+    }
+
     /// <summary>Any thread. Null for a glyph name, a missing file or anything unreadable. Only local drive paths: a UNC path would make Windows sign in to a remote server.</summary>
     public static async Task<ImageSource?> LoadAsync(string? spec)
     {

@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
+using MyIsland.Core;
 using MyIsland.Shell;
 using MyIsland.Shell.Settings;
 using MyIsland.Theme;
@@ -14,17 +15,17 @@ internal static class CaptureSettingsSection
 {
     public static FrameworkElement Create(CaptureModule module, CaptureSettings cfg, CaptureState st, Shortcuts shortcuts, Shortcut screenshotKey, Shortcut recordKey)
     {
-        var page = UiKit.Page("Capture & Screen Recording");
-        page.Children.Add(UiKit.SettingsIntro("Cấu hình phím tắt chụp ảnh, chất lượng quay MP4 H.264/AAC (Media Foundation), âm thanh WASAPI và thư mục lưu."));
+        var page = UiKit.Page(Loc.T("settings.capture.title"));
+        page.Children.Add(UiKit.SettingsIntro(Loc.T("settings.capture.intro")));
 
         // 1. Hotkeys group (synced with Settings -> Hotkeys + conflict checking)
         var (shotRec, shotRefresh) = HotkeyBox(shortcuts, screenshotKey);
         var (recRec, recRefresh) = HotkeyBox(shortcuts, recordKey);
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Chụp vùng màn hình", "Phím tắt toàn cục mở lớp phủ chọn vùng & chú thích nhanh.", shotRec),
-            UiKit.SettingsRow("Bắt đầu / Dừng quay", "Phím tắt toàn cục bắt đầu hoặc dừng quay toàn màn hình.", recRec),
-        ], title: "Phím tắt"));
+            UiKit.SettingsRow(Loc.T("settings.capture.key_region"), Loc.T("settings.capture.key_region_hint"), shotRec),
+            UiKit.SettingsRow(Loc.T("settings.capture.key_record"), Loc.T("settings.capture.key_record_hint"), recRec),
+        ], title: Loc.T("settings.capture.group_keys")));
 
         void RefreshKeys() { shotRefresh(); recRefresh(); }
         page.Loaded += (_, _) => { shortcuts.Changed += RefreshKeys; RefreshKeys(); };
@@ -42,8 +43,8 @@ internal static class CaptureSettingsSection
         };
 
         var qualBox = new ComboBox { Width = 140 };
-        qualBox.Items.Add("Chuẩn");
-        qualBox.Items.Add("Cao");
+        qualBox.Items.Add(Loc.T("settings.capture.quality_std"));
+        qualBox.Items.Add(Loc.T("settings.capture.quality_high"));
         qualBox.SelectedIndex = cfg.Quality == VideoQuality.High ? 1 : 0;
         qualBox.SelectionChanged += (_, _) =>
         {
@@ -61,12 +62,12 @@ internal static class CaptureSettingsSection
 
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Tốc độ khung hình (FPS)", "60 fps mượt hơn khi quay chuyển động nhanh.", fpsBox),
-            UiKit.SettingsRow("Chất lượng video", "Chuẩn (bitrate cân bằng) hoặc Cao (nét hơn, tệp lớn hơn).", qualBox),
-            UiKit.SettingsRow("Ghi con trỏ chuột", "Hiển thị con trỏ chuột trong video quay màn hình.", cursorToggle),
-            UiKit.SettingsRow("Đếm ngược 3-2-1", "Đếm ngược ngắn trên Dynamic Island trước khi bắt đầu ghi.", countdownToggle),
-            UiKit.SettingsRow("Ẩn MyIsland khỏi video quay", "Áp dụng WDA_EXCLUDEFROMCAPTURE để thanh nổi & viền quay không lọt vào video.", excludeToggle),
-        ], title: "Quay màn hình (MP4 H.264)"));
+            UiKit.SettingsRow(Loc.T("settings.capture.fps"), Loc.T("settings.capture.fps_hint"), fpsBox),
+            UiKit.SettingsRow(Loc.T("settings.capture.quality"), Loc.T("settings.capture.quality_hint"), qualBox),
+            UiKit.SettingsRow(Loc.T("settings.capture.cursor"), Loc.T("settings.capture.cursor_hint"), cursorToggle),
+            UiKit.SettingsRow(Loc.T("settings.capture.countdown"), Loc.T("settings.capture.countdown_hint"), countdownToggle),
+            UiKit.SettingsRow(Loc.T("settings.capture.exclude"), Loc.T("settings.capture.exclude_hint"), excludeToggle),
+        ], title: Loc.T("settings.capture.group_video")));
 
         // 3. Audio group
         var sysAudioToggle = UiKit.Toggle(cfg.SystemAudioEnabled, v =>
@@ -84,18 +85,18 @@ internal static class CaptureSettingsSection
 
         page.Children.Add(UiKit.SettingsGroup(
         [
-            UiKit.SettingsRow("Âm thanh hệ thống (Loopback)", "Ghi lại âm thanh phát ra từ Windows qua WASAPI Loopback.", sysAudioToggle),
-            UiKit.SettingsRow("Microphone", "Ghi âm từ micro mặc định và trộn sạch vào track AAC.", micAudioToggle),
-        ], title: "Âm thanh (WASAPI)"));
+            UiKit.SettingsRow(Loc.T("settings.capture.sys_audio"), Loc.T("settings.capture.sys_audio_hint"), sysAudioToggle),
+            UiKit.SettingsRow(Loc.T("settings.capture.mic_audio"), Loc.T("settings.capture.mic_audio_hint"), micAudioToggle),
+        ], title: Loc.T("settings.capture.group_audio")));
 
         // 4. Output folders group
         var shotDirRow = FolderPickerRow(
-            "Thư mục ảnh chụp",
+            Loc.T("settings.capture.shots_dir"),
             () => cfg.ResolveScreenshotsDir(),
             dir => { cfg.ScreenshotsDir = dir; module.SaveSettings(); });
 
         var videoDirRow = FolderPickerRow(
-            "Thư mục video quay",
+            Loc.T("settings.capture.videos_dir"),
             () => cfg.ResolveVideosDir(),
             dir => { cfg.VideosDir = dir; module.SaveSettings(); });
 
@@ -103,7 +104,7 @@ internal static class CaptureSettingsSection
         [
             shotDirRow,
             videoDirRow,
-        ], title: "Thư mục lưu trữ"));
+        ], title: Loc.T("settings.capture.group_folders")));
 
         return page;
     }
@@ -121,13 +122,13 @@ internal static class CaptureSettingsSection
         };
         pathText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
 
-        var pickBtn = new Button { Content = "Chọn...", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 0) };
-        AutomationProperties.SetName(pickBtn, $"Chọn {label}");
+        var pickBtn = new Button { Content = Loc.T("settings.capture.choose_btn"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0) };
+        AutomationProperties.SetName(pickBtn, Loc.F("settings.capture.choose_title", label));
         pickBtn.Click += (_, _) =>
         {
             var dlg = new OpenFolderDialog
             {
-                Title = $"Chọn {label}",
+                Title = Loc.F("settings.capture.choose_title", label),
                 InitialDirectory = Directory.Exists(getDir()) ? getDir() : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             };
             if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
@@ -142,7 +143,7 @@ internal static class CaptureSettingsSection
         {
             Style = (Style)Application.Current.FindResource("IconButton"),
             Content = Glyphs.Folder,
-            ToolTip = $"Mở {label}",
+            ToolTip = Loc.F("settings.capture.open_tip", label),
             Width = 28,
             Height = 28,
         };
@@ -177,7 +178,7 @@ internal static class CaptureSettingsSection
             FontFamily = new System.Windows.Media.FontFamily("Consolas"),
             FontSize = 12,
             Cursor = Cursors.Arrow,
-            ToolTip = "Nhấp vào đây rồi nhấn tổ hợp phím mới (Esc để hủy, Backspace để tắt)",
+            ToolTip = Loc.T("settings.capture.key_tip"),
         };
         AutomationProperties.SetName(box, s.Title);
 
@@ -194,19 +195,19 @@ internal static class CaptureSettingsSection
         string clash = "";
         void Update()
         {
-            if (!box.IsKeyboardFocused) box.Text = s.Gesture.Length > 0 ? s.Gesture : "None";
-            note.Text = clash.Length > 0 ? clash : s.UsedBy is { } u ? $"Trùng với {u.Title}" : s.Taken ? "Đang bị ứng dụng khác dùng" : "";
-            reset.ToolTip = s.Default.Length > 0 ? $"Khôi phục {s.Default}" : "Tắt phím tắt";
+            if (!box.IsKeyboardFocused) box.Text = s.Gesture.Length > 0 ? s.Gesture : Loc.T("settings.hotkeys.none");
+            note.Text = clash.Length > 0 ? clash : s.UsedBy is { } u ? Loc.F("settings.capture.key_clash", u.Title) : s.Taken ? Loc.T("settings.capture.key_taken") : "";
+            reset.ToolTip = s.Default.Length > 0 ? Loc.F("settings.capture.key_reset_tip", s.Default) : Loc.T("settings.capture.key_off_tip");
             reset.Visibility = s.Gesture == s.Default ? Visibility.Hidden : Visibility.Visible;
         }
         void Set(string gesture)
         {
-            clash = keys.Set(s, gesture) is { } other ? $"Trùng với {other.Title}" : "";
+            clash = keys.Set(s, gesture) is { } other ? Loc.F("settings.capture.key_clash", other.Title) : "";
             Update();
         }
 
         reset.Click += (_, _) => Set(s.Default);
-        box.GotKeyboardFocus += (_, _) => { keys.Suspended = true; clash = ""; box.Text = "Nhấn phím tắt..."; };
+        box.GotKeyboardFocus += (_, _) => { keys.Suspended = true; clash = ""; box.Text = Loc.T("settings.capture.key_press"); };
         box.LostKeyboardFocus += (_, _) => { keys.Suspended = false; Update(); };
         box.PreviewKeyDown += (_, e) =>
         {
@@ -215,8 +216,8 @@ internal static class CaptureSettingsSection
             {
                 case HotkeysSection.Chord.Incomplete: return;
                 case HotkeysSection.Chord.Clear: Set(""); break;
-                case HotkeysSection.Chord.NeedsModifier: box.Text = "Cần Ctrl hoặc Alt"; return;
-                case HotkeysSection.Chord.Unsupported: box.Text = "Không hỗ trợ"; return;
+                case HotkeysSection.Chord.NeedsModifier: box.Text = Loc.T("settings.capture.key_need_mod"); return;
+                case HotkeysSection.Chord.Unsupported: box.Text = Loc.T("settings.capture.key_unsupported"); return;
                 case HotkeysSection.Chord.Gesture: if (gesture != s.Gesture) Set(gesture); break;
             }
             Keyboard.ClearFocus();

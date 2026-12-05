@@ -28,6 +28,7 @@ public sealed unsafe class TrayIcon : IDisposable
         Add();
         shell.ModeChanged += _ => UpdateTip();
         shell.GameMode.OverrideChanged += _ => UpdateTip();
+        Loc.LanguageChanged += UpdateTip;
     }
 
     NOTIFYICONDATAW Data(uint flags)
@@ -37,7 +38,7 @@ public sealed unsafe class TrayIcon : IDisposable
             cbSize = (uint)sizeof(NOTIFYICONDATAW), hWnd = _w.Hwnd, uID = 1, uFlags = flags,
             uCallbackMessage = CallbackMessage, hIcon = _shell.Mode == ShellMode.GameBar || _shell.GameMode.Override != GameModeOverride.Auto ? _iconActive : _icon,
         };
-        var tip = $"MyIsland\nGame mode: {Label(_shell.GameMode.Override)}{(_shell.Mode == ShellMode.GameBar ? ", game bar showing" : "")}";
+        var tip = Loc.F("tray.tip", Label(_shell.GameMode.Override), _shell.Mode == ShellMode.GameBar ? Loc.T("tray.tip_game_showing") : "");
         for (var i = 0; i < Math.Min(tip.Length, 127); i++) d.szTip[i] = tip[i];
         return d;
     }
@@ -65,18 +66,18 @@ public sealed unsafe class TrayIcon : IDisposable
         var m = new ContextMenu { Placement = PlacementMode.MousePoint };
         if (_shell.Mode != ShellMode.GameBar)
         {
-            var open = Item("Open MyIsland", () => _shell.OpenPanel());
+            var open = Item(Loc.T("tray.open"), () => _shell.OpenPanel());
             open.InputGestureText = _shortcuts.Find("toggle")?.Gesture ?? "";
             m.Items.Add(open);
         }
-        m.Items.Add(Item("Settings", () => _shell.OpenSettings()));
+        m.Items.Add(Item(Loc.T("tray.settings"), () => _shell.OpenSettings()));
         foreach (var action in _shell.QuickActions.Items)
         {
             try { if (action.TrayFactory?.Invoke() is { } item) m.Items.Add(item); }
             catch (Exception ex) { Log.Warn($"Tray action '{action.Id}' failed", ex); }
         }
         m.Items.Add(new Separator());
-        m.Items.Add(new MenuItem { Header = "Game mode", Style = (Style)Application.Current.FindResource("MenuHeader") });
+        m.Items.Add(new MenuItem { Header = Loc.T("tray.game_mode"), Style = (Style)Application.Current.FindResource("MenuHeader") });
         foreach (var o in Enum.GetValues<GameModeOverride>())
         {
             var mode = o;
@@ -85,13 +86,18 @@ public sealed unsafe class TrayIcon : IDisposable
             m.Items.Add(it);
         }
         m.Items.Add(new Separator());
-        m.Items.Add(Item("Quit MyIsland", _exit));
+        m.Items.Add(Item(Loc.T("tray.quit"), _exit));
         // Keep keyboard focus if "Open panel" was chosen, so Esc and an outside click dismiss the panel.
         m.Closed += (_, _) => { if (_shell.Mode != ShellMode.Expanded) _w.DisableKeyboard(); };
         m.IsOpen = true;
     }
 
-    static string Label(GameModeOverride o) => o switch { GameModeOverride.ForceOn => "On", GameModeOverride.ForceOff => "Off", _ => "Auto" };
+    static string Label(GameModeOverride o) => o switch
+    {
+        GameModeOverride.ForceOn => Loc.T("tray.game_mode.on"),
+        GameModeOverride.ForceOff => Loc.T("tray.game_mode.off"),
+        _ => Loc.T("tray.game_mode.auto")
+    };
 
     static MenuItem Item(string header, Action click)
     {
@@ -102,6 +108,7 @@ public sealed unsafe class TrayIcon : IDisposable
 
     public void Dispose()
     {
+        Loc.LanguageChanged -= UpdateTip;
         var d = Data(0);
         Native.Shell_NotifyIcon(Native.NIM_DELETE, ref d);
         if (_icon != 0) { Native.DestroyIcon(_icon); _icon = 0; }

@@ -38,14 +38,22 @@ public sealed partial class AiState : ObservableObject
     [ObservableProperty] private bool _hasAntigravityQuota;
     [ObservableProperty] private bool _noAntigravityQuota = true;
     [ObservableProperty] private bool _antigravityIsCached;
-    [ObservableProperty] private string _antigravityBadgeText = "Chờ";
+    [ObservableProperty] private string _antigravityBadgeText = "";
     [ObservableProperty] private string _antigravityBadgeTooltip = "";
     [ObservableProperty] private string _antigravityPlan = "";
     [ObservableProperty] private bool _hasAntigravityPlan;
     [ObservableProperty] private string _antigravityUpdatedText = "";
-    [ObservableProperty] private string _antigravityWaitTitle = "Đang chờ dữ liệu";
-    [ObservableProperty] private string _antigravityWaitDetail = "Mở Google Antigravity để đọc quota thực từ tiến trình cục bộ.";
+    [ObservableProperty] private string _antigravityWaitTitle = "";
+    [ObservableProperty] private string _antigravityWaitDetail = "";
     [ObservableProperty] private string _antigravityTooltip = "";
+
+    public string UnavailableLabel => MyIsland.Core.Loc.T("ai.unavailable");
+    public string CheckingLabel => MyIsland.Core.Loc.T("ai.checking");
+    public void RefreshLabels()
+    {
+        OnPropertyChanged(nameof(UnavailableLabel));
+        OnPropertyChanged(nameof(CheckingLabel));
+    }
 
     public ICommand? RefreshCommand { get; set; }
     public ICommand? LaunchCommand { get; set; }
