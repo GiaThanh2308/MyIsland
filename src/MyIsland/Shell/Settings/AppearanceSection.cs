@@ -231,6 +231,29 @@ public static class AppearanceSection
         scaleHost.Children.Add(scaleChipsPanel);
         page.Children.Add(UiKit.Row(Loc.T("settings.appearance.island_scale"), Loc.T("settings.appearance.island_scale_hint"), scaleHost));
 
+        // Drop-down panel mode: open at Expanded pill width with a vertical drop-down motion
+        var dropToggle = UiKit.Toggle(gs.PanelMatchExpanded, v => gs.PanelMatchExpanded = v);
+        AutomationProperties.SetAutomationId(dropToggle, "panel-match-expanded-toggle");
+        page.Children.Add(UiKit.Row(Loc.T("settings.appearance.panel_match_expanded"), Loc.T("settings.appearance.panel_match_expanded_hint"), dropToggle));
+
+        // Per-state pill widths (0 = Auto)
+        var widthGroup = new List<FrameworkElement>
+        {
+            UiKit.SettingsRow(Loc.T("settings.appearance.pill_width_compact"), Loc.T("settings.appearance.pill_width_compact_hint"),
+                StateWidthControl(gs.CompactPillWidth, NotchWindow.CompactWidthMin, NotchWindow.CompactWidthMax, 260,
+                    v => gs.CompactPillWidth = v, "compact-pill-width", Loc.T("settings.appearance.pill_width_compact"))),
+            UiKit.SettingsRow(Loc.T("settings.appearance.pill_width_expanded"), Loc.T("settings.appearance.pill_width_expanded_hint"),
+                StateWidthControl(gs.ExpandedPillWidth, NotchWindow.ExpandedWidthMin, NotchWindow.ExpandedWidthMax, 480,
+                    v => gs.ExpandedPillWidth = v, "expanded-pill-width", Loc.T("settings.appearance.pill_width_expanded"))),
+            UiKit.SettingsRow(Loc.T("settings.appearance.pill_width_morph"), Loc.T("settings.appearance.pill_width_morph_hint"),
+                StateWidthControl(gs.MorphAlertWidth, NotchWindow.MorphWidthMin, NotchWindow.MorphWidthMax, 320,
+                    v => gs.MorphAlertWidth = v, "morph-alert-width", Loc.T("settings.appearance.pill_width_morph"))),
+            UiKit.SettingsRow(Loc.T("settings.appearance.pill_width_peek"), Loc.T("settings.appearance.pill_width_peek_hint"),
+                StateWidthControl(gs.PeekPillWidth, NotchWindow.PeekWidthMin, NotchWindow.PeekWidthMax, 300,
+                    v => gs.PeekPillWidth = v, "peek-pill-width", Loc.T("settings.appearance.pill_width_peek"))),
+        };
+        page.Children.Add(UiKit.SettingsGroup(widthGroup, Loc.T("settings.appearance.pill_widths_group")));
+
         // Accent swatches + custom HEX input
         var accentPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var rings = new List<(Border ring, string hex)>();
@@ -414,6 +437,83 @@ public static class AppearanceSection
         }
         page.Children.Add(cards);
         return page;
+    }
+
+    static FrameworkElement StateWidthControl(int initial, int min, int max, int autoAnchor, Action<int> onChanged, string id, string name)
+    {
+        var current = NotchWindow.ClampPillWidth(initial, min, max);
+        var autoLabel = Loc.T("settings.appearance.pill_width_auto");
+        var resetLabel = Loc.T("settings.appearance.pill_width_reset");
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+        var slider = new Slider
+        {
+            Width = 140,
+            Minimum = min,
+            Maximum = max,
+            SmallChange = NotchWindow.PillWidthStep,
+            LargeChange = NotchWindow.PillWidthStep * 4,
+            TickFrequency = NotchWindow.PillWidthStep,
+            IsSnapToTickEnabled = true,
+            Value = current > 0 ? current : Math.Clamp(autoAnchor, min, max),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetAutomationId(slider, id + "-slider");
+        AutomationProperties.SetName(slider, name);
+
+        var readout = new TextBlock
+        {
+            Text = current > 0 ? $"{current} px" : autoLabel,
+            Width = 60,
+            TextAlignment = TextAlignment.Right,
+            FontSize = 12,
+            FontWeight = current > 0 ? FontWeights.SemiBold : FontWeights.Normal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 8, 0),
+        };
+        readout.SetResourceReference(TextBlock.ForegroundProperty, current > 0 ? "TextPrimaryBrush" : "TextSecondaryBrush");
+        Typography.SetNumeralAlignment(readout, FontNumeralAlignment.Tabular);
+
+        var autoBtn = new Button
+        {
+            Content = resetLabel,
+            Padding = new Thickness(8, 4, 8, 4),
+            FontSize = 11,
+            IsEnabled = current > 0,
+            ToolTip = $"{autoLabel} · {name}",
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetAutomationId(autoBtn, id + "-auto");
+
+        var syncing = false;
+        void ShowState(int val)
+        {
+            var isCustom = val > 0;
+            readout.Text = isCustom ? $"{val} px" : autoLabel;
+            readout.FontWeight = isCustom ? FontWeights.SemiBold : FontWeights.Normal;
+            readout.SetResourceReference(TextBlock.ForegroundProperty, isCustom ? "TextPrimaryBrush" : "TextSecondaryBrush");
+            autoBtn.IsEnabled = isCustom;
+        }
+
+        slider.ValueChanged += (_, e) =>
+        {
+            if (syncing) return;
+            var val = NotchWindow.ClampPillWidth((int)Math.Round(e.NewValue), min, max);
+            ShowState(val);
+            onChanged(val);
+        };
+        autoBtn.Click += (_, _) =>
+        {
+            syncing = true;
+            slider.Value = Math.Clamp(autoAnchor, min, max);
+            syncing = false;
+            ShowState(0);
+            onChanged(0);
+        };
+
+        panel.Children.Add(slider);
+        panel.Children.Add(readout);
+        panel.Children.Add(autoBtn);
+        return panel;
     }
 
     static (FrameworkElement Panel, Slider Slider) SliderWithReadout(int initial, int min, int max, string suffix, Action<int> onChanged, string name)

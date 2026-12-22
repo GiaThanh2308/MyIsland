@@ -62,9 +62,12 @@ internal sealed partial class SmokeTest
                 var hits = _h.Search.Find("tabs")?.Find(t.Title).ToList() ?? [];
                 if (hits.Any(h => h.Title == t.Title)) return $"hidden {t.Id} remains searchable";
             }
-            if (_h.Shortcuts.Find("search")?.Enabled == true) return "hidden Search kept its shortcut";
-            p.SetTab("search", true);
-            if (_h.Shortcuts.Find("search")?.Enabled != true) return "showing Search did not restore its shortcut";
+            if (_h.Shortcuts.Find("search") is { } searchKey)
+            {
+                if (searchKey.Enabled) return "hidden Search kept its shortcut";
+                p.SetTab("search", true);
+                if (!searchKey.Enabled) return "showing Search did not restore its shortcut";
+            }
             foreach (var c in _h.Cards.Items) _h.Layout.SetVisible(c.Id, false);
             if (_h.Layout.Hosts.Count != 0) return "hiding cards left Home hosts";
             var home = W.TabHost.Children.OfType<Border>().First(b => b.Child is HomeView);

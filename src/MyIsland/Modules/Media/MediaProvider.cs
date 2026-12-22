@@ -10,7 +10,7 @@ namespace MyIsland.Modules.Media;
 // Events posted from the thread pool to the UI through the EventBus.
 internal sealed record MediaUnavailable;
 /// <summary>Sent last for every refresh. SelectedId null means no session at all.</summary>
-internal sealed record MediaSessions(IReadOnlyList<MediaSessionInfo> List, string? SelectedId);
+internal sealed record MediaSessions(IReadOnlyList<MediaSessionInfo> List, string? SelectedId, string? SelectedAumid = null);
 internal sealed record MediaProps(string Title, string Artist, string Album, string App, ImageSource? Artwork, bool HasRealTitle = true);
 internal sealed record MediaPlayback(bool Playing, bool CanPlayPause, bool CanNext, bool CanPrevious, bool CanSeek, double Rate);
 internal sealed record MediaTimeline(TimeSpan Position, TimeSpan Duration, DateTimeOffset Updated);
@@ -156,7 +156,8 @@ internal sealed class MediaProvider(EventBus bus)
             var label = dup.Contains(app) ? $"{app}: {(await TitleOf(t) is { Length: > 0 } title ? title : "session")}" : app;
             list.Add(new MediaSessionInfo(t.Id, label, app));
         }
-        return new MediaSessions(list, sel);
+        var selAumid = sel is not null && live.FirstOrDefault(t => t.Id == sel) is { } selTracked ? selTracked.Aumid : null;
+        return new MediaSessions(list, sel, selAumid);
     }
 
     /// <summary>
@@ -271,9 +272,11 @@ internal sealed class MediaProvider(EventBus bus)
 
     const string Ytm = "YouTube Music";
 
-    static string Label(Tracked t) => t.Ytm ? Ytm : AppName(t.Aumid);
+    static string Label(Tracked t) => t.Ytm ? Ytm : NormalizeAppName(t.Aumid);
 
-    static string AppName(string id)
+    static string AppName(string id) => NormalizeAppName(id);
+
+    internal static string NormalizeAppName(string id)
     {
         var s = id.Contains('!') ? id[(id.LastIndexOf('!') + 1)..] : id;
         if (s.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) s = s[..^4];

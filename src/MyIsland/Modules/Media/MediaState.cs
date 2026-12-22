@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using MyIsland.Core;
 
 namespace MyIsland.Modules.Media;
 
@@ -69,6 +70,14 @@ public sealed partial class MediaState : ObservableObject
     bool _isFullLyricsOpen;
     [ObservableProperty] int _currentLyricIndex = -1;
 
+    // Per-app audio session volume (0..100, independent of Windows master volume).
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(AppVolumeText), nameof(AppVolumeGlyph), nameof(AppVolumeChipText))]
+    bool _hasAppVolume;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(AppVolumeText), nameof(AppVolumeGlyph), nameof(AppVolumeChipText))]
+    double _appVolumeLevel;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(AppVolumeText), nameof(AppVolumeGlyph), nameof(AppVolumeChipText))]
+    bool _isAppMuted;
+
     public ObservableCollection<MediaSessionInfo> Sessions { get; } = new();
     public ObservableCollection<LyricLineItem> LyricsLines { get; } = new();
 
@@ -109,11 +118,17 @@ public sealed partial class MediaState : ObservableObject
     public bool ShowLyricsFallback => !HasSyncedLyrics && LyricsStatusText.Length > 0;
     public bool HasLyricsSource => LyricsSourceText.Length > 0;
     public bool ShowCompactLyrics => !IsFullLyricsOpen && (HasSyncedLyricLine || ShowLyricsFallback);
+    public string AppVolumeText => !HasAppVolume ? "--" : IsAppMuted ? Loc.T("volume.muted") : $"{AppVolumeLevel:0}%";
+    public string AppVolumeChipText => !HasAppVolume ? "--" : $"{AppVolumeLevel:0}%";
+    public string AppVolumeGlyph => !HasAppVolume ? "\uE767" : (IsAppMuted || AppVolumeLevel <= 0 ? "\uE74F" : "\uE767");
 
     public IRelayCommand PlayPauseCommand { get; }
     public IRelayCommand NextCommand { get; }
     public IRelayCommand PreviousCommand { get; }
     public IRelayCommand<string> SelectSessionCommand { get; }
+    public IRelayCommand ToggleAppMuteCommand { get; }
+    public IRelayCommand IncreaseAppVolumeCommand { get; }
+    public IRelayCommand DecreaseAppVolumeCommand { get; }
 
     readonly MediaModule _controls;
 
@@ -124,9 +139,21 @@ public sealed partial class MediaState : ObservableObject
         NextCommand = new RelayCommand(controls.Next);
         PreviousCommand = new RelayCommand(controls.Previous);
         SelectSessionCommand = new RelayCommand<string>(id => { if (id is not null) controls.SelectSession(id); });
+        ToggleAppMuteCommand = new RelayCommand(controls.ToggleAppMute);
+        IncreaseAppVolumeCommand = new RelayCommand(() => controls.StepAppVolume(5));
+        DecreaseAppVolumeCommand = new RelayCommand(() => controls.StepAppVolume(-5));
+    }
+
+    public void RefreshAppVolumeText()
+    {
+        OnPropertyChanged(nameof(AppVolumeText));
+        OnPropertyChanged(nameof(AppVolumeChipText));
     }
 
     /// <summary>Seek to a fraction (0..1) of the duration.</summary>
     public void Seek(double fraction) => _controls.Seek(Duration * fraction);
     public void SeekTo(TimeSpan position) => _controls.Seek(position);
+    public void SetAppVolume(double level) => _controls.SetAppVolume(level);
+    public void StepAppVolume(double delta) => _controls.StepAppVolume(delta);
+    public void ToggleAppMute() => _controls.ToggleAppMute();
 }

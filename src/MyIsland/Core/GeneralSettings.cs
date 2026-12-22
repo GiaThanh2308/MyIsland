@@ -58,6 +58,13 @@ public sealed partial class GeneralSettings : ObservableObject
     [ObservableProperty] MusicVisualizerStyle _visualizerStyle = MusicVisualizerStyle.ClassicBars;
     [ObservableProperty] VisualizerColorMode _visualizerColorMode = VisualizerColorMode.Accent;
     [ObservableProperty] IslandStyle _islandStyle = IslandStyle.DynamicIsland;
+    /// <summary>Width overrides (DIPs) per pill state; 0 means auto-fit to content.</summary>
+    [ObservableProperty] int _compactPillWidth;
+    [ObservableProperty] int _expandedPillWidth;
+    [ObservableProperty] int _morphAlertWidth;
+    [ObservableProperty] int _peekPillWidth;
+    /// <summary>When enabled, the open panel matches the expanded pill width and drops straight down instead of expanding to 864 DIPs.</summary>
+    [ObservableProperty] bool _panelMatchExpanded;
     [ObservableProperty] bool _reduceMotion;
     [ObservableProperty] string _profileName = Environment.UserName;
     [ObservableProperty] string _profileImagePath = "";

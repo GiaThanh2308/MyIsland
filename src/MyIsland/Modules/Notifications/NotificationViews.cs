@@ -97,6 +97,7 @@ internal static class NotificationSegments
         {
             FontSize = 12.5,
             LineHeight = 17,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             MaxHeight = 34,
             Opacity = 0.94,
             TextWrapping = TextWrapping.Wrap,

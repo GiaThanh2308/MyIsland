@@ -46,13 +46,6 @@ public sealed class FileTrayModule : INotchModule, ICadenceAware, ISnapshotViews
             .Where(i => i.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
             .Select(i => new SearchHit(i.Name, i.Path, () => { svc.Open(i); shell.ClosePanel(); }))));
 
-        ctx.Bus.Subscribe<OfficeSendToTransferRequest>(req =>
-        {
-            if (req.FilePaths.Length == 0) return;
-            share.AddFilesToShare(req.FilePaths);
-            if (req.OpenTransferTab) shell.OpenPanelWithKeyboard(TransferTabId);
-        });
-
         // Files dragged onto the notch: offer File tray + direct Send to phone.
         ctx.Drops.Register(new DropSourceDescriptor("files", "File tray & Transfer", Glyphs.Folder, 10, files =>
         [

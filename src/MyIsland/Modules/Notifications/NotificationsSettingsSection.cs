@@ -35,6 +35,8 @@ internal static class NotificationsSettingsSection
                 UiKit.Toggle(cfg.SuppressZaloNativePopup, on => { cfg.SuppressZaloNativePopup = on; m.SaveSettings(); })),
             UiKit.SettingsRow(Loc.T("settings.notifications.show_all"), Loc.T("settings.notifications.show_all_hint"),
                 UiKit.Toggle(cfg.ShowAllWindowsNotifications, on => { cfg.ShowAllWindowsNotifications = on; m.SaveSettings(); })),
+            UiKit.SettingsRow(Loc.T("settings.notifications.chat_debug"), Loc.T("settings.notifications.chat_debug_hint"),
+                UiKit.Toggle(cfg.ChatDebugLogging, on => { cfg.ChatDebugLogging = on; m.SaveSettings(); })),
             UiKit.SettingsRow(Loc.T("settings.notifications.chat_sec"), Loc.T("settings.notifications.chat_sec_hint"),
                 Choice(ChatPopupSeconds, cfg.ChatPopupSeconds, s => Loc.F("settings.agents.seconds_n", s), v => { cfg.ChatPopupSeconds = v; m.SaveSettings(); })),
         };

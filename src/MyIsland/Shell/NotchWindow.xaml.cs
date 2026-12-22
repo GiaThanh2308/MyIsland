@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -23,16 +24,83 @@ public partial class NotchWindow : Window
     public const double WinW = 904, WinH = 480, PanelW = 864, PanelH = 430, PillH = 38, PillR = 16, PanelR = Theme.PanelMetrics.Radius;
     public const double DynamicIslandTopGap = 8, DynamicIslandPillR = 22, DynamicIslandPanelR = 26, CompactMinW = 220, CompactMaxW = 320;
     public const double MorphMinW = 230, MorphMaxW = 390, MorphMinH = 58, MorphCornerR = 22;
+    public const int CompactWidthMin = 140, CompactWidthMax = 520;
+    public const int ExpandedWidthMin = 260, ExpandedWidthMax = 880;
+    public const int MorphWidthMin = 200, MorphWidthMax = 600;
+    public const int PeekWidthMin = 180, PeekWidthMax = 880;
+    public const int PillWidthStep = 10;
+    public const double DropPanelMinW = 360, DropPanelDefaultW = 540;
     public const double MinUiScale = 0.85, MaxUiScale = 1.20, UiScaleStep = 0.05;
-    const double OpenMs = 220, CloseMs = 160, MorphExpandMs = 220, MorphCollapseMs = 170, MorphResizeMs = 180, SafeSideMargin = 12, SafeBottomMargin = 12;
+    const double OpenMs = 220, CloseMs = 160, DropOpenMs = 240, DropCloseMs = 170, MorphExpandMs = 220, MorphCollapseMs = 170, MorphResizeMs = 180, SafeSideMargin = 12, SafeBottomMargin = 12;
 
     nint _hwnd, _prevForeground;
     HwndSource _src = null!;
-    bool _kb, _gameBar, _pillDirty, _pillExact, _hoverExpanded;
+    bool _kb, _gameBar, _pillDirty, _pillExact, _hoverExpanded, _panelMatchExpanded;
     IslandStyle _islandStyle = IslandStyle.DynamicIsland;
-    int _monitorIndex;
+    int _monitorIndex, _compactPillWidth, _expandedPillWidth, _morphAlertWidth, _peekPillWidth;
+    readonly ConditionalWeakTable<TextBlock, BoxedDouble> _savedMaxWidths = new();
+    sealed class BoxedDouble(double value) { public double Value { get; } = value; }
     double _offX, _offY, _gameH = 22, _gameOpacity = 0.7, _shift, _notchX, _uiScale = 1.0, _effectiveUiScale = 1.0;
+    double _lastExpandedPillW, _activePanelW = PanelW, _activePanelH = PanelH, _activePanelScale = 1.0;
     MonitorInfo _mon = new(0, default, true, 1);
+
+    internal bool PanelMatchExpanded => _panelMatchExpanded;
+    internal double EffectivePanelWidth => _activePanelW;
+    internal double EffectivePanelHeight => _activePanelH;
+    internal double EffectivePanelScale => _activePanelScale;
+    double EffectiveDynamicIslandPanelR => _panelMatchExpanded ? Math.Max(18, Math.Round(DynamicIslandPanelR * _activePanelScale)) : DynamicIslandPanelR;
+    double EffectiveNotchPanelR => _panelMatchExpanded ? Math.Max(14, Math.Round(PanelR * _activePanelScale)) : PanelR;
+
+    void ComputePanelTargets()
+    {
+        if (!_panelMatchExpanded)
+        {
+            _activePanelW = PanelW;
+            _activePanelH = PanelH;
+            _activePanelScale = 1.0;
+            return;
+        }
+        var maxW = Math.Min(PanelW, WinW - SafeSideMargin * 2);
+        var rawW = _expandedPillWidth > 0 ? _expandedPillWidth : (_lastExpandedPillW > 0 ? _lastExpandedPillW : DropPanelDefaultW);
+        var w = Math.Clamp(Math.Round(rawW), DropPanelMinW, maxW);
+        var s = w / PanelW;
+        _activePanelW = w;
+        _activePanelH = Math.Round(PanelH * s);
+        _activePanelScale = s;
+    }
+
+    void ApplyPanelScale()
+    {
+        var borderV = _islandStyle == IslandStyle.DynamicIsland ? 2.0 : 1.0;
+        var scale = _panelMatchExpanded ? Math.Max(0.2, Math.Min((_activePanelW - 2) / PanelW, (_activePanelH - borderV) / PanelH)) : 1.0;
+        if (Math.Abs(PanelScale.ScaleX - scale) > 0.0005) PanelScale.ScaleX = scale;
+        if (Math.Abs(PanelScale.ScaleY - scale) > 0.0005) PanelScale.ScaleY = scale;
+    }
+
+    internal void SetPanelMatchExpanded(bool enabled)
+    {
+        if (_panelMatchExpanded == enabled) return;
+        _panelMatchExpanded = enabled;
+        ComputePanelTargets();
+        ApplyPanelScale();
+        if (_gameBar) return;
+        if (_open > 0.5 && !_animating)
+        {
+            Surface.Width = _activePanelW;
+            Surface.Height = _activePanelH;
+            ApplyChrome();
+            ClampShift();
+            UpdateBackgroundClipAndLayout();
+            Place();
+        }
+    }
+
+    public static int ClampPillWidth(int width, int min, int max)
+    {
+        if (width <= 0) return 0;
+        var snapped = (int)Math.Round(width / (double)PillWidthStep) * PillWidthStep;
+        return Math.Clamp(snapped, min, max);
+    }
 
     public static double ClampUiScale(double scale)
     {
@@ -353,7 +421,7 @@ public partial class NotchWindow : Window
     /// <summary>The surface's settled rectangle in window DIPs, as the pill or as the open panel, whichever is shown now.</summary>
     internal Rect SettledFrame(bool open)
     {
-        double w = open ? PanelW : _pillW, h = open ? PanelH : PillH;
+        double w = open ? _activePanelW : _pillW, h = open ? _activePanelH : PillH;
         var eff = _effectiveUiScale;
         return new Rect((Root.ActualWidth - w * eff) / 2 + Fit(_shift / eff, w) * eff, SurfaceTopOffset * eff, w * eff, h * eff);
     }
@@ -450,21 +518,216 @@ public partial class NotchWindow : Window
 
     // ---------- pill sizing & Dynamic Island 3-state chrome ----------
 
+    internal void SetPillWidths(int compactWidth, int expandedWidth, int morphWidth, int peekWidth)
+    {
+        var c = ClampPillWidth(compactWidth, CompactWidthMin, CompactWidthMax);
+        var ex = ClampPillWidth(expandedWidth, ExpandedWidthMin, ExpandedWidthMax);
+        var m = ClampPillWidth(morphWidth, MorphWidthMin, MorphWidthMax);
+        var p = ClampPillWidth(peekWidth, PeekWidthMin, PeekWidthMax);
+        if (c == _compactPillWidth && ex == _expandedPillWidth && m == _morphAlertWidth && p == _peekPillWidth) return;
+
+        var compactReset = c == 0 && _compactPillWidth != 0;
+        var expandedReset = ex == 0 && _expandedPillWidth != 0;
+        _compactPillWidth = c;
+        _expandedPillWidth = ex;
+        _morphAlertWidth = m;
+        _peekPillWidth = p;
+
+        if (compactReset) RestoreCompactContentDefaults();
+        if (expandedReset) RestoreExpandedContentDefaults();
+        if (p == 0) PeekText.MaxWidth = 320;
+
+        if (_gameBar) return;
+        if (_morphActive && _open == 0 && MorphAlertHost.Content is FrameworkElement mc)
+        {
+            (_morphW, _morphH) = MeasureMorphAlert(mc);
+            if (!_animating)
+            {
+                Surface.Width = _morphW;
+                Surface.Height = _morphH;
+                ClampShift();
+                UpdateBackgroundClipAndLayout();
+                Place();
+            }
+        }
+        else if (_panelMatchExpanded && _open > 0.5 && !_animating)
+        {
+            ComputePanelTargets();
+            ApplyPanelScale();
+            Surface.Width = _activePanelW;
+            Surface.Height = _activePanelH;
+            ApplyChrome();
+            ClampShift();
+            UpdateBackgroundClipAndLayout();
+            Place();
+        }
+        else if (_open == 0 && !_animating && !_morphActive && _morph == 0)
+        {
+            _pillW = MeasurePill();
+            SetCollapsedWidth(_pillW, animate: false);
+            Place();
+        }
+    }
+
     double MeasurePill()
     {
         var maxPill = WinW - SafeSideMargin * 2;
         if (PeekStrip.Visibility == Visibility.Visible)
         {
+            if (_peekPillWidth > 0)
+            {
+                var w = Math.Clamp(_peekPillWidth, PeekWidthMin, maxPill);
+                PeekStrip.MinWidth = 0;
+                PeekText.MaxWidth = Math.Max(40, w - 76);
+                return w;
+            }
+            PeekText.MaxWidth = 320;
             PeekStrip.Measure(new Size(double.PositiveInfinity, PillH));
             return Math.Min(Math.Ceiling(PeekStrip.DesiredSize.Width / 4) * 4 + 2, maxPill);
         }
         if (CompactPillStrip.Visibility == Visibility.Visible)
         {
+            if (_compactPillWidth > 0)
+            {
+                var w = Math.Clamp(_compactPillWidth, CompactWidthMin, Math.Min(CompactWidthMax, maxPill));
+                ApplyCompactContentBounds(w);
+                return w;
+            }
+            RestoreCompactContentDefaults();
             CompactPillStrip.Measure(new Size(double.PositiveInfinity, PillH));
             return Math.Clamp(Math.Ceiling(CompactPillStrip.DesiredSize.Width / 4) * 4 + 2, CompactMinW, CompactMaxW);
         }
+        if (_expandedPillWidth > 0)
+        {
+            var w = Math.Clamp(_expandedPillWidth, ExpandedWidthMin, Math.Min(ExpandedWidthMax, maxPill));
+            _lastExpandedPillW = w;
+            ApplyExpandedContentBounds(w);
+            return w;
+        }
+        RestoreExpandedContentDefaults();
         PillStrip.Measure(new Size(double.PositiveInfinity, PillH));
-        return Math.Min(Math.Ceiling(PillStrip.DesiredSize.Width / 4) * 4 + 2, maxPill);
+        var measured = Math.Min(Math.Ceiling(PillStrip.DesiredSize.Width / 4) * 4 + 2, maxPill);
+        if (measured > 0) _lastExpandedPillW = measured;
+        return measured;
+    }
+
+    void RememberMaxWidth(TextBlock tb)
+    {
+        if (!_savedMaxWidths.TryGetValue(tb, out _))
+            _savedMaxWidths.Add(tb, new BoxedDouble(tb.MaxWidth));
+    }
+
+    void RestoreMaxWidthsIn(DependencyObject root)
+    {
+        for (int i = 0, n = VisualTreeHelper.GetChildrenCount(root); i < n; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is TextBlock tb && _savedMaxWidths.TryGetValue(tb, out var orig))
+            {
+                if (Math.Abs(tb.MaxWidth - orig.Value) > 0.5) tb.MaxWidth = orig.Value;
+                _savedMaxWidths.Remove(tb);
+            }
+            RestoreMaxWidthsIn(child);
+        }
+    }
+
+    static void FindTrimmedTextBlocks(DependencyObject root, List<TextBlock> result)
+    {
+        if (root is UIElement el && el.Visibility != Visibility.Visible) return;
+        for (int i = 0, n = VisualTreeHelper.GetChildrenCount(root); i < n; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is TextBlock tb && tb.Visibility == Visibility.Visible && tb.TextTrimming != TextTrimming.None)
+                result.Add(tb);
+            else
+                FindTrimmedTextBlocks(child, result);
+        }
+    }
+
+    void RestoreCompactContentDefaults()
+    {
+        if (CompactPillStrip.Margin != new Thickness(16, 0, 16, 0))
+            CompactPillStrip.Margin = new Thickness(16, 0, 16, 0);
+        if (CompactPillStrip.ColumnDefinitions.Count > 1 && Math.Abs(CompactPillStrip.ColumnDefinitions[1].Width.Value - 16) > 0.5)
+            CompactPillStrip.ColumnDefinitions[1].Width = new GridLength(16);
+        RestoreMaxWidthsIn(CompactLeftHost);
+    }
+
+    void ApplyCompactContentBounds(double pillW)
+    {
+        double sidePad = pillW < 220 ? 12 : 16;
+        double gap = pillW < 220 ? 8 : 16;
+        CompactPillStrip.Margin = new Thickness(sidePad, 0, sidePad, 0);
+        if (CompactPillStrip.ColumnDefinitions.Count > 1)
+            CompactPillStrip.ColumnDefinitions[1].Width = new GridLength(gap);
+
+        CompactRightHost.Measure(new Size(double.PositiveInfinity, PillH));
+        double rightW = CompactRightHost.DesiredSize.Width;
+        double availLeft = Math.Max(0, pillW - 2 - sidePad * 2 - (rightW > 0 ? gap + rightW : 0));
+
+        var texts = new List<TextBlock>();
+        FindTrimmedTextBlocks(CompactLeftHost, texts);
+        if (texts.Count == 0) return;
+
+        var title = texts[0];
+        RememberMaxWidth(title);
+        var savedTitle = title.MaxWidth;
+        title.MaxWidth = 0;
+        CompactLeftHost.Measure(new Size(double.PositiveInfinity, PillH));
+        double nonTextW = CompactLeftHost.DesiredSize.Width;
+        double target = Math.Max(0, Math.Floor(availLeft - nonTextW));
+        title.MaxWidth = Math.Abs(savedTitle - target) > 0.5 ? target : savedTitle;
+    }
+
+    void RestoreExpandedContentDefaults()
+    {
+        if (PillStrip.Margin != new Thickness(16, 0, 18, 1))
+            PillStrip.Margin = new Thickness(16, 0, 18, 1);
+        RestoreMaxWidthsIn(PillStrip);
+    }
+
+    void ApplyExpandedContentBounds(double pillW)
+    {
+        double sidePad = pillW < 340 ? 12 : 16;
+        PillStrip.Margin = new Thickness(sidePad, 0, sidePad, 1);
+
+        var texts = new List<TextBlock>();
+        FindTrimmedTextBlocks(PillStrip, texts);
+        if (texts.Count == 0) return;
+
+        var saved = new double[texts.Count];
+        for (int i = 0; i < texts.Count; i++)
+        {
+            RememberMaxWidth(texts[i]);
+            saved[i] = _savedMaxWidths.TryGetValue(texts[i], out var b) ? b.Value : texts[i].MaxWidth;
+            texts[i].MaxWidth = 0;
+        }
+        PillStrip.Measure(new Size(double.PositiveInfinity, PillH));
+        double baseW = PillStrip.DesiredSize.Width;
+        double availText = Math.Max(0, pillW - 2 - sidePad * 2 - baseW);
+
+        // Give each trimmed text block a proportional share of available width when narrower than natural,
+        // or expand the primary text (title) gently when the user widened the pill.
+        double origSum = 0;
+        for (int i = 0; i < texts.Count; i++) origSum += double.IsInfinity(saved[i]) ? 120 : Math.Max(40, saved[i]);
+
+        if (availText <= origSum)
+        {
+            for (int i = 0; i < texts.Count; i++)
+            {
+                double weight = (double.IsInfinity(saved[i]) ? 120 : Math.Max(40, saved[i])) / Math.Max(1, origSum);
+                texts[i].MaxWidth = Math.Max(0, Math.Floor(availText * weight));
+            }
+        }
+        else
+        {
+            double extra = availText - origSum;
+            for (int i = 0; i < texts.Count; i++)
+            {
+                double orig = double.IsInfinity(saved[i]) ? 120 : saved[i];
+                texts[i].MaxWidth = i == 0 ? Math.Floor(orig + extra) : orig;
+            }
+        }
     }
 
     /// <summary>Call once after the DataContext is set.</summary>
@@ -545,7 +808,7 @@ public partial class NotchWindow : Window
             Surface.BorderThickness = new Thickness(1);
             Glance.Margin = new Thickness(0, GlanceTopOffset, 0, 0);
             if (!_animating)
-                Surface.CornerRadius = new CornerRadius(_open > 0.5 ? DynamicIslandPanelR : (_morph > 0.5 ? MorphCornerR : DynamicIslandPillR));
+                Surface.CornerRadius = new CornerRadius(_open > 0.5 ? EffectiveDynamicIslandPanelR : (_morph > 0.5 ? MorphCornerR : DynamicIslandPillR));
         }
         else
         {
@@ -554,7 +817,7 @@ public partial class NotchWindow : Window
             Glance.Margin = new Thickness(0, GlanceTopOffset, 0, 0);
             if (!_animating)
             {
-                var r = _open > 0.5 ? PanelR : (_morph > 0.5 ? MorphCornerR : PillR);
+                var r = _open > 0.5 ? EffectiveNotchPanelR : (_morph > 0.5 ? MorphCornerR : PillR);
                 Surface.CornerRadius = new CornerRadius(0, 0, r, r);
             }
         }
@@ -588,8 +851,9 @@ public partial class NotchWindow : Window
             PeekGlyph.Text = glyph;
             PeekGlyph.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
             PeekText.Text = text;
-            // Always a bit wider than the pill was, however full it is, so the change catches the eye.
-            if (PeekStrip.Visibility != Visibility.Visible) PeekStrip.MinWidth = Math.Clamp(Surface.ActualWidth + 48, 220, PanelW - 60);
+            // Always a bit wider than the pill was, however full it is, so the change catches the eye (unless a custom Peek width is set).
+            if (PeekStrip.Visibility != Visibility.Visible)
+                PeekStrip.MinWidth = _peekPillWidth > 0 ? 0 : Math.Clamp(Surface.ActualWidth + 48, 220, PanelW - 60);
             if (Motion.Enabled && PeekStrip.Visibility != Visibility.Visible)
                 PeekStrip.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { FillBehavior = FillBehavior.Stop });
         }
@@ -644,6 +908,8 @@ public partial class NotchWindow : Window
             _morphTo = 0;
             MorphAlertLayer.Visibility = Visibility.Collapsed;
             MorphAlertLayer.Opacity = 1;
+            ComputePanelTargets();
+            ApplyPanelScale();
             PanelLayer.Visibility = Visibility.Visible;
             _openFromW = Surface.ActualWidth > 0 ? Surface.ActualWidth : (!double.IsNaN(Surface.Width) ? Surface.Width : _pillW);
             _openFromH = Surface.ActualHeight > 0 ? Surface.ActualHeight : (!double.IsNaN(Surface.Height) ? Surface.Height : PillH);
@@ -661,7 +927,8 @@ public partial class NotchWindow : Window
         _to = open ? 1 : 0;
         if (!animate || !Motion.Enabled) { StopAnimation(); Apply(_to); Finish(); return; }
         _animMode = AnimMode.OpenClose;
-        _durMs = (open ? OpenMs : CloseMs) * Math.Max(0.35, Math.Abs(_to - _from));
+        var baseMs = _panelMatchExpanded ? (open ? DropOpenMs : DropCloseMs) : (open ? OpenMs : CloseMs);
+        _durMs = baseMs * Math.Max(0.35, Math.Abs(_to - _from));
         _t0 = Stopwatch.GetTimestamp();
         if (!_animating) { _animating = true; CompositionTarget.Rendering += OnRendering; }
     }
@@ -677,10 +944,20 @@ public partial class NotchWindow : Window
     {
         const double borderH = 2.0;
         var borderV = _islandStyle == IslandStyle.DynamicIsland ? 2.0 : 1.0;
+        var maxLocalW = WinW - SafeSideMargin * 2;
         var maxLocalH = WinH - SurfaceTopOffset - SafeBottomMargin;
-        var maxInnerW = MorphMaxW - borderH;
         var maxInnerH = Math.Max(MorphMinH - borderV, maxLocalH - borderV);
 
+        if (_morphAlertWidth > 0)
+        {
+            var fixedW = Math.Clamp(_morphAlertWidth, MorphWidthMin, Math.Min(MorphWidthMax, maxLocalW));
+            InvalidateMeasureTree(content);
+            content.Measure(new Size(fixedW - borderH, maxInnerH));
+            var fixedH = Math.Clamp(Math.Ceiling(content.DesiredSize.Height + borderV), MorphMinH, maxLocalH);
+            return (fixedW, fixedH);
+        }
+
+        var maxInnerW = MorphMaxW - borderH;
         InvalidateMeasureTree(content);
         content.Measure(new Size(maxInnerW, maxInnerH));
         var targetW = Math.Clamp(Math.Ceiling(content.DesiredSize.Width + borderH), MorphMinW, MorphMaxW);
@@ -882,22 +1159,32 @@ public partial class NotchWindow : Window
         _open = o;
         var startW = _to > _from ? _openFromW : _pillW;
         var startH = _to > _from ? _openFromH : PillH;
-        Surface.Width = Math.Min(Lerp(startW, PanelW, o), WinW - SafeSideMargin * 2);
-        Surface.Height = Math.Min(Lerp(startH, PanelH, o), WinH - SurfaceTopOffset - SafeBottomMargin);
+        if (_panelMatchExpanded)
+        {
+            // Vertical drop-down: width locks to Expanded width immediately (or quickly settles when opening from Compact).
+            var wt = _to > _from ? Clamp01(o / 0.35) : Clamp01((o - 0.15) / 0.85);
+            Surface.Width = Math.Min(Lerp(startW, _activePanelW, wt), WinW - SafeSideMargin * 2);
+            Surface.Height = Math.Min(Lerp(startH, _activePanelH, o), WinH - SurfaceTopOffset - SafeBottomMargin);
+        }
+        else
+        {
+            Surface.Width = Math.Min(Lerp(startW, _activePanelW, o), WinW - SafeSideMargin * 2);
+            Surface.Height = Math.Min(Lerp(startH, _activePanelH, o), WinH - SurfaceTopOffset - SafeBottomMargin);
+        }
         if (_islandStyle == IslandStyle.DynamicIsland)
         {
-            var r = Math.Max(0, Lerp(DynamicIslandPillR, DynamicIslandPanelR, Clamp01(o)));
+            var r = Math.Max(0, Lerp(DynamicIslandPillR, EffectiveDynamicIslandPanelR, Clamp01(o)));
             Surface.CornerRadius = new CornerRadius(r);
         }
         else
         {
-            var r = Math.Max(0, Lerp(PillR, PanelR, Clamp01(o)));
+            var r = Math.Max(0, Lerp(PillR, EffectiveNotchPanelR, Clamp01(o)));
             Surface.CornerRadius = new CornerRadius(0, 0, r, r);
         }
         PillLayer.Opacity = 1 - Clamp01(o / 0.3);
         var po = Clamp01((o - 0.3) / 0.55);
         PanelLayer.Opacity = po;
-        PanelShift.Y = (1 - po) * -8;
+        PanelShift.Y = (1 - po) * (_panelMatchExpanded ? -18 : -8);
         ClampShift();
         UpdateBackgroundClipAndLayout();
     }
@@ -1015,8 +1302,8 @@ public partial class NotchWindow : Window
         if (w <= 0 || h <= 0) return;
 
         double r = _islandStyle == IslandStyle.DynamicIsland
-            ? Math.Max(0, Lerp(DynamicIslandPillR, DynamicIslandPanelR, Clamp01(_open)))
-            : Math.Max(0, Lerp(_morph > 0 ? Lerp(PillR, MorphCornerR, Clamp01(_morph)) : PillR, PanelR, Clamp01(_open)));
+            ? Math.Max(0, Lerp(DynamicIslandPillR, EffectiveDynamicIslandPanelR, Clamp01(_open)))
+            : Math.Max(0, Lerp(_morph > 0 ? Lerp(PillR, MorphCornerR, Clamp01(_morph)) : PillR, EffectiveNotchPanelR, Clamp01(_open)));
         double rInner = Math.Max(0, r - 1);
 
         if (_islandStyle == IslandStyle.DynamicIsland)

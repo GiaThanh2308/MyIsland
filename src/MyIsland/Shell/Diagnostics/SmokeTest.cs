@@ -109,7 +109,7 @@ internal sealed partial class SmokeTest
             }
             Task<string?> Foreground(Func<Task<string?>> run) =>
                 _gameInFront ? Task.FromResult<string?>("skip: a fullscreen app is in front (game mode detection), so the smoke test leaves its foreground alone") : run();
-            Task<string?> Module(string name) => modules.Remove(name, out var c) ? c.Run() : Task.FromResult<string?>("no module provides this check");
+            Task<string?> Module(string name) => modules.Remove(name, out var c) ? c.Run() : Task.FromResult<string?>("skip: no module provides this check");
 
             await Check("placement", () => Task.FromResult(Placement()));
             await Check("placement-displays", PlacementDisplays);
@@ -227,7 +227,7 @@ internal sealed partial class SmokeTest
 
     async Task<string?> HotkeySearch()
     {
-        if (_h.Shortcuts.Find("search") is not { } search) return "no search shortcut is declared";
+        if (_h.Shortcuts.Find("search") is not { } search) return "skip: no search module is included";
         search.Action();
         await Task.Delay(500);
         var box = Find(W.RootElement, "search-field") as TextBox;
@@ -509,7 +509,7 @@ internal sealed partial class SmokeTest
         var pipe = $"MyIsland.Debug.smoke-{Guid.NewGuid():N}";
         string[] requests =
         [
-            """{"id":1,"cmd":"ping"}""", """{"id":2,"cmd":"state"}""", """{"id":3,"cmd":"select-tab","args":{"id":"search"}}""",
+            """{"id":1,"cmd":"ping"}""", """{"id":2,"cmd":"state"}""", """{"id":3,"cmd":"select-tab","args":{"id":"media"}}""",
             """{"id":4,"cmd":"state"}""", """{"id":5,"cmd":"outline"}""", """{"cmd":"nope"}""", """{"id":7,"cmd":"close"}""",
         ];
         List<string> replies;
@@ -529,10 +529,10 @@ internal sealed partial class SmokeTest
         var before = doc[1].GetProperty("result");
         if (before.GetProperty("panel").GetString() != "collapsed" || before.GetProperty("modules").GetArrayLength() != ModuleList.All.Count) return "state before select-tab is wrong";
         var after = doc[3].GetProperty("result");
-        if (after.GetProperty("panel").GetString() != "open" || after.GetProperty("tab").GetString() != "search")
+        if (after.GetProperty("panel").GetString() != "open" || after.GetProperty("tab").GetString() != "media")
             return $"after select-tab the panel is {after.GetProperty("panel")} on {after.GetProperty("tab")}";
-        if (doc[4].GetProperty("result").GetProperty("text").GetString() is not { } text || !text.Contains("#tab-search selected", StringComparison.Ordinal))
-            return "the outline does not show the Search tab selected";
+        if (doc[4].GetProperty("result").GetProperty("text").GetString() is not { } text || !text.Contains("#tab-media selected", StringComparison.Ordinal))
+            return "the outline does not show the Media tab selected";
         if (!await Until(() => S.Mode == ShellMode.Collapsed, 1500)) return "close left the panel open";
         return await Until(() => !PipeExists(pipe), 1000) ? null : "the pipe stayed open after the channel was disposed";
     }

@@ -7,10 +7,16 @@ using MyIsland.Theme;
 
 namespace MyIsland.Modules.Media;
 
-public partial class MediaCard : UserControl
+public partial class MediaCard : UserControl, ICardHeaderAction
 {
+    readonly MediaState _m;
+    readonly IShell _shell;
+    AppVolumeButton? _headerVolBtn;
+
     public MediaCard(MediaState m, IShell shell)
     {
+        _m = m;
+        _shell = shell;
         DataContext = m;
         InitializeComponent();
         MediaViews.WirePicker(Picker, m);
@@ -26,6 +32,8 @@ public partial class MediaCard : UserControl
         {
             if (e.PropertyName == nameof(MediaState.IsPlaying))
                 PlayBtn.ToolTip = Loc.T(m.IsPlaying ? "media.pause" : "media.play");
+            else if (e.PropertyName == nameof(MediaState.HasSession) && _headerVolBtn is not null)
+                _headerVolBtn.Visibility = m.HasSession ? Visibility.Visible : Visibility.Collapsed;
         };
         SizeChanged += (_, _) =>
         {
@@ -43,5 +51,22 @@ public partial class MediaCard : UserControl
             // The full source picker and seek bar remain available in the Media tab.
             PickerHost.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
         };
+    }
+
+    public FrameworkElement? CreateHeaderAction()
+    {
+        if (_headerVolBtn is not null) return _headerVolBtn;
+        _headerVolBtn = new AppVolumeButton
+        {
+            DataContext = _m,
+            Shell = _shell,
+            ButtonHeight = 22,
+            ButtonPadding = new Thickness(7, 0, 7, 0),
+            ChipRadius = new CornerRadius(7),
+            GlyphSize = 11.5,
+            LabelFontSize = 11,
+            Visibility = _m.HasSession ? Visibility.Visible : Visibility.Collapsed,
+        };
+        return _headerVolBtn;
     }
 }

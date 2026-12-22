@@ -63,11 +63,11 @@ await Test("declared feature defaults apply; DisabledModules lists switched-off 
     var c = new TourChoices(TourMode.FirstRun, gs, Ids(), DefaultOff());
     Assert(ModuleList.All.All(m => c.IsOn(m.Id) == m.DefaultEnabled));
     c.SetOn("weather", false);
-    c.SetOn("agents", false);
-    c.SetOn("clipboard", false);
-    c.SetOn("clipboard", true);
+    c.SetOn("ai", false);
+    c.SetOn("timer", false);
+    c.SetOn("timer", true);
     c.Apply(gs, TourEnd.Finished);
-    var expected = Ids().Where(id => id is "weather" or "agents").ToList();
+    var expected = Ids().Where(id => id is "weather" or "ai").ToList();
     Assert(gs.DisabledModules.SequenceEqual(expected), string.Join(",", gs.DisabledModules));
     return Task.CompletedTask;
 });

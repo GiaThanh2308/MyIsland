@@ -66,12 +66,6 @@ public static class PillSlot
     public static void SetPriority(DependencyObject element, int value) => element.SetValue(PriorityProperty, value);
 }
 
-/// <summary>Posted on EventBus by Capture to create/attach a screenshot directly in the Notes module without tight coupling.</summary>
-public sealed record CaptureSendToNotesRequest(byte[] PngBytes, string SuggestedTitle, bool OpenNotesTab = true);
-
-/// <summary>Posted on EventBus by Office to send output files directly to the PhoneShare / Transfer queue.</summary>
-public sealed record OfficeSendToTransferRequest(string[] FilePaths, bool OpenTransferTab = true);
-
 /// <summary>Attached properties on a <see cref="SegmentSlot.Glance"/> segment element to declare dynamic priority and hover behavior.</summary>
 public static class GlanceSlot
 {

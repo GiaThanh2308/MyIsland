@@ -22,6 +22,8 @@ public partial class MediaTab : UserControl
         _m = m;
         DataContext = m;
         InitializeComponent();
+        AppVolDefault.Shell = shell;
+        AppVolLyrics.Shell = shell;
         MediaViews.WirePicker(Picker, m);
         MediaViews.WirePicker(PickerLyrics, m);
         MediaViews.WireStates(m, Live, Empty, () => MediaViews.Nothing(false), () => MediaViews.Unavailable(false));

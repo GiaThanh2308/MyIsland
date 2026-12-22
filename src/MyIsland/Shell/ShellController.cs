@@ -139,6 +139,8 @@ public sealed class ShellController : IShell
         _w.CompactLeftHost.SizeChanged += (_, _) => _w.InvalidatePill();
         _w.CompactRightHost.SizeChanged += (_, _) => _w.InvalidatePill();
         _w.InitPill(_general.IslandStyle);
+        _w.SetPillWidths(_general.CompactPillWidth, _general.ExpandedPillWidth, _general.MorphAlertWidth, _general.PeekPillWidth);
+        _w.SetPanelMatchExpanded(_general.PanelMatchExpanded);
         _w.SetMonitor(_general.MonitorIndex);
         _w.SetUiScale(_general.UiScale);
         Nudge.Start();
@@ -952,41 +954,14 @@ public sealed class ShellController : IShell
             _vm.ActiveTabTitle = Loc.TabTitle(_activeTab, _activeTab);
     }
 
-    static int TabGroup(string id) => id switch
-    {
-        "home" or "agents" or "media" => 0,
-        "clipboard" or "notes" or "bookmarks" or "ai" or "capture" or "search" => 1,
-        _ => 2,
-    };
-
     void SpaceTabs()
     {
         var strip = _w.TabStrip.Children;
         var buttons = strip.OfType<RadioButton>().ToList();
         strip.Clear();
 
-        int? prevGroup = null;
         foreach (var rb in buttons)
         {
-            var id = (string)rb.Tag;
-            var visible = rb.Visibility == Visibility.Visible;
-            if (visible && !_vm.IsEditMode)
-            {
-                var group = TabGroup(id);
-                if (prevGroup is { } pg && pg != group)
-                {
-                    var sep = new Border
-                    {
-                        Tag = "nav-divider",
-                        Height = 1,
-                        Margin = new Thickness(6, 4, 6, 6),
-                        IsHitTestVisible = false,
-                    };
-                    sep.SetResourceReference(Border.BackgroundProperty, "StrokeBrush");
-                    strip.Add(sep);
-                }
-                prevGroup = group;
-            }
             rb.Margin = new Thickness(0, 0, 0, 2);
             strip.Add(rb);
         }
@@ -1056,6 +1031,13 @@ public sealed class ShellController : IShell
         {
             case nameof(GeneralSettings.Language): Loc.SetLanguage(_general.Language); break;
             case nameof(GeneralSettings.UiScale): _w.SetUiScale(_general.UiScale); break;
+            case nameof(GeneralSettings.CompactPillWidth) or nameof(GeneralSettings.ExpandedPillWidth)
+                or nameof(GeneralSettings.MorphAlertWidth) or nameof(GeneralSettings.PeekPillWidth):
+                _w.SetPillWidths(_general.CompactPillWidth, _general.ExpandedPillWidth, _general.MorphAlertWidth, _general.PeekPillWidth);
+                break;
+            case nameof(GeneralSettings.PanelMatchExpanded):
+                _w.SetPanelMatchExpanded(_general.PanelMatchExpanded);
+                break;
             case nameof(GeneralSettings.MonitorIndex): _w.SetMonitor(_general.MonitorIndex); break;
             case nameof(GeneralSettings.AccentColor) or nameof(GeneralSettings.Theme)
                 or nameof(GeneralSettings.VisualPreset) or nameof(GeneralSettings.UseWindowsAccent)

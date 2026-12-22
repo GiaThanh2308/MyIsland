@@ -24,6 +24,7 @@ internal static class LyricsAndChatChecks
         YouTubeCaptionsAndLrcConversion();
         LyricsBarModeBehavior();
         MediaPillDisplaySettingsBehavior();
+        MediaAppVolumeChecks();
         ChatAppMatchingAndToastXml();
         InPlaceWpnUpdateAndBrowserDetection();
         StartupBadgeNoAccumulationAndTabReset();
@@ -537,6 +538,86 @@ internal static class LyricsAndChatChecks
         });
     }
 
+    static void MediaAppVolumeChecks()
+    {
+        // 1. Audio session matching scores
+        Require(MediaVolumeCom.MatchScore("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", "Media Player",
+            "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", "Microsoft.Media.Player", null) == 100);
+        Require(MediaVolumeCom.MatchScore("308046B0AF4A39CB", "Firefox", null, "firefox", null) >= 75);
+        Require(MediaVolumeCom.MatchScore("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod", "YouTube Music", null, "chrome", null) >= 80);
+        Require(MediaVolumeCom.MatchScore("Spotify.exe", "Spotify", null, "spotify", null) >= 75);
+        Require(MediaVolumeCom.MatchScore("Spotify.exe", "Spotify", null, "discord", null) == 0);
+        Require(MediaVolumeCom.MatchScore("", "", null, "spotify", null) == 0);
+
+        // 2. ReadOnly seed, state clamping/muting, MediaCard ICardHeaderAction & MediaTab AppVolumeButton
+        WpfTestApp.Run(app =>
+        {
+            var store = new SettingsStore { ReadOnly = true };
+            store.Save("media", new MediaSettings());
+            store.Save("general", new GeneralSettings());
+            var seeded = new MediaModule();
+            var ctx = new ModuleContext
+            {
+                Bus = new EventBus(app.Dispatcher),
+                Settings = store,
+                Hotkeys = null!,
+                Shortcuts = null!,
+                Sounds = null!,
+                Shell = new TestNotificationsShell(),
+                Dispatcher = app.Dispatcher,
+                Cards = new Registry<CardDescriptor>(),
+                Tabs = new Registry<TabDescriptor>(),
+                SettingsSections = new Registry<SettingsSectionDescriptor>(),
+                Segments = new Registry<SegmentDescriptor>(),
+                Search = new Registry<SearchSource>(),
+            };
+            seeded.Initialize(ctx);
+
+            var cardDesc = ctx.Cards.Find("media")!;
+            var card = (MediaCard)cardDesc.Factory();
+            var headerBtn = ((ICardHeaderAction)card).CreateHeaderAction() as AppVolumeButton;
+            Require(headerBtn is not null && headerBtn.Visibility == Visibility.Visible);
+            var cardState = (MediaState)card.DataContext;
+            Require(cardState.HasAppVolume && cardState.AppVolumeLevel == 72 && !cardState.IsAppMuted);
+
+            // Clamping, stepping, and muting via MediaState -> MediaModule
+            cardState.SetAppVolume(142);
+            Require(cardState.AppVolumeLevel == 100 && cardState.AppVolumeText == "100%");
+            cardState.StepAppVolume(-15);
+            Require(cardState.AppVolumeLevel == 85);
+            cardState.ToggleAppMute();
+            Require(cardState.IsAppMuted && cardState.AppVolumeGlyph == "\uE74F");
+            cardState.SetAppVolume(40);
+            Require(!cardState.IsAppMuted && cardState.AppVolumeLevel == 40 && cardState.AppVolumeGlyph == "\uE767");
+
+            // Unavailable guard
+            cardState.HasAppVolume = false;
+            cardState.AppVolumeLevel = 0;
+            Require(cardState.AppVolumeText == "--");
+            cardState.SetAppVolume(50);
+            cardState.StepAppVolume(5);
+            cardState.ToggleAppMute();
+            Require(cardState.AppVolumeLevel == 0 && !cardState.IsAppMuted);
+            cardState.HasAppVolume = true;
+            cardState.SetAppVolume(72);
+
+            cardState.HasSession = false;
+            Require(headerBtn!.Visibility == Visibility.Collapsed);
+            cardState.HasSession = true;
+            Require(headerBtn.Visibility == Visibility.Visible);
+
+            var tabDesc = ctx.Tabs.Find("media")!;
+            var tab = (MediaTab)tabDesc.Factory();
+            tab.Measure(new Size(712, 380));
+            tab.Arrange(new Rect(0, 0, 712, 380));
+            tab.UpdateLayout();
+            Require(tab.FindName("AppVolDefault") is AppVolumeButton);
+            Require(tab.FindName("AppVolLyrics") is AppVolumeButton);
+            var outline = MyIsland.Shell.Diagnostics.Outline.Of(tab);
+            Require(outline.Contains("[Toggle] \"" + Loc.T("media.app_vol_name") + "\"", StringComparison.Ordinal));
+        });
+    }
+
     static void ChatAppMatchingAndToastXml()
     {
         var cfg = new NotificationSettings();
@@ -764,7 +845,7 @@ internal static class LyricsAndChatChecks
                 PRAGMA journal_mode=WAL;
                 CREATE TABLE NotificationHandler (RecordId INTEGER PRIMARY KEY, PrimaryId TEXT, ParentId TEXT);
                 CREATE TABLE HandlerAssets (HandlerId INTEGER, AssetKey TEXT, AssetValue TEXT);
-                CREATE TABLE Notification ([Order] INTEGER, Id INTEGER PRIMARY KEY, HandlerId INTEGER, Type TEXT, PayloadType TEXT, Payload BLOB, ArrivalTime INTEGER);
+                CREATE TABLE Notification ([Order] INTEGER, Id INTEGER PRIMARY KEY, HandlerId INTEGER, Type TEXT, PayloadType TEXT, Payload BLOB, Tag TEXT, [Group] TEXT, ArrivalTime INTEGER);
                 INSERT INTO NotificationHandler (RecordId, PrimaryId, ParentId) VALUES (1, 'Chrome', 'Chrome');
                 INSERT INTO HandlerAssets (HandlerId, AssetKey, AssetValue) VALUES (1, 'DisplayName', 'Google Chrome');
                 """);
@@ -1029,6 +1110,15 @@ internal static class LyricsAndChatChecks
         Require(s1 == "Minh Anh" && b1 == "Chiều nay 5h họp nhé");
         var (s2, b2, sig2) = WindowsChatNotificationListener.FormatZaloPopupContent(["Zalo", "Minh Anh", "Tin nhắn mới thứ 2"], "Zalo", privacyMode: false);
         Require(s2 == "Minh Anh" && b2 == "Tin nhắn mới thứ 2" && sig2 != sig1);
+        // Zalo PC trailing icon-font artifact "b" is stripped when real message text is present, without eating genuine 1-char messages
+        var (sz, bz, _) = WindowsChatNotificationListener.FormatZaloPopupContent(["Bùi Lê Tùng Anh", "1 cái là đam mê", "b"], "Zalo", privacyMode: false);
+        Require(sz == "Bùi Lê Tùng Anh" && bz == "1 cái là đam mê");
+        var (sz2, bz2, _) = WindowsChatNotificationListener.FormatZaloPopupContent(["Bùi Lê Tùng Anh", "[Sticker]", "b"], "Zalo", privacyMode: false);
+        Require(sz2 == "Bùi Lê Tùng Anh" && bz2 == "[Sticker]");
+        var (szOne, bzOne, _) = WindowsChatNotificationListener.FormatZaloPopupContent(["Minh Anh", "b"], "Zalo", privacyMode: false);
+        Require(szOne == "Minh Anh" && bzOne == "b");
+        var (szPua, bzPua, _) = WindowsChatNotificationListener.FormatZaloPopupContent(["Minh Anh", "Khó lói", "\uE711"], "Zalo", privacyMode: false);
+        Require(szPua == "Minh Anh" && bzPua == "Khó lói");
         var (sp, bp, sigP) = WindowsChatNotificationListener.FormatZaloPopupContent(["Minh Anh", "Bí mật"], "Zalo", privacyMode: true);
         Require(sp == "Zalo" && bp == "Có tin nhắn mới" && sigP == "Minh Anh\0Bí mật");
         var (sf, bf, _) = WindowsChatNotificationListener.FormatZaloPopupContent([], "Zalo", privacyMode: false);
@@ -1151,12 +1241,44 @@ internal static class LyricsAndChatChecks
         Require(!msgUrl.DisplayTitle.Equals("https", StringComparison.OrdinalIgnoreCase));
         Require(msgUrl.DisplayBody == "https://example.com/room");
 
-        // 2. Zalo PC multiline collapse + stripping duplicate "<Title>:" prefix
-        var zaloMulti = NotificationFormatter.Format("zalo", "Zalo", "Minh Anh", "  xong rồi  \r\n\n  b  ");
+        // Messenger 1-1 direct messages (Chrome, E2EE, legacy Store AUMID, m.me)
+        var msgDm = NotificationFormatter.Format("messenger", "Messenger", "Messenger", "Lan Chi: Alo tối rảnh không");
+        Require(msgDm.Brand == NotificationBrand.Messenger);
+        Require(msgDm.DisplayTitle == "Lan Chi");
+        Require(msgDm.DisplayBody == "Alo tối rảnh không");
+
+        var msgE2ee = NotificationFormatter.Format("messenger", "Messenger", "Messenger", "Bạn có tin nhắn mới");
+        Require(msgE2ee.Brand == NotificationBrand.Messenger);
+        Require(msgE2ee.DisplayTitle == "Bạn có tin nhắn mới");
+        Require(!msgE2ee.HasDisplayBody);
+
+        var msgE2eeEn = NotificationFormatter.Format("messenger", "Messenger", "Messenger", "You have a new message");
+        Require(msgE2eeEn.Brand == NotificationBrand.Messenger);
+        Require(msgE2eeEn.DisplayTitle == "You have a new message");
+        Require(!msgE2eeEn.HasDisplayBody);
+
+        Require(NotificationFormatter.ResolveBrand("FACEBOOK.317180B0BB486_8xx8rvfyw5nnt!App", "", "Minh Anh") == NotificationBrand.Messenger);
+
+        var cfgCheck = new NotificationSettings();
+        cfgCheck.EnsureDefaultChatApps();
+        Require(ChatAppMatcher.Match("FACEBOOK.317180B0BB486_8xx8rvfyw5nnt!App", "", cfgCheck.ChatApps)?.Id == "messenger");
+        Require(ChatAppMatcher.Match("Chrome", "Google Chrome", cfgCheck.ChatApps,
+            "<toast launch=\"0|0|Default|Chrome|0|https://m.me/minhanh|p#1\"><visual><binding><text>Messenger</text><text>Minh Anh: Hey</text></binding></visual></toast>")?.Id == "messenger");
+
+        // Malformed XML with invalid control char and unescaped ampersand still extracts text via sanitizer + fallback
+        var badXml = "<toast launch=\"https://www.messenger.com/\"><visual><binding><text>Messenger</text><text>Minh Anh: A & B\u0008 ok</text><text placement=\"attribution\">www.messenger.com</text></binding></visual></toast>";
+        var parsedBad = WindowsChatNotificationListener.ParseToastPayload(badXml);
+        Require(parsedBad.Sender == "Messenger");
+        Require(parsedBad.Body.Contains("Minh Anh: A & B"));
+        Require(parsedBad.Attribution.Count == 1 && parsedBad.Attribution[0] == "www.messenger.com");
+        Require(parsedBad.UsedFallbackParser);
+
+        // 2. Zalo PC multiline collapse + skipping duplicate/invisible/PUA lines + stripping duplicate "<Title>:" prefix
+        var zaloMulti = NotificationFormatter.Format("zalo", "Zalo", "Minh Anh", "  xong rồi  \r\n\n  \uE711  \r\n  xong rồi  ");
         Require(zaloMulti.Brand == NotificationBrand.Zalo);
         Require(zaloMulti.DisplayApp == "Zalo");
         Require(zaloMulti.DisplayTitle == "Minh Anh");
-        Require(zaloMulti.DisplayBody == "xong rồi · b");
+        Require(zaloMulti.DisplayBody == "xong rồi");
 
         var zaloDup = NotificationFormatter.Format("com.vng.zalo", "Zalo", "Minh Anh", "Minh Anh: Chiều nay 5h họp nha\nĐừng quên file");
         Require(zaloDup.Brand == NotificationBrand.Zalo);

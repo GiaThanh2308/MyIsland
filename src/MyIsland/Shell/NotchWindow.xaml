@@ -45,7 +45,7 @@
                             <StackPanel x:Name="CompactLeftHost" Orientation="Horizontal" VerticalAlignment="Center"/>
                             <StackPanel x:Name="CompactFallbackLeft" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="7" Height="7" VerticalAlignment="Center" Margin="0,0,7,0" Fill="{DynamicResource AccentBrush}"/>
-                                <TextBlock Text="MyIsland" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource PillSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="MyIsland" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource PillSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Grid>
                         <Border Grid.Column="1" Width="16"/>
@@ -74,6 +74,7 @@
 
                 <!-- Expanded panel content: 2-column layout (136 DIP left vertical nav + >=720 DIP right content), pre-laid-out at startup -->
                 <Grid x:Name="PanelLayer" AutomationProperties.AutomationId="panel" Width="864" Height="430" HorizontalAlignment="Center" VerticalAlignment="Top" Visibility="Collapsed">
+                    <Grid.LayoutTransform><ScaleTransform x:Name="PanelScale" ScaleX="1" ScaleY="1"/></Grid.LayoutTransform>
                     <Grid.RenderTransform><TranslateTransform x:Name="PanelShift"/></Grid.RenderTransform>
                     <Grid x:Name="PanelBody">
                         <Grid.ColumnDefinitions>

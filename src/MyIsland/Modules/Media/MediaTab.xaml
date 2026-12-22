@@ -95,17 +95,18 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <!-- Source app, session picker & Lyrics toggle -->
+                        <!-- Source app, session picker, App volume & Lyrics toggle -->
                         <DockPanel Grid.Row="0" Height="30">
                             <ToggleButton x:Name="LyricsToggle" DockPanel.Dock="Right" Style="{StaticResource LyricsToggleChip}"
                                           IsChecked="{Binding IsFullLyricsOpen, Mode=TwoWay}" Tag="Lyrics"
                                           ToolTip="Toggle synced lyrics" AutomationProperties.Name="Lyrics"
                                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <local:AppVolumeButton x:Name="AppVolDefault" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center"/>
                             <ListBox x:Name="Picker" DockPanel.Dock="Right" Style="{StaticResource SourceSwitcher}"/>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource SourceIcon}" IsTabStop="False"
                                                 VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <TextBlock Text="{Binding AppName}" Style="{StaticResource Caption}" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding AppName}" Style="{StaticResource Caption}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="PausedTag" Text="  Paused" VerticalAlignment="Center">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
@@ -178,12 +179,19 @@
                     <!-- Left Column (~42%): Compact Artwork, Metadata, SeekBar & Centered Controls -->
                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
                         <DockPanel Margin="0,0,0,10" Height="24">
+                            <local:AppVolumeButton x:Name="AppVolLyrics" DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                   ButtonHeight="24" ButtonPadding="7,0,7,0" ChipRadius="7" GlyphSize="11.5" LabelFontSize="11"/>
                             <ListBox x:Name="PickerLyrics" DockPanel.Dock="Right" Style="{StaticResource SourceSwitcher}"/>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
-                                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource SourceIcon}" IsTabStop="False"
+                            <Grid VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <ContentControl Grid.Column="0" Content="{Binding}" ContentTemplate="{StaticResource SourceIcon}" IsTabStop="False"
                                                 VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <TextBlock Text="{Binding AppName}" Style="{StaticResource Caption}" FontSize="11.5" VerticalAlignment="Center"/>
-                            </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{Binding AppName}" Style="{StaticResource Caption}" FontSize="11.5"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            </Grid>
                         </DockPanel>
 
                         <local:ArtworkTile Width="112" Height="112" Radius="12" FontSize="34" HorizontalAlignment="Center"/>

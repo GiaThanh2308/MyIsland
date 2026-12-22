@@ -33,7 +33,7 @@ internal static class ChatAppMatcher
     static readonly IReadOnlyDictionary<string, string[]> BrowserDomainAliases = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
     {
         ["zalo"] = ["chat.zalo.me", "zalo.me"],
-        ["messenger"] = ["messenger.com", "facebook.com", "fb.com"],
+        ["messenger"] = ["messenger.com", "facebook.com", "fb.com", "fb.me", "m.me"],
         ["whatsapp"] = ["web.whatsapp.com", "whatsapp.com"],
         ["telegram"] = ["web.telegram.org", "t.me"],
         ["discord"] = ["discord.com", "discordapp.com"],
@@ -162,6 +162,7 @@ internal sealed class WindowsChatNotificationListener : IDisposable
     readonly Func<bool> _isPrivacyMode;
     readonly Func<bool> _isSuppressWindowsBanner;
     readonly Func<bool> _isSuppressZaloNativePopup;
+    readonly Func<bool> _isDebugLogging;
     readonly Dispatcher? _uiDispatcher;
     readonly object _gate = new();
     readonly HashSet<string> _seenIds = new(StringComparer.Ordinal);
@@ -207,7 +208,15 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         bool WalExists, long WalLength, long WalWriteTicks,
         bool ShmExists, long ShmLength, long ShmWriteTicks, long ShmWalSeqHash);
 
-    internal sealed record ParsedToastPayload(string Sender, string Body, string? LogoSrc, string SearchableText);
+    internal sealed record ParsedToastPayload(
+        string Sender,
+        string Body,
+        string? LogoSrc,
+        string SearchableText,
+        IReadOnlyList<string> Lines,
+        IReadOnlyList<string> Attribution,
+        string Launch,
+        bool UsedFallbackParser);
 
     internal long InitialMaxId => Volatile.Read(ref _initialMaxId);
     internal long InitialMaxArrivalTime => Volatile.Read(ref _initialMaxArrivalTime);
@@ -221,7 +230,8 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         Dispatcher? uiDispatcher = null,
         Func<bool>? isSuppressWindowsBanner = null,
         Func<bool>? isSuppressZaloNativePopup = null,
-        string? wpnDir = null)
+        string? wpnDir = null,
+        Func<bool>? isDebugLogging = null)
     {
         _bus = bus;
         _getRules = getRules;
@@ -230,6 +240,7 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         _isPrivacyMode = isPrivacyMode ?? (() => false);
         _isSuppressWindowsBanner = isSuppressWindowsBanner ?? (() => true);
         _isSuppressZaloNativePopup = isSuppressZaloNativePopup ?? (() => true);
+        _isDebugLogging = isDebugLogging ?? (() => false);
         _uiDispatcher = uiDispatcher;
         _wasChatPopupEnabled = _isChatPopupEnabled();
         _wpnDir = wpnDir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Notifications");
@@ -344,25 +355,66 @@ internal sealed class WindowsChatNotificationListener : IDisposable
                 }
                 if (n is null) return;
 
-                if (_winrtBaselineUtcTicks > 0 && n.CreationTime.UtcTicks <= _winrtBaselineUtcTicks) return;
-                if (DateTimeOffset.UtcNow - n.CreationTime > TimeSpan.FromSeconds(MaxWpnRowAgeSeconds)) return;
-
                 var aumid = n.AppInfo?.AppUserModelId ?? "";
                 var display = n.AppInfo?.DisplayInfo?.DisplayName ?? "";
-
                 var binding = n.Notification?.Visual?.GetBinding(KnownNotificationBindings.ToastGeneric);
-                var lines = binding?.GetTextElements()
-                    .Select(t => t.Text?.Trim() ?? "")
-                    .Where(t => t.Length > 0)
-                    .ToList() ?? [];
-                if (lines.Count == 0) return;
+                var contentLines = new List<string>();
+                var attrLines = new List<string>();
+                if (binding is not null)
+                {
+                    foreach (var el in binding.GetTextElements())
+                    {
+                        var text = el.Text?.Trim() ?? "";
+                        if (text.Length == 0) continue;
+                        if (el.Hints.TryGetValue("placement", out var placement)
+                            && string.Equals(placement, "attribution", StringComparison.OrdinalIgnoreCase))
+                            attrLines.Add(text);
+                        else
+                            contentLines.Add(text);
+                    }
+                }
+                var displayLines = contentLines.Count > 0 ? contentLines : attrLines;
+                var senderFirst = displayLines.Count > 0 ? displayLines[0] : "";
+                var bodyRest = displayLines.Count > 1 ? string.Join("\n", displayLines.Skip(1)) : "";
+                var rawXml = "";
+                var parsed = new ParsedToastPayload(
+                    senderFirst,
+                    bodyRest,
+                    null,
+                    string.Join("\n", displayLines.Concat(attrLines)),
+                    displayLines,
+                    attrLines,
+                    "",
+                    false);
+                var tag = "";
+                var group = "";
 
-                var senderName = lines[0];
-                var body = lines.Count > 1 ? string.Join("\n", lines.Skip(1)) : "";
-                var searchablePayload = string.Join("\n", lines);
+                if (_winrtBaselineUtcTicks > 0 && n.CreationTime.UtcTicks <= _winrtBaselineUtcTicks)
+                {
+                    LogChatDebugIfTarget("winrt", n.Id.ToString(), aumid, "", display, "toast", "xml", tag, group, parsed, rawXml, "REJECTED", "before_baseline");
+                    return;
+                }
+                if (DateTimeOffset.UtcNow - n.CreationTime > TimeSpan.FromSeconds(MaxWpnRowAgeSeconds))
+                {
+                    LogChatDebugIfTarget("winrt", n.Id.ToString(), aumid, "", display, "toast", "xml", tag, group, parsed, rawXml, "REJECTED", $"stale_age>{MaxWpnRowAgeSeconds}s");
+                    return;
+                }
+                if (parsed.Sender.Length == 0 && parsed.Body.Length == 0)
+                {
+                    LogChatDebugIfTarget("winrt", n.Id.ToString(), aumid, "", display, "toast", "xml", tag, group, parsed, rawXml, "REJECTED", "empty_payload");
+                    return;
+                }
+
+                var senderName = parsed.Sender;
+                var body = parsed.Body;
+                var searchablePayload = !string.IsNullOrWhiteSpace(rawXml) ? rawXml : parsed.SearchableText;
 
                 var idKey = $"winrt:{n.Id}:{n.CreationTime.UtcTicks}:{ComputePayloadHash(searchablePayload)}";
-                if (!RememberId(idKey)) return;
+                if (!RememberId(idKey))
+                {
+                    LogChatDebugIfTarget("winrt", n.Id.ToString(), aumid, "", display, "toast", "xml", tag, group, parsed, rawXml, "REJECTED", "duplicate_id");
+                    return;
+                }
 
                 if (!ChatAppMatcher.IsIgnoredSystemApp(aumid, display) && RememberContent($"sys:{aumid}", senderName, body, 3000))
                     _bus.Post(new SystemToastObserved(aumid, display, senderName, body, n.CreationTime));
@@ -370,6 +422,7 @@ internal sealed class WindowsChatNotificationListener : IDisposable
                 if (!_isChatPopupEnabled())
                 {
                     LogDiagnostic("winrt", n.Id.ToString(), aumid, display, "disabled", false);
+                    LogChatDebugIfTarget("winrt", n.Id.ToString(), aumid, "", display, "toast", "xml", tag, group, parsed, rawXml, "REJECTED", "chat_popup_disabled");
                     return;
                 }
 
@@ -384,6 +437,10 @@ internal sealed class WindowsChatNotificationListener : IDisposable
                 var passedFilter = rule is not null || showAll;
                 var matchedLabel = rule?.Id ?? (showAll ? "all" : "none");
                 LogDiagnostic("winrt", n.Id.ToString(), aumid, display, matchedLabel, passedFilter);
+                LogChatDebugIfTarget(
+                    "winrt", n.Id.ToString(), aumid, "", display, "toast", "xml", tag, group, parsed, rawXml,
+                    passedFilter ? "ACCEPTED" : "REJECTED",
+                    rule is not null ? $"matched:{rule.Id}" : (showAll ? "show_all" : "no_rule_match"));
                 if (!passedFilter) return;
 
                 var appId = rule?.Id ?? (string.IsNullOrWhiteSpace(aumid) ? "windows" : aumid);
@@ -597,21 +654,34 @@ internal sealed class WindowsChatNotificationListener : IDisposable
 
     void ProcessWpnRow(WpnRow row, long nowUtcFileTime)
     {
+        var parsed = ParseToastPayload(row.Payload);
+
         // Strictly ignore historical rows from before app startup (only Id > InitialMaxId or ArrivalTime > InitialMaxArrivalTime).
         // Compare using UTC FileTime directly (never DateTime.Now) so UTC+7 or other local timezones never skew filtering.
         if (!IsNewOrUpdatedWpnRow(row.Id, _initialMaxId, row.ArrivalTime, _initialMaxArrivalTime, nowUtcFileTime, MaxWpnRowAgeSeconds))
+        {
+            if (row.Id > _initialMaxId || row.ArrivalTime > _initialMaxArrivalTime)
+                LogChatDebugIfTarget("wpndb", row.Id.ToString(), row.PrimaryId, row.ParentId, row.DisplayName, row.Type, row.PayloadType, row.Tag, row.Group, parsed, row.Payload, "REJECTED", $"stale_age>{MaxWpnRowAgeSeconds}s");
             return;
+        }
 
         // Composite dedupe key (Id, ArrivalTime, PayloadHash) so in-place toast updates (same Id, new ArrivalTime/Payload) trigger pop-ups.
         var dedupeKey = BuildWpnDedupeKey(row.Id, row.ArrivalTime, row.Payload);
-        if (!RememberId(dedupeKey)) return;
+        if (!RememberId(dedupeKey))
+        {
+            LogChatDebugIfTarget("wpndb", row.Id.ToString(), row.PrimaryId, row.ParentId, row.DisplayName, row.Type, row.PayloadType, row.Tag, row.Group, parsed, row.Payload, "REJECTED", "duplicate_id");
+            return;
+        }
 
         var arrival = row.ArrivalTime > 0
             ? new DateTimeOffset(DateTime.FromFileTimeUtc(row.ArrivalTime))
             : DateTimeOffset.UtcNow;
 
-        var parsed = ParseToastPayload(row.Payload);
-        if (parsed.Sender.Length == 0 && parsed.Body.Length == 0) return;
+        if (parsed.Sender.Length == 0 && parsed.Body.Length == 0)
+        {
+            LogChatDebugIfTarget("wpndb", row.Id.ToString(), row.PrimaryId, row.ParentId, row.DisplayName, row.Type, row.PayloadType, row.Tag, row.Group, parsed, row.Payload, "REJECTED", parsed.UsedFallbackParser ? "empty_payload_after_xml_fallback" : "empty_payload");
+            return;
+        }
 
         var senderName = parsed.Sender;
         var body = parsed.Body;
@@ -622,6 +692,7 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         if (!_isChatPopupEnabled())
         {
             LogDiagnostic("wpndb", row.Id.ToString(), row.PrimaryId, row.DisplayName, "disabled", false);
+            LogChatDebugIfTarget("wpndb", row.Id.ToString(), row.PrimaryId, row.ParentId, row.DisplayName, row.Type, row.PayloadType, row.Tag, row.Group, parsed, row.Payload, "REJECTED", "chat_popup_disabled");
             return;
         }
 
@@ -636,6 +707,10 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         var passedFilter = rule is not null || showAll;
         var matchedLabel = rule?.Id ?? (showAll ? "all" : "none");
         LogDiagnostic("wpndb", row.Id.ToString(), row.PrimaryId, row.DisplayName, matchedLabel, passedFilter);
+        LogChatDebugIfTarget(
+            "wpndb", row.Id.ToString(), row.PrimaryId, row.ParentId, row.DisplayName, row.Type, row.PayloadType, row.Tag, row.Group, parsed, row.Payload,
+            passedFilter ? "ACCEPTED" : "REJECTED",
+            rule is not null ? $"matched:{rule.Id}" : (showAll ? "show_all" : "no_rule_match"));
         if (!passedFilter) return;
 
         var appId = rule?.Id ?? (string.IsNullOrWhiteSpace(row.PrimaryId) ? "windows" : row.PrimaryId);
@@ -738,18 +813,108 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         Log.Info($"[ChatListener] Source={source} | Id={id} | Handler={h} | AppMatched={appMatched} | PassedFilter={(passedFilter ? "true" : "false")}");
     }
 
+    bool IsDebugEnabled =>
+        _isDebugLogging()
+        || string.Equals(Environment.GetEnvironmentVariable("MYISLAND_CHAT_DEBUG"), "1", StringComparison.Ordinal);
+
+    internal static bool IsDebugTargetApp(string? appId, string? appName, string? primaryId, string? payloadOrXml)
+    {
+        static bool HasTarget(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            return s.Contains("messenger", StringComparison.OrdinalIgnoreCase)
+                || s.Contains("zalo", StringComparison.OrdinalIgnoreCase)
+                || s.Contains("facebook", StringComparison.OrdinalIgnoreCase)
+                || s.Contains("fb.com", StringComparison.OrdinalIgnoreCase)
+                || s.Contains("fb.me", StringComparison.OrdinalIgnoreCase)
+                || s.Contains("m.me", StringComparison.OrdinalIgnoreCase)
+                || s.Contains("meta.messenger", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return HasTarget(appId)
+            || HasTarget(appName)
+            || HasTarget(primaryId)
+            || HasTarget(payloadOrXml)
+            || ChatAppMatcher.IsBrowserHandler(primaryId, appName);
+    }
+
+    void LogChatDebugIfTarget(
+        string source,
+        string id,
+        string? primaryId,
+        string? parentId,
+        string? displayName,
+        string? type,
+        string? payloadType,
+        string? tag,
+        string? group,
+        ParsedToastPayload parsed,
+        string? rawXml,
+        string decision,
+        string reason)
+    {
+        if (!IsDebugEnabled) return;
+        if (!IsDebugTargetApp(null, displayName, primaryId, rawXml ?? parsed.SearchableText)) return;
+
+        static string Esc(string? s, int max = 200)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var oneLine = s.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+            return oneLine.Length > max ? oneLine[..max] + "…" : oneLine;
+        }
+
+        var linesFmt = parsed.Lines.Count == 0
+            ? "[]"
+            : "[" + string.Join(", ", parsed.Lines.Select((t, i) => $"[{i}]=\"{Esc(t, 160)}\"")) + "]";
+        var attrFmt = parsed.Attribution.Count == 0
+            ? "[]"
+            : "[" + string.Join(", ", parsed.Attribution.Select(t => $"\"{Esc(t, 120)}\"")) + "]";
+
+        var xmlSnippet = Esc(rawXml, 500);
+        var fallbackFlag = parsed.UsedFallbackParser ? " | FallbackXml=true" : "";
+        Log.Info(
+            $"[ChatDebug] Source={source} | Decision={decision} | Reason={reason} | Id={id} | AppId={Esc(primaryId, 120)} | Parent={Esc(parentId, 100)} | Display={Esc(displayName, 80)} | Type={Esc(type, 24)}/{Esc(payloadType, 16)} | Tag=\"{Esc(tag, 80)}\" | Group=\"{Esc(group, 80)}\" | Title=\"{Esc(parsed.Sender, 120)}\" | Lines={linesFmt} | Attribution={attrFmt} | Launch=\"{Esc(parsed.Launch, 180)}\"{fallbackFlag} | RawXml=\"{xmlSnippet}\"");
+    }
+
     internal static (string Sender, string Body, string? LogoSrc) ParseToastXml(string xml)
     {
         var p = ParseToastPayload(xml);
         return (p.Sender, p.Body, p.LogoSrc);
     }
 
+    internal static string SanitizeXmlControlChars(string xml)
+    {
+        StringBuilder? sb = null;
+        for (var i = 0; i < xml.Length; i++)
+        {
+            var c = xml[i];
+            if (char.IsHighSurrogate(c) && i + 1 < xml.Length && char.IsLowSurrogate(xml[i + 1]))
+            {
+                var low = xml[++i];
+                if (sb is not null)
+                {
+                    sb.Append(c);
+                    sb.Append(low);
+                }
+                continue;
+            }
+            var valid = c == '\t' || c == '\n' || c == '\r' || (c >= 0x20 && c <= 0xD7FF) || (c >= 0xE000 && c <= 0xFFFD);
+            if (!valid)
+            {
+                sb ??= new StringBuilder(xml, 0, i, xml.Length);
+                continue;
+            }
+            sb?.Append(c);
+        }
+        return sb is null ? xml : sb.ToString();
+    }
+
     internal static ParsedToastPayload ParseToastPayload(string xml)
     {
-        if (string.IsNullOrWhiteSpace(xml)) return new("", "", null, "");
+        if (string.IsNullOrWhiteSpace(xml)) return new("", "", null, "", [], [], "", false);
+        var cleaned = SanitizeXmlControlChars(xml.Trim('\0', '\uFEFF', ' ', '\t', '\r', '\n'));
         try
         {
-            var cleaned = xml.Trim('\0', '\uFEFF', ' ', '\t', '\r', '\n');
             var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, IgnoreComments = true };
             using var sr = new StringReader(cleaned);
             using var xr = XmlReader.Create(sr, settings);
@@ -772,6 +937,7 @@ internal sealed class WindowsChatNotificationListener : IDisposable
             var displayLines = contentTexts.Count > 0 ? contentTexts : attributionTexts;
             var sender = displayLines.Count > 0 ? displayLines[0] : "";
             var body = displayLines.Count > 1 ? string.Join("\n", displayLines.Skip(1)) : "";
+            var launch = (string?)doc.Root?.Attribute("launch") ?? "";
 
             var logo = doc.Descendants("image")
                 .FirstOrDefault(i => string.Equals((string?)i.Attribute("placement"), "appLogoOverride", StringComparison.OrdinalIgnoreCase))
@@ -784,11 +950,31 @@ internal sealed class WindowsChatNotificationListener : IDisposable
             }
 
             var (_, full) = ExtractSearchableFields(doc);
-            return new(sender, body, logo, full);
+            return new(sender, body, logo, full, displayLines, attributionTexts, launch, false);
         }
         catch
         {
-            return new("", "", null, xml);
+            // Fallback regex extractor so a quirky XML entity/attribute never silently drops a notification.
+            var contentTexts = new List<string>();
+            var attributionTexts = new List<string>();
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                cleaned, @"<text(?<attrs>[^>]*)>(?<val>.*?)</text>",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline))
+            {
+                var attrs = m.Groups["attrs"].Value;
+                var val = System.Net.WebUtility.HtmlDecode(m.Groups["val"].Value).Trim();
+                if (val.Length == 0) continue;
+                if (attrs.Contains("attribution", StringComparison.OrdinalIgnoreCase))
+                    attributionTexts.Add(val);
+                else
+                    contentTexts.Add(val);
+            }
+            var launchMatch = System.Text.RegularExpressions.Regex.Match(cleaned, @"launch=""(?<l>[^""]*)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var launch = launchMatch.Success ? System.Net.WebUtility.HtmlDecode(launchMatch.Groups["l"].Value) : "";
+            var displayLines = contentTexts.Count > 0 ? contentTexts : attributionTexts;
+            var sender = displayLines.Count > 0 ? displayLines[0] : "";
+            var body = displayLines.Count > 1 ? string.Join("\n", displayLines.Skip(1)) : "";
+            return new(sender, body, null, cleaned, displayLines, attributionTexts, launch, true);
         }
     }
 
@@ -1248,9 +1434,14 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         }
 
         var nowTick = Environment.TickCount64;
-        if (nowTick - Volatile.Read(ref _lastZaloWpnTick) < ZaloDedupeMs) return;
+        if (nowTick - Volatile.Read(ref _lastZaloWpnTick) < ZaloDedupeMs)
+        {
+            if (IsDebugEnabled)
+                Log.Info($"[ChatDebug] Source=zalo-win | Decision=REJECTED | Reason=zalo_wpn_dedupe | Hwnd=0x{hwnd:X}");
+            return;
+        }
 
-        var uiaLines = await ReadZaloPopupTextsAsync(hwnd).ConfigureAwait(false);
+        var (uiaLines, rawUiaLines) = await ReadZaloPopupTextsWithRawAsync(hwnd).ConfigureAwait(false);
         var privacy = _isPrivacyMode();
         var (senderName, body, signature) = FormatZaloPopupContent(uiaLines, info.WindowTitle, privacy);
 
@@ -1265,7 +1456,11 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         }
 
         if (signature != "\0" && !RememberContent("zalo", signature, "", ZaloDedupeMs))
+        {
+            if (IsDebugEnabled)
+                Log.Info($"[ChatDebug] Source=zalo-win | Decision=REJECTED | Reason=duplicate_content | Hwnd=0x{hwnd:X} | RawLines=[{string.Join(", ", rawUiaLines.Select((t, i) => $"[{i}]=\"{t.Replace("\n", "\\n")}\""))}]");
             return;
+        }
 
         if (_isSuppressZaloNativePopup())
             SuppressWindowTransparent(hwnd, BannerSuppressMs);
@@ -1273,6 +1468,12 @@ internal sealed class WindowsChatNotificationListener : IDisposable
             TriggerWindowsBannerSuppression();
 
         LogDiagnostic("zalo", $"hwnd:0x{hwnd:X}", "Zalo.exe", "Zalo", matchedLabel, true);
+        if (IsDebugEnabled)
+        {
+            var rawFmt = string.Join(", ", rawUiaLines.Select((t, i) => $"[{i}]=\"{t.Replace("\r", "").Replace("\n", "\\n")}\""));
+            var filtFmt = string.Join(", ", uiaLines.Select((t, i) => $"[{i}]=\"{t.Replace("\r", "").Replace("\n", "\\n")}\""));
+            Log.Info($"[ChatDebug] Source=zalo-win | Decision=ACCEPTED | Reason=matched:{matchedLabel} | Hwnd=0x{hwnd:X} | WindowTitle=\"{info.WindowTitle}\" | RawUiaLines=[{rawFmt}] | FilteredUiaLines=[{filtFmt}] | Title=\"{senderName}\" | Body=\"{body.Replace("\n", "\\n")}\"");
+        }
         _bus.Post(new ChatNotificationEvent(
             $"zalo-win:{hwnd:X}:{nowTick}",
             "zalo",
@@ -1377,38 +1578,71 @@ internal sealed class WindowsChatNotificationListener : IDisposable
         Log.Info($"[ChatListener] ZaloCandidate HWND=0x{w.Hwnd:X} Class={w.ClassName} Rect=({w.Rect.Left},{w.Rect.Top},{w.Rect.Right},{w.Rect.Bottom}) Style=0x{w.Style:X8} ExStyle=0x{w.ExStyle:X8} Accepted={(accepted ? "true" : "false")} Title=\"{safeTitle}\"");
     }
 
-    static async Task<IReadOnlyList<string>> ReadZaloPopupTextsAsync(nint hwnd)
+    static async Task<(IReadOnlyList<string> Filtered, IReadOnlyList<string> Raw)> ReadZaloPopupTextsWithRawAsync(nint hwnd)
     {
         try
         {
-            var task = Task.Run<IReadOnlyList<string>>(() =>
+            var task = Task.Run<(IReadOnlyList<string>, IReadOnlyList<string>)>(() =>
             {
                 try
                 {
                     var root = AutomationElement.FromHandle(hwnd);
-                    if (root is null) return [];
+                    if (root is null) return ([], []);
                     var cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text);
                     var nodes = root.FindAll(TreeScope.Descendants, cond);
-                    if (nodes is null || nodes.Count == 0) return [];
+                    if (nodes is null || nodes.Count == 0) return ([], []);
+                    var rawLines = new List<string>(8);
                     var lines = new List<string>(6);
                     var seen = new HashSet<string>(StringComparer.Ordinal);
-                    for (var i = 0; i < nodes.Count && lines.Count < 6; i++)
+                    for (var i = 0; i < nodes.Count && rawLines.Count < 10; i++)
                     {
                         try
                         {
-                            var txt = nodes[i].Current.Name?.Trim();
+                            var el = nodes[i];
+                            var txt = el.Current.Name?.Trim();
                             if (string.IsNullOrWhiteSpace(txt)) continue;
-                            if (seen.Add(txt)) lines.Add(txt);
+                            rawLines.Add(txt);
+                            if (IsInsideButtonElement(el, root)) continue;
+                            if (lines.Count < 6 && seen.Add(txt)) lines.Add(txt);
                         }
                         catch { }
                     }
-                    return lines;
+                    return (lines, rawLines);
                 }
-                catch { return []; }
+                catch { return ([], []); }
             });
             return await task.WaitAsync(TimeSpan.FromMilliseconds(ZaloUiaTimeoutMs)).ConfigureAwait(false);
         }
-        catch { return []; }
+        catch { return ([], []); }
+    }
+
+    static bool IsInsideButtonElement(AutomationElement el, AutomationElement root)
+    {
+        try
+        {
+            var walker = TreeWalker.ControlViewWalker;
+            var cur = walker.GetParent(el);
+            for (var depth = 0; depth < 3 && cur is not null; depth++)
+            {
+                if (Automation.Compare(cur, root)) return false;
+                if (cur.Current.ControlType == ControlType.Button) return true;
+                cur = walker.GetParent(cur);
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    static bool IsZaloArtifactGlyphLine(string s)
+    {
+        foreach (var ch in s)
+        {
+            if (char.IsWhiteSpace(ch) || char.IsControl(ch)) continue;
+            if (ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF') continue;
+            if (ch is >= '\uE000' and <= '\uF8FF') continue;
+            return false;
+        }
+        return true;
     }
 
     internal static (string Sender, string Body, string Signature) FormatZaloPopupContent(
@@ -1429,10 +1663,15 @@ internal sealed class WindowsChatNotificationListener : IDisposable
             foreach (var raw in uiaLines)
             {
                 var t = raw?.Trim() ?? "";
-                if (t.Length == 0 || IsGenericZaloLabel(t)) continue;
+                if (t.Length == 0 || IsGenericZaloLabel(t) || IsZaloArtifactGlyphLine(t)) continue;
                 if (!cleaned.Contains(t, StringComparer.Ordinal)) cleaned.Add(t);
             }
         }
+
+        // Zalo PC's Electron popup renders an icon-font close/action glyph whose UIA Text node reads as a trailing standalone "b".
+        // Strip it only when there is already a sender + at least one real message line so a genuine 1-char message is never lost.
+        while (cleaned.Count >= 3 && string.Equals(cleaned[^1], "b", StringComparison.Ordinal))
+            cleaned.RemoveAt(cleaned.Count - 1);
 
         if (cleaned.Count == 0 && !string.IsNullOrWhiteSpace(windowTitle))
         {
@@ -1597,7 +1836,7 @@ internal sealed class WindowsChatNotificationListener : IDisposable
 
     // ---------- Read-only snapshot (db + wal + shm) + winsqlite3.dll P/Invoke ----------
 
-    sealed record WpnRow(long Order, long Id, long ArrivalTime, string PrimaryId, string ParentId, string DisplayName, string IconUri, string Payload);
+    sealed record WpnRow(long Order, long Id, long ArrivalTime, string PrimaryId, string ParentId, string DisplayName, string IconUri, string Type, string PayloadType, string Tag, string Group, string Payload);
 
     bool TryReadBaseline(out long maxId, out long maxArrivalTime)
     {
@@ -1627,11 +1866,12 @@ internal sealed class WindowsChatNotificationListener : IDisposable
                 "SELECT n.[Order], n.Id, n.ArrivalTime, IFNULL(h.PrimaryId, ''), IFNULL(h.ParentId, ''), " +
                 "IFNULL((SELECT a.AssetValue FROM HandlerAssets a WHERE a.HandlerId = n.HandlerId AND a.AssetKey = 'DisplayName' LIMIT 1), ''), " +
                 "IFNULL((SELECT a.AssetValue FROM HandlerAssets a WHERE a.HandlerId = n.HandlerId AND a.AssetKey = 'IconUri' LIMIT 1), ''), " +
+                "IFNULL(n.Type, ''), IFNULL(n.PayloadType, ''), IFNULL(n.Tag, ''), IFNULL(n.[Group], ''), " +
                 "n.Payload " +
                 "FROM Notification n " +
                 "LEFT JOIN NotificationHandler h ON h.RecordId = n.HandlerId " +
-                "WHERE (n.Id > ?1 OR n.ArrivalTime > ?2) AND LOWER(n.Type) LIKE 'toast%' AND n.PayloadType = 'Xml' " +
-                "ORDER BY n.ArrivalTime ASC, n.Id ASC LIMIT 32;";
+                "WHERE (n.Id > ?1 OR n.ArrivalTime > ?2) AND LOWER(n.Type) LIKE 'toast%' AND LOWER(n.PayloadType) = 'xml' " +
+                "ORDER BY n.ArrivalTime ASC, n.Id ASC LIMIT 64;";
 
             if (WinSqlite.Prepare(db, sql, out var stmt) != 0) return (false, result);
             try
@@ -1648,7 +1888,11 @@ internal sealed class WindowsChatNotificationListener : IDisposable
                         WinSqlite.ColText(stmt, 4),
                         WinSqlite.ColText(stmt, 5),
                         WinSqlite.ColText(stmt, 6),
-                        WinSqlite.ColBlobUtf8(stmt, 7)));
+                        WinSqlite.ColText(stmt, 7),
+                        WinSqlite.ColText(stmt, 8),
+                        WinSqlite.ColText(stmt, 9),
+                        WinSqlite.ColText(stmt, 10),
+                        WinSqlite.ColBlobUtf8(stmt, 11)));
                 }
                 return (true, result);
             }

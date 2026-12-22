@@ -7,7 +7,6 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using MyIsland.Core.Consumers;
-using MyIsland.Modules.Agents;
 using MyIsland.Modules.Ai;
 
 internal static class ConsumerChecks
@@ -25,7 +24,6 @@ internal static class ConsumerChecks
     {
         ArgumentsAndLifecycle();
         QuotaFixtures();
-        TranscriptFixtures();
         await Transport();
         await CliProcesses();
     }
@@ -36,7 +34,6 @@ internal static class ConsumerChecks
         Check(r.Details && r.Provider == "claude" && r.Account == "opaque", "filters");
         foreach (var args in new[] { new[] { "--json", "--json" }, new[] { "--provider" }, new[] { "--refresh" }, new[] { "--provider", "foreign" } })
             Error(() => UsageCli.Validate(ConsumerCli.Parse("usage", args)), "invalid_arguments");
-        Error(() => AgentsCli.Validate(ConsumerCli.Parse("agents", ["--account", "opaque"])), "invalid_arguments");
         Error(() => ConsumerProtocol.Validate(new(2, "usage")), "unsupported_version");
         var registry = new ConsumerRegistry();
         registry.Define("usage", "ai", true);
@@ -97,46 +94,6 @@ internal static class ConsumerChecks
             Check(CodexProvider.ReadFile(log, now) is null, "missing timestamp not fabricated");
             var serialized = JsonSerializer.Serialize(account, ConsumerProtocol.Json);
             Check(!serialized.Contains("label\":null") && !serialized.Contains("C:\\"), "default details omitted");
-        }
-        finally { Directory.Delete(dir, true); }
-    }
-
-    static void TranscriptFixtures()
-    {
-        var dir = NewDir();
-        try
-        {
-            var file = Path.Combine(dir, "session.jsonl");
-            var subs = Path.Combine(dir, "session", "subagents");
-            Directory.CreateDirectory(subs);
-            const string ts = "2026-10-29T22:30:00Z";
-            string Message(string id, int output, string model = "claude-sonnet-4") => JsonSerializer.Serialize(new
-            {
-                type = "assistant", timestamp = ts, message = new { id, model, usage = new { input_tokens = 100, cache_creation_input_tokens = 20, cache_read_input_tokens = 40, output_tokens = output } },
-            });
-            File.WriteAllText(file, Message("reply", 10) + "\n" + Message("reply", 30) + "\n");
-            File.WriteAllText(Path.Combine(subs, "child.jsonl"), """{"type":"assistant","timestamp":"2026-10-29T22:30:00Z","message":{"id":"child","model":"unknown-model","usage":{"output_tokens":10}}}""" + "\n");
-            var reader = new UsageReader();
-            var days = reader.Read(file);
-            var day = DateOnly.FromDateTime(DateTimeOffset.Parse(ts).LocalDateTime);
-            Check(!reader.HadReadError && days[day].Tokens == 200 && days[day].Unpriced, "dedup plus subagents: 190 + 10 tokens");
-            Check(reader.Read(file)[day].Tokens == 200 && reader.BytesRead == 0, "incremental no duplicate tokens");
-            var state = new AgentsState();
-            state.Sessions.Add(new("live") { Cwd = dir, Title = "secret title", Status = AgentStatus.NeedsYou, Since = DateTime.UtcNow });
-            state.Usage["retained"] = new(dir, days) { ReadComplete = true, CheckedAt = DateTime.UtcNow };
-            var identity = new ConsumerIdentity(new byte[32]);
-            var snapshot = AgentsProjection.Capture(state, identity, false, "listening", "inactive");
-            Check(snapshot.Sessions.Single().Status == "needs_you" && snapshot.Usage.Length == 2, "retained and live records");
-            Check(snapshot.Usage.Single(u => u.Status == "ok").Total is { Tokens: 200, EstimatedUsd: null, PricingComplete: false }, "partial price not full estimate");
-            Check(snapshot.Usage.Single(u => u.Status == "pending").Total is null, "unread usage not zero");
-            var json = JsonSerializer.Serialize(snapshot, ConsumerProtocol.Json);
-            Check(!json.Contains(dir.Replace("\\", "\\\\")) && !json.Contains("secret title") && !json.Contains("\"project\""), "private fields omitted");
-            Check(AgentsProjection.Capture(state, identity, true, "listening", "inactive").Sessions.Single().Title == "secret title", "details opt in");
-            File.Delete(file);
-            reader.Read(file);
-            Check(reader.HadReadError, "missing transcript unavailable");
-            var known = AgentPrices.Cost("claude-sonnet-4", 100, 20, 0, 40, 30, false);
-            Check(Math.Abs(known!.Value - 0.000837) < 1e-10, "fixture estimate: (300+75+12+450)/1M; not validation of list prices");
         }
         finally { Directory.Delete(dir, true); }
     }
@@ -224,8 +181,6 @@ internal static class ConsumerChecks
         }
         var help = await Run(["usage", "--help"]);
         Check(help is { Code: 0, Error.Length: 0 } && help.Out.Contains("--account"), "help without service");
-        var bad = await Run(["agents", "--provider", "claude", "--json"]);
-        Check(bad.Code == 4 && bad.Out.Length == 0 && Element(bad.Error).GetProperty("error").GetProperty("code").GetString() == "invalid_arguments", "CLI argument stderr");
         var absent = await Run(["usage", "--json"]);
         Check(absent.Code == 3 && absent.Out.Length == 0 && Element(absent.Error).GetProperty("error").GetProperty("code").GetString() == "not_running", "no app and no GUI startup");
         // Hold the client inside a fixture server and inspect its actual loaded native/managed images.

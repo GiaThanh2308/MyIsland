@@ -111,6 +111,7 @@ public sealed class NotificationSettings
     public bool ShowAllWindowsNotifications { get; set; }
     public bool SuppressWindowsChatBanner { get; set; } = true;
     public bool SuppressZaloNativePopup { get; set; } = true;
+    public bool ChatDebugLogging { get; set; } = true;
     public int ChatPopupSeconds { get; set; } = 5;
     public List<ChatAppRule> ChatApps { get; set; } = new();
 
@@ -119,7 +120,7 @@ public sealed class NotificationSettings
         IReadOnlyList<ChatAppRule> defaults =
         [
             new() { Id = "zalo", DisplayName = "Zalo", Enabled = true, IsDefault = true, AccentHex = "#0068FF", MatchTerms = ["zalo", "chat.zalo.me", "zalo.me"] },
-            new() { Id = "messenger", DisplayName = "Messenger", Enabled = true, IsDefault = true, AccentHex = "#0084FF", MatchTerms = ["messenger", "facebook.messenger", "meta.messenger", "messenger.com", "facebook.com", "fb.com", "facebook.com/messages"] },
+            new() { Id = "messenger", DisplayName = "Messenger", Enabled = true, IsDefault = true, AccentHex = "#0084FF", MatchTerms = ["messenger", "facebook.messenger", "meta.messenger", "facebook.317180b0bb486", "facebook.facebook", "messenger.com", "facebook.com", "fb.com", "fb.me", "m.me", "facebook.com/messages"] },
             new() { Id = "telegram", DisplayName = "Telegram", Enabled = true, IsDefault = true, AccentHex = "#26A5E4", MatchTerms = ["telegram", "unigram", "ayugram", "web.telegram.org", "t.me"] },
             new() { Id = "discord", DisplayName = "Discord", Enabled = true, IsDefault = true, AccentHex = "#5865F2", MatchTerms = ["discord", "discord.com", "discordapp.com"] },
             new() { Id = "teams", DisplayName = "Microsoft Teams", Enabled = true, IsDefault = true, AccentHex = "#6264A7", MatchTerms = ["microsoft teams", "ms-teams", "msteams", "microsoft.teams", "teams", "teams.microsoft.com", "teams.live.com"] },

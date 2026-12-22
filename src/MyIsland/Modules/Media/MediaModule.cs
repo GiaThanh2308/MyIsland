@@ -8,7 +8,7 @@ namespace MyIsland.Modules.Media;
 /// Now playing from Windows media sessions. The provider (thread pool, event driven) posts typed events; this class applies them
 /// to <see cref="MediaState"/> on the UI thread, interpolates progress locally at 1 Hz while visible, and synchronizes LRC lyrics.
 /// </summary>
-public sealed class MediaModule : INotchModule, ICadenceAware
+public sealed class MediaModule : INotchModule, ICadenceAware, IDisposable
 {
     const string SettingsFile = "media";
 
@@ -16,12 +16,14 @@ public sealed class MediaModule : INotchModule, ICadenceAware
     MediaSettings _cfg = null!;
     readonly MediaState _m;
     MediaProvider _provider = null!;
+    MediaVolumeCom? _appVolume;
     LyricsProvider _lyrics = null!;
     DispatcherTimer _ticker = null!;
     DispatcherTimer _lyricTimer = null!;
     CancellationTokenSource? _lyricsCts;
     LyricsDocument? _doc;
     string _activeTrackKey = "";
+    string _selectedAumid = "";
     bool _hasRealTitle, _fast, _canSeekCap;
     double _rate = 1;
 
@@ -72,8 +74,12 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         ctx.Shell.TabChanged += _ => { UpdateTicker(); SyncLyrics(); };
 
         if (ctx.Settings.ReadOnly) { SeedDemo(); return; } // snapshot run: demo track & demo lyrics, never touch OS media sessions or network
+        _appVolume = new MediaVolumeCom();
+        _appVolume.Changed += (avail, level, muted) => ctx.Bus.Run(() => ApplyAppVolume(avail, level, muted));
         _provider.Start();
     }
+
+    public void Dispose() => _appVolume?.Dispose();
 
     void OnSettingsPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -119,6 +125,9 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.Sessions.Add(new("chrome", "Chrome", "Chrome"));
         _m.SelectedSessionId = "spotify";
         _m.HasSession = true;
+        _m.HasAppVolume = true;
+        _m.AppVolumeLevel = 72;
+        _m.IsAppMuted = false;
 
         var demoDoc = LrcParser.Parse(
             "[00:58.00]Waiting in a car\n" +
@@ -136,7 +145,11 @@ public sealed class MediaModule : INotchModule, ICadenceAware
     {
         _fast = cadence == Cadence.Fast;
         _provider.SetFast(_fast);
-        if (_fast) RefreshProgress(); // interpolates from the last known timeline, so the first frame is already right
+        if (_fast)
+        {
+            RefreshProgress(); // interpolates from the last known timeline, so the first frame is already right
+            if (_m.HasSession && !_ctx.Settings.ReadOnly) _appVolume?.Refresh();
+        }
         UpdateTicker();
         SyncLyrics();
     }
@@ -157,7 +170,57 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _provider.Seek(position);
     }
 
+    public void SetAppVolume(double level)
+    {
+        if (!_m.HasAppVolume) return;
+        level = Math.Clamp(Math.Round(level), 0, 100);
+        if (Math.Abs(level - _m.AppVolumeLevel) < 0.5)
+        {
+            if (_m.IsAppMuted && level > 0)
+            {
+                _m.IsAppMuted = false;
+                _appVolume?.SetMute(false);
+            }
+            return;
+        }
+        _m.AppVolumeLevel = level;
+        _appVolume?.SetLevel((float)(level / 100.0));
+        if (_m.IsAppMuted && level > 0)
+        {
+            _m.IsAppMuted = false;
+            _appVolume?.SetMute(false);
+        }
+    }
+
+    public void StepAppVolume(double delta)
+    {
+        if (!_m.HasAppVolume) return;
+        SetAppVolume(_m.AppVolumeLevel + delta);
+    }
+
+    public void ToggleAppMute()
+    {
+        if (!_m.HasAppVolume) return;
+        _m.IsAppMuted = !_m.IsAppMuted;
+        _appVolume?.SetMute(_m.IsAppMuted);
+    }
+
     // ---------- apply events (UI thread) ----------
+
+    void ApplyAppVolume(bool available, float level, bool muted)
+    {
+        _m.HasAppVolume = available;
+        if (available)
+        {
+            _m.AppVolumeLevel = Math.Clamp(Math.Round(level * 100), 0, 100);
+            _m.IsAppMuted = muted;
+        }
+        else
+        {
+            _m.AppVolumeLevel = 0;
+            _m.IsAppMuted = false;
+        }
+    }
 
     void Apply(MediaSessions e)
     {
@@ -165,8 +228,10 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.IsReady = true;
         SyncSessions(e.List);
         _m.SelectedSessionId = e.SelectedId;
+        _selectedAumid = e.SelectedAumid ?? "";
         if (e.SelectedId is null) Clear();
         _m.HasSession = e.SelectedId is not null;
+        if (_m.HasSession) _appVolume?.SetTarget(_selectedAumid, _m.AppName);
     }
 
     void Apply(MediaProps e)
@@ -178,6 +243,7 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.Artwork = e.Artwork;
         UpdateAlbumAccent(e.Artwork as System.Windows.Media.Imaging.BitmapSource);
         _hasRealTitle = e.HasRealTitle;
+        if (_m.HasSession) _appVolume?.SetTarget(_selectedAumid, _m.AppName);
         RequestLyrics();
     }
 
@@ -251,6 +317,11 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         _m.HasTimeline = _m.CanSeek = false;
         _canSeekCap = false;
         _m.SelectedSessionId = null;
+        _selectedAumid = "";
+        _m.HasAppVolume = false;
+        _m.AppVolumeLevel = 0;
+        _m.IsAppMuted = false;
+        _appVolume?.SetTarget(null, null);
         ResetLyrics();
         RefreshProgress();
     }

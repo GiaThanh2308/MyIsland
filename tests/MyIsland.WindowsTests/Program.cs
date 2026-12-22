@@ -13,16 +13,11 @@ using MyIsland.Shell.Settings;
 var tests = new List<(string Name, Action Run)>
 {
     ("Consumer CLI contracts, synthetic quota/transcripts, bounded pipes and WPF-free clients", ConsumerChecks.Run),
-    ("Agent hooks: Claude Code exec form, Codex Write-Output, Antigravity hooks.json, .bak backups, and waiting or receiving text", AgentChecks.Run),
-    ("Agent 2-way pipe round-trip, 700ms safety lock, AgentPriority over ChatPopup, and Antigravity hybrid fallback", AgentTwoWayChecks.Run),
     ("AntigravityQuotaProvider: process/daemon parsing, GetUserStatus proto3 fallback, and local cache roundtrip", AntigravityQuotaChecks.Run),
     ("Drop screen targets: File tray tiles, and the reasons a tile is off", DropChecks.Run),
     ("Small and Medium bodies fit live, empty, loading and error states", CardRenderingChecks.Run),
     ("Lyrics parsing, cache lookup, eligibility rules and chat notification matching", LyricsAndChatChecks.Run),
-    ("Phase 3: DPAPI clipboard, Quick Paste hold/security, Notes reminders/images, Bookmarks CRUD", Phase3Checks.Run),
-    ("Phase 4: Capture geometry/DPI, Mosaic/Undo, Recording state machine, Library, and Live Activity priority", CaptureChecks.Run),
     ("Phase 5: PhoneShare settings, LAN adapters, Job Object cleanup, TransferGlance priority and Dark/Light views", PhoneShareChecks.Run),
-    ("Phase 6: 14 offline Office tools, async batch/cancel, atomic unique outputs, Dynamic Island Live Activity & OfficeGlance", OfficeChecks.Run),
     ("Phase 7: 6 Visual Presets, HEX/Album accent, pre-baked Glass blur, 6 Music Visualizer styles & PhoneShare mobile UI", () =>
     {
         Require(MyIsland.Theme.ThemeManager.TryParseHex("#10B981", out var hexCol) && hexCol.R == 0x10 && hexCol.G == 0xB9 && hexCol.B == 0x81);
@@ -120,7 +115,7 @@ var tests = new List<(string Name, Action Run)>
         Require(mainHtml.Contains("#10B981") && mainHtml.Contains("100dvh") && mainHtml.Contains("tabular-nums"));
         Require(!mainHtml.Contains("https://") && !mainHtml.Contains("http://"));
     }),
-    ("Dot 3B: 14 Office vector icons, MediaTab Lyrics layouts, Home 1-screen default & PillAndPanel card opacity >= 86%", () =>
+    ("Dot 3B: MediaTab Lyrics layouts, Home 1-screen default & PillAndPanel card opacity >= 86%", () =>
     {
         WpfTestApp.Run(app =>
         {
@@ -143,16 +138,6 @@ var tests = new List<(string Name, Action Run)>
                     MyIsland.Theme.ThemeManager.Apply(gs);
                     var cardBrush = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["CardBrush"];
                     Require(cardBrush.Color.A >= 220); // >= 86%
-
-                    // All 14 custom WPF vector icons render at exact requested dimensions
-                    foreach (var toolId in Enum.GetValues<MyIsland.Modules.Office.OfficeToolId>())
-                    {
-                        var icon = MyIsland.Modules.Office.OfficeIcons.Create(toolId, 36);
-                        icon.Measure(new Size(36, 36));
-                        icon.Arrange(new Rect(0, 0, 36, 36));
-                        icon.UpdateLayout();
-                        Require(Math.Abs(icon.ActualWidth - 36) < 0.1 && Math.Abs(icon.ActualHeight - 36) < 0.1);
-                    }
                 }
 
                 // MediaTab toggles cleanly between DefaultLayout and LyricsLayout
@@ -231,7 +216,7 @@ var tests = new List<(string Name, Action Run)>
         var p = new WindowsPresentationSettings();
         p.SetTab("media", false);
         p.SetTab("home", false);
-        p.SetSegments(["agents.pill", "future.pill"], false);
+        p.SetSegments(["media.pill", "future.pill"], false);
         var loaded = JsonSerializer.Deserialize<WindowsPresentationSettings>(JsonSerializer.Serialize(p, SettingsStore.Json), SettingsStore.Json)!;
         Require(!loaded.TabVisible("media") && loaded.TabVisible("home") && loaded.TabVisible("future"));
         Require(!loaded.SegmentVisible("future.pill"));
@@ -254,20 +239,21 @@ var tests = new List<(string Name, Action Run)>
         layout.SetVisible("b", true);
         Require(layout.Visible.Select(c => c.Id).SequenceEqual(["disabled", "a", "b"]));
     }),
-    ("welcome Search switch writes the existing restart contract", () =>
+    ("welcome feature switch writes the existing restart contract", () =>
     {
         var gs = new GeneralSettings();
         var c = new TourChoices(TourMode.FirstRun, gs, ModuleList.All.Select(m => m.Id));
-        c.SetOn("search", false);
+        c.SetOn("weather", false);
         c.Apply(gs, TourEnd.Skipped);
-        Require(gs.DisabledModules.Contains("search"));
-        Require(ModuleList.All.Single(m => m.Id == "search").Create is not null);
-        Require(ModuleList.TourGroups.Count(g => g.Ids.Contains("search")) == 1);
+        Require(gs.DisabledModules.Contains("weather"));
+        Require(ModuleList.All.Single(m => m.Id == "weather").Create is not null);
+        Require(ModuleList.TourGroups.Count(g => g.Ids.Contains("weather")) == 1);
     }),
     ("IslandStyle default, setup code round-trip, and Dynamic Island 3-state transitions", IslandStyleAndDynamicIslandChecks),
     ("Dot 3A: Loc EN/VI catalog, zero em-dash, and live culture switch", LocChecks),
     ("Dot 3A: UiScale frame bounds & screen clamp across 0.85, 1.00, 1.20", UiScaleChecks),
-    ("Dot 3A: Default tab order places Agents right after Home, swapped with Search", TabOrderChecks),
+    ("Per-state pill widths: defaults, setup code round-trip, clamping, live resize & Settings controls", PerStatePillWidthChecks),
+    ("Default tab order places Home first and includes Media", TabOrderChecks),
 };
 var failures = 0;
 foreach (var (name, run) in tests)
@@ -489,6 +475,173 @@ static void UiScaleChecks()
     });
 }
 
+static void PerStatePillWidthChecks()
+{
+    var gs = new GeneralSettings();
+    Require(gs.CompactPillWidth == 0 && gs.ExpandedPillWidth == 0 && gs.MorphAlertWidth == 0 && gs.PeekPillWidth == 0);
+    Require(!gs.PanelMatchExpanded);
+
+    Require(NotchWindow.ClampPillWidth(0, NotchWindow.CompactWidthMin, NotchWindow.CompactWidthMax) == 0);
+    Require(NotchWindow.ClampPillWidth(-50, NotchWindow.CompactWidthMin, NotchWindow.CompactWidthMax) == 0);
+    Require(NotchWindow.ClampPillWidth(90, NotchWindow.CompactWidthMin, NotchWindow.CompactWidthMax) == NotchWindow.CompactWidthMin);
+    Require(NotchWindow.ClampPillWidth(234, NotchWindow.CompactWidthMin, NotchWindow.CompactWidthMax) == 230);
+    Require(NotchWindow.ClampPillWidth(236, NotchWindow.CompactWidthMin, NotchWindow.CompactWidthMax) == 240);
+    Require(NotchWindow.ClampPillWidth(900, NotchWindow.CompactWidthMin, NotchWindow.CompactWidthMax) == NotchWindow.CompactWidthMax);
+
+    var generalSec = new[] { SetupCode.ShellSections.Single(s => s.Id == "general") };
+    Require(generalSec[0].Shared.Fields.Contains("CompactPillWidth:0..520"));
+    Require(generalSec[0].Shared.Fields.Contains("ExpandedPillWidth:0..880"));
+    Require(generalSec[0].Shared.Fields.Contains("MorphAlertWidth:0..600"));
+    Require(generalSec[0].Shared.Fields.Contains("PeekPillWidth:0..880"));
+    Require(generalSec[0].Shared.Fields.Contains("PanelMatchExpanded"));
+
+    var store = new SettingsStore { ReadOnly = true };
+    var saved = store.Get<GeneralSettings>("general");
+    saved.CompactPillWidth = 180;
+    saved.ExpandedPillWidth = 620;
+    saved.MorphAlertWidth = 440;
+    saved.PeekPillWidth = 360;
+    saved.PanelMatchExpanded = true;
+    var plan = SetupCode.Read(SetupCode.Export(store, generalSec), new SettingsStore { ReadOnly = true }, generalSec, out _);
+    Require(plan is not null);
+    var json = JsonDocument.Parse(plan!.Files["general"]).RootElement;
+    Require(json.GetProperty("CompactPillWidth").GetInt32() == 180);
+    Require(json.GetProperty("ExpandedPillWidth").GetInt32() == 620);
+    Require(json.GetProperty("MorphAlertWidth").GetInt32() == 440);
+    Require(json.GetProperty("PeekPillWidth").GetInt32() == 360);
+    Require(json.GetProperty("PanelMatchExpanded").GetBoolean());
+
+    WpfTestApp.Run(app =>
+    {
+        var w = new NotchWindow();
+        try
+        {
+            var mediaState = new MediaState(new MediaModule())
+            {
+                HasSession = true,
+                IsPlaying = true,
+                Title = "Mot ten bai hat rat dai de kiem tra cat gon va keo dai tren thanh pill",
+                Artist = "Nghe si thu nghiem",
+            };
+            var compactMedia = MediaSegments.Compact(mediaState, new GeneralSettings());
+            var expandedMedia = MediaSegments.Pill(mediaState);
+            var compactClock = StatsSegments.CompactClock(new StatsState { Clock = "12:34" });
+            w.CompactLeftHost.Children.Add(compactMedia);
+            w.CompactFallbackLeft.Visibility = Visibility.Collapsed;
+            w.CompactRightHost.Children.Add(compactClock);
+            w.PillStrip.Children.Add(expandedMedia);
+
+            w.InitPill(IslandStyle.DynamicIsland);
+            w.RootElement.UpdateLayout();
+            var autoCompactW = w.Surface.Width;
+            Require(autoCompactW is >= NotchWindow.CompactMinW and <= NotchWindow.CompactMaxW);
+
+            // Compact shorter & longer + restore to Auto
+            w.SetPillWidths(160, 0, 0, 0);
+            Require(Math.Abs(w.Surface.Width - 160) < 0.5);
+            w.SetPillWidths(420, 0, 0, 0);
+            Require(Math.Abs(w.Surface.Width - 420) < 0.5);
+            w.SetPillWidths(0, 0, 0, 0);
+            Require(Math.Abs(w.Surface.Width - autoCompactW) < 0.5);
+
+            // HoverExpanded / Notch shorter & longer + restore to Auto
+            w.SetHoverExpanded(true, animate: false);
+            var autoExpandedW = w.Surface.Width;
+            w.SetPillWidths(0, 300, 0, 0);
+            Require(Math.Abs(w.Surface.Width - 300) < 0.5);
+            w.SetPillWidths(0, 640, 0, 0);
+            Require(Math.Abs(w.Surface.Width - 640) < 0.5);
+            w.SetPillWidths(0, 0, 0, 0);
+            Require(Math.Abs(w.Surface.Width - autoExpandedW) < 0.5);
+            w.SetHoverExpanded(false, animate: false);
+
+            // Morph alert fixed narrow vs wide (wrapping increases height on narrow)
+            var morphContent = new System.Windows.Controls.TextBlock
+            {
+                Text = "Thong bao thu nghiem co noi dung du dai de xuong dong khi dat be rong hep va trai rong hon khi keo dai thanh morph alert.",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(12),
+            };
+            w.SetPillWidths(0, 0, 220, 0);
+            var (narrowW, narrowH) = w.MeasureMorphAlert(morphContent);
+            Require(Math.Abs(narrowW - 220) < 0.5);
+            w.SetPillWidths(0, 0, 500, 0);
+            var (wideW, wideH) = w.MeasureMorphAlert(morphContent);
+            Require(Math.Abs(wideW - 500) < 0.5);
+            Require(narrowH > wideH);
+
+            // Peek custom width
+            w.ShowPeek("\uE756", "Thong bao nhanh", "AccentBrush");
+            w.SetPillWidths(0, 0, 0, 240);
+            Require(Math.Abs(w.Surface.Width - 240) < 0.5);
+            w.SetPillWidths(0, 0, 0, 520);
+            Require(Math.Abs(w.Surface.Width - 520) < 0.5);
+            w.ShowPeek("\uE756", null, "AccentBrush");
+
+            // Drop-down panel matches Expanded width (custom & auto) and scales proportionally
+            w.SetPillWidths(0, 560, 0, 0);
+            w.SetPanelMatchExpanded(true);
+            w.SetOpen(true, animate: false);
+            Require(w.PanelMatchExpanded);
+            Require(Math.Abs(w.Surface.Width - 560) < 0.5);
+            Require(Math.Abs(w.EffectivePanelWidth - 560) < 0.5);
+            Require(Math.Abs(w.EffectivePanelHeight - Math.Round(NotchWindow.PanelH * (560.0 / NotchWindow.PanelW))) < 0.5);
+            Require(w.Surface.Height < NotchWindow.PanelH);
+            Require(w.PanelLayer.LayoutTransform is System.Windows.Media.ScaleTransform ps && ps.ScaleX < 0.7 && Math.Abs(ps.ScaleX - ps.ScaleY) < 0.001);
+
+            // Live resize when ExpandedPillWidth changes while open
+            w.SetPillWidths(0, 620, 0, 0);
+            Require(Math.Abs(w.Surface.Width - 620) < 0.5);
+            Require(Math.Abs(w.EffectivePanelWidth - 620) < 0.5);
+
+            // Floor clamp when ExpandedPillWidth is very narrow
+            w.SetPillWidths(0, 280, 0, 0);
+            Require(Math.Abs(w.Surface.Width - NotchWindow.DropPanelMinW) < 0.5);
+
+            // Turning off restores full 864x430 Panel immediately
+            w.SetPanelMatchExpanded(false);
+            Require(Math.Abs(w.Surface.Width - NotchWindow.PanelW) < 0.5);
+            Require(Math.Abs(w.Surface.Height - NotchWindow.PanelH) < 0.5);
+            Require(w.PanelLayer.LayoutTransform is System.Windows.Media.ScaleTransform ps2 && Math.Abs(ps2.ScaleX - 1.0) < 0.001);
+            w.SetOpen(false, animate: false);
+            w.SetPillWidths(0, 0, 0, 0);
+
+            // Settings UI controls exist, mutate GeneralSettings, and Auto resets to 0
+            var uiGs = new GeneralSettings();
+            var page = AppearanceSection.Create(uiGs, new CardLayout(new Registry<CardDescriptor>(), uiGs));
+            static T? FindLogicalById<T>(DependencyObject root, string id) where T : DependencyObject
+            {
+                if (root is T match && System.Windows.Automation.AutomationProperties.GetAutomationId(root) == id) return match;
+                foreach (var child in LogicalTreeHelper.GetChildren(root))
+                {
+                    if (child is DependencyObject dep && FindLogicalById<T>(dep, id) is { } found) return found;
+                }
+                return null;
+            }
+            var compactSlider = FindLogicalById<System.Windows.Controls.Slider>(page, "compact-pill-width-slider");
+            var compactAuto = FindLogicalById<System.Windows.Controls.Button>(page, "compact-pill-width-auto");
+            Require(compactSlider is not null && compactAuto is not null && !compactAuto!.IsEnabled);
+            compactSlider!.Value = 380;
+            Require(uiGs.CompactPillWidth == 380 && compactAuto!.IsEnabled);
+            compactAuto!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Require(uiGs.CompactPillWidth == 0 && !compactAuto.IsEnabled);
+            Require(FindLogicalById<System.Windows.Controls.Slider>(page, "expanded-pill-width-slider") is not null);
+            Require(FindLogicalById<System.Windows.Controls.Slider>(page, "morph-alert-width-slider") is not null);
+            Require(FindLogicalById<System.Windows.Controls.Slider>(page, "peek-pill-width-slider") is not null);
+            var dropToggle = FindLogicalById<System.Windows.Controls.Primitives.ToggleButton>(page, "panel-match-expanded-toggle");
+            Require(dropToggle is not null && dropToggle!.IsChecked == false);
+            dropToggle!.IsChecked = true;
+            Require(uiGs.PanelMatchExpanded);
+            dropToggle.IsChecked = false;
+            Require(!uiGs.PanelMatchExpanded);
+        }
+        finally
+        {
+            w.Close();
+        }
+    });
+}
+
 static void TabOrderChecks()
 {
     WpfTestApp.Run(app =>
@@ -530,25 +683,15 @@ static void TabOrderChecks()
                 Diagnostic = true,
             };
 
-            new MyIsland.Modules.Agents.AgentsModule().Initialize(ctx);
             new MediaModule().Initialize(ctx);
-            new MyIsland.Modules.Search.SearchModule().Initialize(ctx);
+            new MyIsland.Modules.Ai.AiModule().Initialize(ctx);
 
             var ids = tabs.Items.Select(t => t.Id).ToList();
             var homeIdx = ids.IndexOf("home");
-            var agentsIdx = ids.IndexOf("agents");
             var mediaIdx = ids.IndexOf("media");
-            var searchIdx = ids.IndexOf("search");
             Require(homeIdx == 0);
-            Require(agentsIdx == 1);
-            Require(mediaIdx > agentsIdx);
-            Require(searchIdx > mediaIdx);
-
-            var agentsTab = tabs.Find("agents");
-            var searchTab = tabs.Find("search");
-            Require(agentsTab is not null && searchTab is not null);
-            Require(agentsTab!.Order < searchTab!.Order);
-            Require(agentsTab.Order == 5 && searchTab.Order == 35);
+            Require(mediaIdx > homeIdx);
+            Require(ModuleList.All.Count == 8);
         }
         finally
         {

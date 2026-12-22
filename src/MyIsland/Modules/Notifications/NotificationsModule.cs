@@ -91,7 +91,8 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
             () => _cfg.ChatPrivacyMode,
             _ctx.Dispatcher,
             () => _cfg.SuppressWindowsChatBanner,
-            () => _cfg.SuppressZaloNativePopup);
+            () => _cfg.SuppressZaloNativePopup,
+            isDebugLogging: () => _cfg.ChatDebugLogging);
         _chatListener.Start();
         Task.Run(() =>
         {
@@ -124,10 +125,20 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
 
     internal void OnChatNotification(ChatNotificationEvent ev)
     {
-        if (!_cfg.ChatPopupEnabled) return;
+        if (!_cfg.ChatPopupEnabled)
+        {
+            if (_cfg.ChatDebugLogging && WindowsChatNotificationListener.IsDebugTargetApp(ev.AppId, ev.AppName, ev.RawAppId, null))
+                Log.Info($"[ChatDebug] Stage=ui | Decision=REJECTED | Reason=chat_popup_disabled | AppId={ev.AppId} | RawAppId={ev.RawAppId} | Id={ev.DedupeId}");
+            return;
+        }
 
         var rule = _cfg.ChatApps.FirstOrDefault(r => string.Equals(r.Id, ev.AppId, StringComparison.OrdinalIgnoreCase));
-        if (!_cfg.ShowAllWindowsNotifications && rule is not { Enabled: true }) return;
+        if (!_cfg.ShowAllWindowsNotifications && rule is not { Enabled: true })
+        {
+            if (_cfg.ChatDebugLogging && WindowsChatNotificationListener.IsDebugTargetApp(ev.AppId, ev.AppName, ev.RawAppId, null))
+                Log.Info($"[ChatDebug] Stage=ui | Decision=REJECTED | Reason=rule_disabled_or_missing | AppId={ev.AppId} | RawAppId={ev.RawAppId} | Id={ev.DedupeId}");
+            return;
+        }
 
         var sender = Clean(ev.Sender, MaxTitle);
         if (sender.Length == 0) sender = ev.AppName;
@@ -747,7 +758,7 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
         var samples = new (string AppId, string App, string Hex, string Title, string Body, bool WithAvatar)[]
         {
             ("messenger", "Messenger", "#0084FF", "Messenger", "cr7 đến thần đằng Cầu Lông: Bn tôi đâu r", false),
-            ("zalo", "Zalo", "#0068FF", "Minh Anh", "xong rồi\nb", false),
+            ("zalo", "Zalo", "#0068FF", "Minh Anh", "Chiều nay 5h họp nhé", false),
             ("discord", "Discord", "#5865F2", "Hoàng Nam", "Đã đẩy bản cập nhật nhánh main, mọi người pull về test nhé.", true),
         };
         var idx = _chatTestSeq++ % samples.Length;
@@ -807,7 +818,7 @@ public sealed partial class NotificationsModule : INotchModule, ICadenceAware, I
             Id = "demo-zalo",
             App = "Zalo",
             Title = "Minh Anh",
-            Body = "xong rồi\nb",
+            Body = "Chiều nay 5h họp nhé",
             Glyph = NotifyIcons.Glyphs["chat"],
             Created = DateTime.Today.AddHours(17).AddMinutes(18),
             Read = false,

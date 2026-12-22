@@ -50,7 +50,7 @@ public static partial class NotificationFormatter
         var app = appName?.Trim() ?? "";
         var t = title?.Trim() ?? "";
 
-        if (ContainsAny(id, "messenger", "facebook.messenger", "meta.messenger", "messenger.com", "facebook.com/messages", "fb.com")
+        if (ContainsAny(id, "messenger", "facebook.messenger", "meta.messenger", "facebook.317180b0bb486", "facebook.facebook", "messenger.com", "facebook.com/messages", "facebook.com", "fb.com", "fb.me", "m.me")
             || ContainsAny(app, "messenger", "messenger.com", "facebook.com/messages")
             || IsGenericChatTitle(t, "messenger", "facebook messenger", "meta messenger"))
             return NotificationBrand.Messenger;
@@ -136,9 +136,8 @@ public static partial class NotificationFormatter
         // Never repeat the app name as both primary title and "App · HH:mm" meta.
         if (IsChatBrand(brand) && IsGenericTitleForBrand(brand, displayApp, cleanTitle))
         {
-            var joinedCandidate = string.Join(" · ", lines);
-            if (joinedCandidate.Equals("Có tin nhắn mới", StringComparison.OrdinalIgnoreCase)
-                || joinedCandidate.Equals("Tin nhắn mới", StringComparison.OrdinalIgnoreCase))
+            var joinedCandidate = JoinMeaningfulLines(cleanTitle, lines);
+            if (IsGenericNewMessageLabel(joinedCandidate))
             {
                 cleanTitle = joinedCandidate;
                 lines.Clear();
@@ -153,7 +152,7 @@ public static partial class NotificationFormatter
             cleanTitle = displayApp;
         }
 
-        var displayBody = lines.Count == 0 ? "" : string.Join(" · ", lines);
+        var displayBody = JoinMeaningfulLines(cleanTitle, lines);
         return new FormattedNotification(brand, displayApp, cleanTitle, displayBody, displayBody.Length > 0);
     }
 
@@ -221,11 +220,11 @@ public static partial class NotificationFormatter
         if (title.Equals(displayApp, StringComparison.OrdinalIgnoreCase)) return true;
         return brand switch
         {
-            NotificationBrand.Messenger => IsGenericChatTitle(title, "messenger", "facebook messenger", "meta messenger", "google chrome", "microsoft edge", "chrome"),
-            NotificationBrand.Zalo => IsGenericChatTitle(title, "zalo", "zalo pc", "google chrome", "microsoft edge", "chrome"),
-            NotificationBrand.Discord => IsGenericChatTitle(title, "discord", "google chrome", "microsoft edge", "chrome"),
-            NotificationBrand.Telegram => IsGenericChatTitle(title, "telegram", "telegram desktop", "google chrome", "microsoft edge", "chrome"),
-            NotificationBrand.WhatsApp => IsGenericChatTitle(title, "whatsapp", "google chrome", "microsoft edge", "chrome"),
+            NotificationBrand.Messenger => IsGenericChatTitle(title, "messenger", "facebook messenger", "meta messenger", "messenger web", "facebook", "meta", "google chrome", "microsoft edge", "chrome", "cốc cốc", "coccoc", "firefox", "opera", "brave", "vivaldi"),
+            NotificationBrand.Zalo => IsGenericChatTitle(title, "zalo", "zalo pc", "google chrome", "microsoft edge", "chrome", "cốc cốc", "coccoc", "firefox", "opera", "brave", "vivaldi"),
+            NotificationBrand.Discord => IsGenericChatTitle(title, "discord", "google chrome", "microsoft edge", "chrome", "cốc cốc", "coccoc", "firefox", "opera", "brave", "vivaldi"),
+            NotificationBrand.Telegram => IsGenericChatTitle(title, "telegram", "telegram desktop", "google chrome", "microsoft edge", "chrome", "cốc cốc", "coccoc", "firefox", "opera", "brave", "vivaldi"),
+            NotificationBrand.WhatsApp => IsGenericChatTitle(title, "whatsapp", "google chrome", "microsoft edge", "chrome", "cốc cốc", "coccoc", "firefox", "opera", "brave", "vivaldi"),
             _ => false,
         };
     }
@@ -284,6 +283,40 @@ public static partial class NotificationFormatter
                 return true;
         }
         return false;
+    }
+
+    static bool IsGenericNewMessageLabel(string text) =>
+        text.Equals("Có tin nhắn mới", StringComparison.OrdinalIgnoreCase)
+        || text.Equals("Bạn có tin nhắn mới", StringComparison.OrdinalIgnoreCase)
+        || text.Equals("Tin nhắn mới", StringComparison.OrdinalIgnoreCase)
+        || text.Equals("You have a new message", StringComparison.OrdinalIgnoreCase)
+        || text.Equals("New message", StringComparison.OrdinalIgnoreCase);
+
+    static bool IsInvisibleOrGlyphOnly(string value)
+    {
+        foreach (var ch in value)
+        {
+            if (char.IsWhiteSpace(ch) || char.IsControl(ch)) continue;
+            if (ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF') continue;
+            if (ch is >= '\uE000' and <= '\uF8FF') continue; // Private Use Area icon-font glyphs
+            return false;
+        }
+        return true;
+    }
+
+    static string JoinMeaningfulLines(string title, List<string> lines)
+    {
+        if (lines.Count == 0) return "";
+        var meaningful = new List<string>(lines.Count);
+        foreach (var raw in lines)
+        {
+            if (raw.Length == 0 || IsInvisibleOrGlyphOnly(raw)) continue;
+            // Skip meta/extra lines that duplicate the title or previous segment verbatim.
+            if (meaningful.Count > 0 && raw.Equals(meaningful[^1], StringComparison.OrdinalIgnoreCase)) continue;
+            if (meaningful.Count > 0 && title.Length > 0 && raw.Equals(title, StringComparison.OrdinalIgnoreCase)) continue;
+            meaningful.Add(raw);
+        }
+        return meaningful.Count == 0 ? "" : string.Join(" · ", meaningful);
     }
 
     static string CleanLine(string? value)
