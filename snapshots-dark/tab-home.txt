@@ -1,0 +1,59 @@
+"A"
+"Alex"
+"Wed, Dec 23"
+[Tab] "Home" #tab-home selected
+[Tab] "Media" #tab-media
+[Tab] "AI" #tab-ai
+[Tab] "Files" #tab-files
+[Tab] "Transfer" #tab-transfer
+[Tab] "Notifications" #tab-notifications
+"Home"
+[Toggle] "Mute notifications" #panel-notifications-mute
+[Toggle] "Edit layout" #panel-edit
+[Toggle] "Keep panel open" #panel-pin
+[Button] "Settings" #open-settings
+"System"
+"78%"
+"CPU"
+[Progress] 78 of 100
+"8.6/15.7 GB"
+"RAM"
+[Progress] 54 of 100
+"0%"
+"GPU"
+"↓ "
+"1 KB/s"
+"  ↑ "
+"1 KB/s"
+"NET"
+[Button] "Open on yr.no"
+"Weather"
+"13°"
+"Partly cloudy"
+"Oslo · Feels 11° · 4 m/s"
+"Today"
+"Wed"
+"Thu"
+"Fri"
+[Toggle] "App volume"
+  "72%"
+"Now playing"
+"Midnight City"
+"M83"
+"The night city grows"
+"4:03"
+"1:12"
+[Item] "Spotify" selected
+[Item] "YouTube Music"
+[Item] "Chrome"
+[Button] "Previous"
+[Button] "Pause"
+[Button] "Next"
+"Volume"
+[Button] "Mute or unmute"
+"62%"
+"Speakers (Realtek Audio)"
+[Slider] "Volume" 62 of 100
+[Button] "25%"
+[Button] "50%"
+[Button] "100%"

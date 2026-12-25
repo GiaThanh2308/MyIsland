@@ -1,0 +1,199 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace MyIsland.Modules.Remote.Core;
+
+public static class RemoteJson
+{
+    public const int SchemaVersion = 1;
+    public const int MaxDepth = 32;
+
+    public static readonly JsonSerializerOptions Strict = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        MaxDepth = MaxDepth,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+
+    public static readonly JsonSerializerOptions Relaxed = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        PropertyNameCaseInsensitive = true,
+        MaxDepth = MaxDepth,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+
+    public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Relaxed);
+    public static byte[] SerializeUtf8<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Relaxed);
+
+    public static bool TryDeserializeStrict<T>(ReadOnlySpan<byte> utf8, out T? value, out string? error)
+    {
+        try
+        {
+            value = JsonSerializer.Deserialize<T>(utf8, Strict);
+            if (value is null)
+            {
+                error = "Request body cannot be null.";
+                return false;
+            }
+            error = null;
+            return true;
+        }
+        catch (JsonException ex)
+        {
+            value = default;
+            error = $"Invalid JSON payload: {ex.Message}";
+            return false;
+        }
+    }
+}
+
+public sealed record RemoteErrorEnvelope(
+    int SchemaVersion,
+    RemoteErrorBody Error);
+
+public sealed record RemoteErrorBody(
+    string Code,
+    string Message,
+    int? RetryAfterSeconds,
+    Dictionary<string, object?> Details);
+
+public sealed record HealthResponse(
+    int SchemaVersion,
+    string Status,
+    bool DesktopOnline,
+    bool E2eeRequired,
+    bool PairingOpen);
+
+public sealed record PairCompleteRequest(
+    string PairingId,
+    string Code,
+    string DeviceName,
+    string? DevicePubkey,
+    List<string>? RequestedScopes);
+
+public sealed record PairCompleteResponse(
+    int SchemaVersion,
+    string DeviceId,
+    string PcLabel,
+    List<string> GrantedScopes,
+    string AccessToken,
+    string AccessExpiresAt,
+    string RefreshToken,
+    string RefreshExpiresAt,
+    string ServerPubkeyFingerprint);
+
+public sealed record RefreshRequest(
+    string DeviceId,
+    string RefreshToken);
+
+public sealed record RefreshResponse(
+    string AccessToken,
+    string AccessExpiresAt,
+    string RefreshToken,
+    string RefreshExpiresAt);
+
+public sealed record DeviceDto(
+    string DeviceId,
+    string DeviceName,
+    List<string> Scopes,
+    string CreatedAt,
+    string LastSeenAt,
+    string? RevokedAt);
+
+public sealed record DevicesResponse(
+    int SchemaVersion,
+    List<DeviceDto> Devices);
+
+public sealed record FileRootDto(
+    string RootId,
+    string Label,
+    string Kind,
+    int? Count,
+    bool Readonly);
+
+public sealed record FileRootsResponse(
+    int SchemaVersion,
+    List<FileRootDto> Roots,
+    bool InboxEnabled);
+
+public sealed record FileEntryDto(
+    string Handle,
+    string Name,
+    bool IsDir,
+    long Size,
+    string Mime,
+    string ModifiedAt,
+    string Etag,
+    bool Missing);
+
+public sealed record FileEntriesResponse(
+    int SchemaVersion,
+    string RootId,
+    string Path,
+    List<FileEntryDto> Entries,
+    string? NextCursor);
+
+public sealed record CreateUploadRequest(
+    string Name,
+    long Size,
+    int? ChunkSize,
+    string? Sha256,
+    string? ClientUploadId);
+
+public sealed record CreateUploadResponse(
+    int SchemaVersion,
+    string UploadId,
+    int ChunkSize,
+    long MaxSize,
+    string ExpiresAt,
+    List<int> ReceivedChunks);
+
+public sealed record UploadStatusResponse(
+    int SchemaVersion,
+    string UploadId,
+    string Name,
+    long ExpectedSize,
+    int ChunkSize,
+    int TotalChunks,
+    List<int> ReceivedChunks,
+    long BytesReceivedContiguous,
+    bool Complete,
+    string ExpiresAt);
+
+public sealed record UploadPartResponse(
+    int Index,
+    long BytesReceivedContiguous,
+    bool Complete);
+
+public sealed record CommitUploadResponse(
+    string SavedName,
+    long Size,
+    string Sha256);
+
+public sealed record InboxTextRequest(
+    string Text,
+    string? Title);
+
+public sealed record InboxTextResponse(
+    int SchemaVersion,
+    string Id,
+    int Length);
+
+/// <summary>Placeholder envelope for future E2EE relay transport (schema v1 reserved).</summary>
+public sealed record E2eeEnvelope(
+    int E2ee,
+    string Kid,
+    long Seq,
+    string Nonce,
+    string Ct);
+
+/// <summary>WebSocket v1 envelope shared by C->S and S->C messages.</summary>
+public sealed record WsEnvelope(
+    int V,
+    string Type,
+    long? Seq,
+    string? Id,
+    string? Ts,
+    JsonElement? Payload);

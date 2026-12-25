@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -24,12 +25,14 @@ internal sealed class GameModeController
     readonly ForegroundWatcher _foreground;
     readonly Registry<SegmentDescriptor> _segments;
     readonly Dictionary<string, Border> _wraps = new();
+    readonly List<FrameworkElement> _lyricInners = new();
+    static readonly DependencyPropertyDescriptor _visDesc = DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement));
     readonly SizeWatcher _size = new();
     GameModeSettings _s = new();
-    StackPanel? _bar;
+    StackPanel? _bar, _lyricsBar;
     DispatcherTimer? _entry, _sizeDebounce;
     GameModeOverride _override;
-    bool _active;
+    bool _active, _lyricsEnabled;
     string _reason = "Off";
 
     internal GameModeController(ShellController shell, SettingsStore store, ForegroundWatcher foreground, Registry<SegmentDescriptor> segments)
@@ -47,6 +50,9 @@ internal sealed class GameModeController
     public void CycleOverride() => Override = (GameModeOverride)(((int)_override + 1) % 3);
 
     public bool IsActive => _active;
+    /// <summary>True while Game mode is active and the user enabled synced lyrics beneath the game bar.</summary>
+    public bool IsLyricsEnabled => _active && _s.ShowLyrics;
+    public event Action<bool>? LyricsEnabledChanged;
     /// <summary>Why the bar is (or is not) showing, for the settings page: "Fullscreen: game.exe", "Forced on", "Off".</summary>
     public string Reason => _reason;
     public event Action? StatusChanged;
@@ -93,8 +99,10 @@ internal sealed class GameModeController
     internal void SettingsChanged(bool redetect = false)
     {
         _store.Save(FileId, _s);
+        if (_active && _s.ShowLyrics) EnsureLyricsBar();
         ApplyLayout();
         ApplyToggles();
+        SyncLyricsState();
         if (redetect) Request();
     }
 
@@ -109,6 +117,7 @@ internal sealed class GameModeController
     void ApplyLayout()
     {
         if (_bar is not null) System.Windows.Documents.TextElement.SetFontSize(_bar, Math.Clamp(Math.Round(_s.Height * 0.5), 10, 16));
+        if (_lyricsBar is not null) System.Windows.Documents.TextElement.SetFontSize(_lyricsBar, Math.Clamp(Math.Round(_s.Height * 0.46), 10, 13));
         _shell.SetGameBarLayout(_s.Height, _s.Opacity, _s.OffsetX, _s.OffsetY);
     }
 
@@ -139,6 +148,38 @@ internal sealed class GameModeController
             _wraps[d.Id] = wrap;
             _bar!.Children.Add(wrap);
         }
+    }
+
+    void EnsureLyricsBar()
+    {
+        if (_lyricsBar is not null) return;
+        _lyricsBar = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Focusable = false };
+        foreach (var d in _segments.Items)
+        {
+            if (d.Slot != SegmentSlot.GameBarLyrics || SegmentHost.Build(d) is not { } el) continue;
+            _lyricInners.Add(el);
+            _visDesc.AddValueChanged(el, (_, _) => SyncLyricsVisibility());
+            _lyricsBar.Children.Add(el);
+        }
+        System.Windows.Documents.TextElement.SetFontSize(_lyricsBar, Math.Clamp(Math.Round(_s.Height * 0.46), 10, 13));
+        _shell.SetGameBarLyricsView(_lyricsBar);
+    }
+
+    void SyncLyricsState()
+    {
+        var enabled = IsLyricsEnabled;
+        if (enabled != _lyricsEnabled)
+        {
+            _lyricsEnabled = enabled;
+            LyricsEnabledChanged?.Invoke(enabled);
+        }
+        SyncLyricsVisibility();
+    }
+
+    void SyncLyricsVisibility()
+    {
+        var show = _active && _s.ShowLyrics && _lyricInners.Any(el => el.Visibility == Visibility.Visible);
+        _shell.SetGameBarLyricsVisible(show);
     }
 
     // ---------- detection ----------
@@ -209,9 +250,14 @@ internal sealed class GameModeController
         SetReason(reason);
         if (active == _active) return;
         _active = active;
-        if (active) EnsureBar();
+        if (active)
+        {
+            EnsureBar();
+            if (_s.ShowLyrics) EnsureLyricsBar();
+        }
         StatusChanged?.Invoke();
         _shell.SetGameBarActive(active);   // shell: click-through, hides pill and panel; leaving restores them with a short fade
+        SyncLyricsState();
         Log.Info(active ? $"Game bar on ({reason})" : "Game bar off");
     }
 }

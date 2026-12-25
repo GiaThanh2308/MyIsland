@@ -45,6 +45,12 @@ public interface IShell
     /// <summary>True while Game mode is active (collapsed bar, alerts stay quiet).</summary>
     bool IsGameMode { get; }
 
+    /// <summary>True while Game mode is active and the user enabled synced lyrics beneath the game bar.</summary>
+    bool IsGameModeLyricsEnabled => false;
+
+    /// <summary>Raised when <see cref="IsGameModeLyricsEnabled"/> changes (UI thread).</summary>
+    event Action<bool>? GameModeLyricsChanged { add { } remove { } }
+
     /// <summary>True while the pointer is hovering over the pill, panel or glance strip.</summary>
     bool IsIslandHovered { get; }
 

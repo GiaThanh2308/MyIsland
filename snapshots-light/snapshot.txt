@@ -1,0 +1,8 @@
+version: 1.0.0.0
+self-contained: false
+only: pill,pill-hover,tab-home,settings-appearance
+pill: ok
+pill-hover: ok
+tab-home: ok
+settings-appearance: ok
+done

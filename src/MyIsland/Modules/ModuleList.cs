@@ -3,6 +3,7 @@ using MyIsland.Modules.FileTray;
 using MyIsland.Modules.Media;
 using MyIsland.Modules.Notifications;
 using MyIsland.Modules.Pomodoro;
+using MyIsland.Modules.Remote;
 using MyIsland.Modules.Stats;
 using MyIsland.Modules.Volume;
 using MyIsland.Modules.Weather;
@@ -30,6 +31,8 @@ public static class ModuleList
             Glyph: ""),
         new("weather", "Weather", "The yr.no forecast for a place you pick, on a Home card, in the pill and in the game bar.", () => new WeatherModule(), Early: true,
             Shared: new(typeof(WeatherSettings), "Units", "ShowInPill"), Glyph: WeatherModule.Sun, Setup: c => WeatherSetup.Create(c)),
+        new("remote", "Remote Companion", "Tailscale-ready REST/WebSocket bridge, QR pairing, and whitelisted file vault for your phone.", () => new RemoteModule(),
+            Glyph: "\uE975", DefaultEnabled: false),
     ];
 
     /// <summary>The welcome tour's Features step: groups in order, each with module ids in order. A module missing here joins the last group.</summary>
@@ -37,7 +40,7 @@ public static class ModuleList
     [
         ("At a glance", ["stats", "media", "weather", "timer", "volume"]),
         ("Get things done", ["filetray"]),
-        ("For developers", ["ai", "notifications"]),
+        ("For developers", ["ai", "notifications", "remote"]),
     ];
 
     /// <summary>Old module id to the ids it was split into. An old id in DisabledModules turns all of them off.</summary>

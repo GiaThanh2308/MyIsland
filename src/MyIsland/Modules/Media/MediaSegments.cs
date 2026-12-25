@@ -111,4 +111,29 @@ internal static class MediaSegments
         UiKit.Bind(t, TextBlock.TextProperty, m, nameof(MediaState.NowPlayingText));
         return UiKit.BindVisible(t, m, nameof(MediaState.IsNowPlaying));
     }
+
+    /// <summary>Game bar lyrics strip: slim single-line synced lyric tucked below the game bar. Collapsed when paused or no synced lyric exists.</summary>
+    public static FrameworkElement GameLyrics(MediaState m)
+    {
+        var glyph = UiKit.Glyph(NoteGlyph, 10, "AccentBrush");
+        glyph.VerticalAlignment = VerticalAlignment.Center;
+        glyph.Margin = new Thickness(0, 0, 6, 0);
+        var text = new TextBlock
+        {
+            FontWeight = FontWeights.Medium,
+            MaxWidth = 380,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        UiKit.Bind(text, TextBlock.TextProperty, m, nameof(MediaState.CurrentLyricLine));
+        var p = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        p.Children.Add(glyph);
+        p.Children.Add(text);
+        return UiKit.BindVisible(p, m, nameof(MediaState.HasSyncedLyricLine));
+    }
 }

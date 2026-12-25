@@ -40,8 +40,8 @@ public sealed record CardDescriptor(string Id, string Title, int DefaultOrder, F
         .Where(s => Enum.IsDefined(s)).Distinct().OrderBy(s => s).ToArray();
 }
 
-/// <summary>Where a segment is hosted: the pill (left or right cluster), the compact Dynamic Island pill, the glance strip under the collapsed pill, or the game bar.</summary>
-public enum SegmentSlot { PillLeft, PillRight, CompactLeft, CompactRight, Glance, GameBar }
+/// <summary>Where a segment is hosted: the pill (left or right cluster), the compact Dynamic Island pill, the glance strip under the collapsed pill, the game bar, or the lyric strip below the game bar.</summary>
+public enum SegmentSlot { PillLeft, PillRight, CompactLeft, CompactRight, Glance, GameBar, GameBarLyrics }
 
 /// <summary>Display priority for Glance strip content: Game mode &gt; Agent/Priority &gt; Note Reminder &gt; Transfer Toast &gt; Capture Toast &gt; Chat Message Popup &gt; Default Glance.</summary>
 public enum GlancePriority

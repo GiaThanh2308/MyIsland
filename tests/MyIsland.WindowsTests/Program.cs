@@ -254,6 +254,9 @@ var tests = new List<(string Name, Action Run)>
     ("Dot 3A: UiScale frame bounds & screen clamp across 0.85, 1.00, 1.20", UiScaleChecks),
     ("Per-state pill widths: defaults, setup code round-trip, clamping, live resize & Settings controls", PerStatePillWidthChecks),
     ("Default tab order places Home first and includes Media", TabOrderChecks),
+    ("Animated Backdrop: playback policy, Skia GIF streaming decoder, MF error handling & Settings UI", AnimatedBackdropChecks.Run),
+    ("Game mode: lyrics strip below bar, settings toggle, setup code, and real-time FPS sampler/segment", GameModeLyricsAndFpsChecks.Run),
+    ("Remote Companion: WPF-free core, PathGuard, Range/ETag, resumable upload, QR pairing, revoke, rate limit & WS v1", RemoteCompanionChecks.Run),
 };
 var failures = 0;
 foreach (var (name, run) in tests)
@@ -691,7 +694,8 @@ static void TabOrderChecks()
             var mediaIdx = ids.IndexOf("media");
             Require(homeIdx == 0);
             Require(mediaIdx > homeIdx);
-            Require(ModuleList.All.Count == 8);
+            Require(ModuleList.All.Count == 9);
+            Require(!ModuleList.All.Single(m => m.Id == "remote").DefaultEnabled);
         }
         finally
         {

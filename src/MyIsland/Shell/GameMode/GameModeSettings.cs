@@ -14,6 +14,9 @@ public sealed class GameModeSettings
     public double OffsetX { get; set; }
     public double OffsetY { get; set; }
 
+    /// <summary>Show the running synced lyric line directly beneath the game bar while music is playing.</summary>
+    public bool ShowLyrics { get; set; }
+
     /// <summary>User toggle per game bar segment id. A missing id means on.</summary>
     public Dictionary<string, bool> Segments { get; set; } = new();
 

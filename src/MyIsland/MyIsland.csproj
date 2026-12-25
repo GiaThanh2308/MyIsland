@@ -40,6 +40,7 @@
     <Using Include="System.Threading" />
     <Using Include="System.Threading.Tasks" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="SkiaSharp" Version="3.119.0" />
   </ItemGroup>
 
   <ItemGroup>

@@ -88,6 +88,8 @@ internal static partial class Snapshot
                     height = Math.Max(height, Math.Ceiling(w.SurfaceTopOffset + w.Surface.ActualHeight + 14));
                 if (w.Glance.Visibility == Visibility.Visible)
                     height = Math.Max(height, Math.Ceiling(w.GlanceTopOffset + w.Glance.ActualHeight + 12));
+                if (w.GameBarLyrics.Visibility == Visibility.Visible)
+                    height = Math.Max(height, Math.Ceiling(w.GameBarLyricsTopOffset + w.GameBarLyrics.ActualHeight + 12));
             }
             Render.Save(w.RootElement, new Rect(0, 0, w.ScaledWinW, Math.Ceiling(height * w.EffectiveUiScale)), path, Desk);
         }

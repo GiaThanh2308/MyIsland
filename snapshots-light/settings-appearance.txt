@@ -1,0 +1,63 @@
+"MyIsland"
+[Item] "General" #settings-nav-general
+[Item] "Features" #settings-nav-features
+[Item] "Hotkeys" #settings-nav-hotkeys
+[Item] "Sounds" #settings-nav-sounds
+[Item] "Appearance" #settings-nav-appearance selected
+[Item] "Game mode" #settings-nav-gamemode
+[Item] "Now playing" #settings-nav-media
+[Item] "AI" #settings-nav-ai
+[Item] "Transfer" #settings-nav-transfer
+[Item] "Weather" #settings-nav-weather
+[Item] "Notifications" #settings-nav-notifications
+[Item] "About" #settings-nav-about
+"Appearance"
+"Theme"
+"Follow Windows, or force dark or light."
+[Toggle] "System"
+[Toggle] "Dark"
+[Toggle] "Light" checked
+"Visual preset"
+"Obsidian"
+"Matte dark graphite"
+"Frosted Glass"
+"Translucent specular glass"
+"Linear Slate"
+"Crisp cool slate"
+"Warm Paper"
+"Soft warm daylight"
+"Fluent Mica"
+"Windows 11 Mica"
+"Monochrome Ink"
+"Pure high-contrast mono"
+"Island style"
+"Floating 3-state Dynamic Island (default) or classic top-attached Notch."
+[Toggle] "Dynamic Island" checked
+[Toggle] "Notch"
+"Island zoom"
+"Scale the pill, panel and Glance strip together (85% to 120%)."
+[Slider] "Island zoom" #island-scale-slider 100 of 120
+"100%"
+[Button] "85%" #island-scale-85
+[Button] "100%" #island-scale-100
+[Button] "110%" #island-scale-110
+[Button] "120%" #island-scale-120
+"Drop-down panel (match Expanded width)"
+"Open the panel at the Expanded pill width with a vertical drop-down effect instead of 864 px."
+[Toggle] "Drop-down panel (match Expanded width)" #panel-match-expanded-toggle
+"Width by pill state"
+"Collapsed (Dynamic Island)"
+"Custom width in px (140 to 520). Auto fits content between 220 and 320 px."
+[Slider] "Collapsed (Dynamic Island)" #compact-pill-width-slider 260 of 520
+"Auto"
+[Button] "Reset" #compact-pill-width-auto disabled
+"Expanded (Hover / Notch)"
+"Custom width in px (260 to 880). Auto fits visible segments."
+[Slider] "Expanded (Hover / Notch)" #expanded-pill-width-slider 480 of 880
+"Auto"
+[Button] "Reset" #expanded-pill-width-auto disabled
+"Morph alert"
+"Custom width in px (200 to 600). Text wraps to fit; Auto uses 230 to 390 px."
+[Slider] "Morph alert" #morph-alert-width-slider 320 of 600
+"Auto"
+[Button] "Reset" #morph-alert-width-auto disabled

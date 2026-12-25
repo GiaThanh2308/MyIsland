@@ -156,6 +156,14 @@
             <Border.RenderTransform><TranslateTransform x:Name="GlanceShift"/></Border.RenderTransform>
             <StackPanel x:Name="GlanceStrip" Orientation="Horizontal" VerticalAlignment="Center"/>
         </Border>
+
+        <!-- Game mode lyrics strip: slim single-line lyric tucked closely beneath the game bar -->
+        <Border x:Name="GameBarLyrics" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,26,0,0" MinHeight="20" CornerRadius="10" Padding="10,2,12,2"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1"
+                IsHitTestVisible="False" Focusable="False" Visibility="Collapsed">
+            <Border.RenderTransform><TranslateTransform x:Name="GameBarLyricsShift"/></Border.RenderTransform>
+            <ContentPresenter x:Name="GameBarLyricsHost"/>
+        </Border>
         </Grid>
     </Grid>
 </Window>

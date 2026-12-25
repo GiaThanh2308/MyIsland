@@ -175,6 +175,7 @@ public partial class NotchWindow : Window
         BgHost.SizeChanged += (_, _) => UpdateBackgroundClipAndLayout();
         MorphAlertLayer.SizeChanged += (_, _) => UpdateBackgroundClipAndLayout();
         Glance.SizeChanged += (_, _) => ClampShift();
+        GameBarLyrics.SizeChanged += (_, _) => ClampShift();
         BgHost.Clip = _bgClip;
         MorphAlertLayer.Clip = _morphClip;
         Motion.Changed += OnMotionChanged;
@@ -414,6 +415,7 @@ public partial class NotchWindow : Window
         var localShift = _shift / Math.Max(0.5, _effectiveUiScale);
         SurfaceShift.X = Fit(localShift, Surface.ActualWidth * SurfaceSquash.ScaleX);
         GlanceShift.X = _gameBar ? 0 : Fit(localShift, Glance.ActualWidth);
+        GameBarLyricsShift.X = _gameBar ? Fit(localShift, GameBarLyrics.ActualWidth) : 0;
     }
 
     static double Fit(double shift, double width) { var room = Math.Max(0, (WinW - width) / 2); return Math.Clamp(shift, -room, room); }
@@ -1329,7 +1331,12 @@ public partial class NotchWindow : Window
 
         if (_bgBitmap is null) return;
 
-        double bgAlpha = _bgScope == BackgroundScope.PillOnly ? 1 - Clamp01(_open / 0.45) : 1;
+        double bgAlpha = _bgScope switch
+        {
+            BackgroundScope.PillOnly => 1 - Clamp01(_open / 0.45),
+            BackgroundScope.PanelOnly => Clamp01((_open - 0.1) / 0.45),
+            _ => 1,
+        };
         BgCanvas.Opacity = bgAlpha;
         BgScrim.Opacity = bgAlpha;
 
@@ -1387,6 +1394,7 @@ public partial class NotchWindow : Window
     {
         _gameBar = false;
         GameBarHost.Visibility = Visibility.Collapsed;
+        GameBarLyrics.Visibility = Visibility.Collapsed;
         PillLayer.Visibility = Visibility.Visible;
         PillLayer.Opacity = 1;
         Surface.Height = PillH;
@@ -1399,6 +1407,15 @@ public partial class NotchWindow : Window
     }
 
     public void SetGameBarView(UIElement? view) { GameBarHost.Content = view; }
+    public void SetGameBarLyricsView(UIElement? view) { GameBarLyricsHost.Content = view; }
+    public void SetGameBarLyricsVisible(bool visible)
+    {
+        var next = _gameBar && visible ? Visibility.Visible : Visibility.Collapsed;
+        if (GameBarLyrics.Visibility == next) return;
+        GameBarLyrics.Visibility = next;
+        if (next == Visibility.Visible) ClampShift();
+    }
+    internal double GameBarLyricsTopOffset => _gameH + 4;
 
     public void SetGameBarLayout(double height, double opacity, double offX, double offY)
     {
@@ -1416,6 +1433,9 @@ public partial class NotchWindow : Window
         var floating = _offY > 0 || _islandStyle == IslandStyle.DynamicIsland;
         Surface.CornerRadius = floating ? new CornerRadius(r) : new CornerRadius(0, 0, r, r);
         Surface.BorderThickness = floating ? new Thickness(1) : new Thickness(1, 0, 1, 1);
+        GameBarLyrics.Margin = new Thickness(0, _gameH + 4, 0, 0);
+        GameBarLyrics.CornerRadius = new CornerRadius(Math.Min(10, _gameH * 0.45));
+        GameBarLyrics.Opacity = _gameOpacity;
         Fade(_gameOpacity);
         Reposition();
     }
