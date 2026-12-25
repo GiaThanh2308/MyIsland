@@ -270,6 +270,7 @@ var tests = new List<(string Name, Action Run)>
     ("Dot 3A: UiScale frame bounds & screen clamp across 0.85, 1.00, 1.20", UiScaleChecks),
     ("Dot 3A: Default tab order places Agents right after Home, swapped with Search", TabOrderChecks),
     ("Remote Companion: WPF-free core, PathGuard, Range/ETag, resumable upload, QR pairing, revoke, rate limit & WS v1", RemoteCompanionChecks.Run),
+    ("Remote Session & Headless RemoteHost: project whitelist, shell rejection, lifecycle/cancel/timeout, WS chat, WoL, CommandQueue & ReadOnly", RemoteSessionHostChecks.Run),
 };
 var failures = 0;
 foreach (var (name, run) in tests)

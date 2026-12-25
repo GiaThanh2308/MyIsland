@@ -32,6 +32,10 @@ public sealed class RemoteBridgeServer : IDisposable
     readonly Func<string> _pcLabel;
     readonly Func<bool> _requireE2ee;
     readonly IRemoteAgentBridge? _agents;
+    readonly IRemoteSessionRunner? _sessions;
+    readonly RemoteHostCommandQueue? _commands;
+    readonly WakeOnLanService? _wol;
+    readonly Func<bool> _isDesktopOnline;
     readonly RemoteWebAssets _webAssets;
 
     readonly object _lifecycleGate = new();
@@ -60,7 +64,11 @@ public sealed class RemoteBridgeServer : IDisposable
         Func<bool>? requireE2ee = null,
         IRemoteAgentBridge? agents = null,
         RateLimiter? apiLimiter = null,
-        RemoteWebAssets? webAssets = null)
+        RemoteWebAssets? webAssets = null,
+        IRemoteSessionRunner? sessions = null,
+        RemoteHostCommandQueue? commands = null,
+        WakeOnLanService? wol = null,
+        Func<bool>? isDesktopOnline = null)
     {
         _pairing = pairing;
         _devices = devices;
@@ -69,6 +77,10 @@ public sealed class RemoteBridgeServer : IDisposable
         _pcLabel = pcLabel ?? (() => "MYISLAND-PC");
         _requireE2ee = requireE2ee ?? (() => false);
         _agents = agents;
+        _sessions = sessions;
+        _commands = commands;
+        _wol = wol;
+        _isDesktopOnline = isDesktopOnline ?? (() => true);
         _webAssets = webAssets ?? new RemoteWebAssets();
         _apiLimiter = apiLimiter ?? new RateLimiter(
             maxPerKey: 240,
@@ -292,7 +304,7 @@ public sealed class RemoteBridgeServer : IDisposable
             var resp = new HealthResponse(
                 RemoteJson.SchemaVersion,
                 "ok",
-                DesktopOnline: true,
+                DesktopOnline: _isDesktopOnline(),
                 E2eeRequired: _requireE2ee(),
                 PairingOpen: _pairing.IsPairingOpen);
             await SendJsonAsync(stream, 200, resp, ct);
@@ -493,6 +505,123 @@ public sealed class RemoteBridgeServer : IDisposable
                 throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Agent approvals bridge is not available.");
         }
 
+        // 16. GET /api/v1/projects (scope: sessions:start or sessions:read)
+        if (path == "/api/v1/projects" && method == "GET")
+        {
+            var dev = _pairing.Authenticate(token);
+            if (!dev.Scopes.Contains(RemoteScopes.SessionsStart, StringComparer.Ordinal)
+                && !dev.Scopes.Contains(RemoteScopes.SessionsRead, StringComparer.Ordinal))
+                throw new RemoteApiException(RemoteErrorCodes.Forbidden, "Missing required scope: sessions:read or sessions:start");
+            if (_sessions is null || !_sessions.IsAvailable)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Session runner is not available.");
+            await SendJsonAsync(stream, 200, _sessions.GetProjects(), ct);
+            return;
+        }
+
+        // 17. POST /api/v1/sessions/start (scope: sessions:start)
+        if (path == "/api/v1/sessions/start" && method == "POST")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.SessionsStart);
+            if (_sessions is null || !_sessions.IsAvailable)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Session runner is not available.");
+            var body = await ReadFixedBodyAsync(stream, head, MaxJsonBodyBytes, ct);
+            if (!RemoteJson.TryDeserializeStrict<StartSessionRequest>(body, out var req, out var err) || req is null)
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, err ?? "Invalid request.");
+            var resp = _sessions.StartSession(req, dev.DeviceId);
+            await SendJsonAsync(stream, 202, resp, ct);
+            return;
+        }
+
+        // 18. GET /api/v1/sessions (scope: sessions:read)
+        if (path == "/api/v1/sessions" && method == "GET")
+        {
+            _pairing.Authenticate(token, RemoteScopes.SessionsRead);
+            if (_sessions is null || !_sessions.IsAvailable)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Session runner is not available.");
+            var status = head.QueryValue("status");
+            var provider = head.QueryValue("provider");
+            var projectId = head.QueryValue("project_id");
+            var limit = int.TryParse(head.QueryValue("limit"), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLimit)
+                ? parsedLimit
+                : 20;
+            await SendJsonAsync(stream, 200, _sessions.ListSessions(status, provider, projectId, limit), ct);
+            return;
+        }
+
+        // 19. POST /api/v1/sessions/{session_id}/messages (scope: chat:write)
+        if (path.StartsWith("/api/v1/sessions/", StringComparison.Ordinal) && path.EndsWith("/messages", StringComparison.Ordinal) && method == "POST")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.ChatWrite);
+            if (_sessions is null || !_sessions.IsAvailable)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Session runner is not available.");
+            var sessionId = path["/api/v1/sessions/".Length..^"/messages".Length];
+            if (string.IsNullOrWhiteSpace(sessionId) || sessionId.Contains('/'))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid session id.");
+            var body = await ReadFixedBodyAsync(stream, head, MaxJsonBodyBytes, ct);
+            if (!RemoteJson.TryDeserializeStrict<SendMessageRequest>(body, out var req, out var err) || req is null)
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, err ?? "Invalid request.");
+            var resp = _sessions.SendMessage(sessionId, req, dev.DeviceId);
+            await SendJsonAsync(stream, 202, resp, ct);
+            return;
+        }
+
+        // 20. POST /api/v1/sessions/{session_id}/cancel (scope: chat:write)
+        if (path.StartsWith("/api/v1/sessions/", StringComparison.Ordinal) && path.EndsWith("/cancel", StringComparison.Ordinal) && method == "POST")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.ChatWrite);
+            if (_sessions is null || !_sessions.IsAvailable)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Session runner is not available.");
+            var sessionId = path["/api/v1/sessions/".Length..^"/cancel".Length];
+            if (string.IsNullOrWhiteSpace(sessionId) || sessionId.Contains('/'))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid session id.");
+            var resp = _sessions.CancelSession(sessionId, dev.DeviceId);
+            await SendJsonAsync(stream, 200, resp, ct);
+            return;
+        }
+
+        // 21. GET /api/v1/sessions/{session_id} (scope: sessions:read)
+        if (path.StartsWith("/api/v1/sessions/", StringComparison.Ordinal) && method == "GET")
+        {
+            _pairing.Authenticate(token, RemoteScopes.SessionsRead);
+            if (_sessions is null || !_sessions.IsAvailable)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Session runner is not available.");
+            var sessionId = path["/api/v1/sessions/".Length..];
+            if (string.IsNullOrWhiteSpace(sessionId) || sessionId.Contains('/'))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid session id.");
+            await SendJsonAsync(stream, 200, _sessions.GetSession(sessionId), ct);
+            return;
+        }
+
+        // 22. Phase 5: GET /api/v1/host/commands (scope: sessions:read or files:read)
+        if (path == "/api/v1/host/commands" && method == "GET")
+        {
+            var dev = _pairing.Authenticate(token);
+            if (!dev.Scopes.Contains(RemoteScopes.SessionsRead, StringComparer.Ordinal)
+                && !dev.Scopes.Contains(RemoteScopes.FilesRead, StringComparer.Ordinal))
+                throw new RemoteApiException(RemoteErrorCodes.Forbidden, "Missing required scope: sessions:read or files:read");
+            if (_commands is null)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Host command queue is not available.");
+            var limit = int.TryParse(head.QueryValue("limit"), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLimit)
+                ? parsedLimit
+                : 50;
+            await SendJsonAsync(stream, 200, new HostCommandsResponse(RemoteJson.SchemaVersion, _commands.ListRecent(limit).ToList()), ct);
+            return;
+        }
+
+        // 23. Phase 5: POST /api/v1/host/wol (scope: sessions:start)
+        if (path == "/api/v1/host/wol" && method == "POST")
+        {
+            _pairing.Authenticate(token, RemoteScopes.SessionsStart);
+            if (_wol is null)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Wake-on-LAN service is not available.");
+            var body = await ReadFixedBodyAsync(stream, head, MaxJsonBodyBytes, ct);
+            if (!RemoteJson.TryDeserializeStrict<WakeOnLanRequest>(body, out var req, out var err) || req is null)
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, err ?? "Invalid request.");
+            var resp = await _wol.SendAsync(req, _commands, ct);
+            await SendJsonAsync(stream, 200, resp, ct);
+            return;
+        }
+
         throw new RemoteApiException(RemoteErrorCodes.NotFound, "Endpoint not found.");
     }
 
@@ -651,6 +780,8 @@ public sealed class RemoteBridgeServer : IDisposable
         RemoteDeviceRecord dev;
         string? reqId = null;
         long? lastSeq = null;
+        var subscriptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hasSubscriptionsField = false;
         try
         {
             using var doc = JsonDocument.Parse(firstText);
@@ -669,6 +800,15 @@ public sealed class RemoteBridgeServer : IDisposable
             }
             if (payload.TryGetProperty("last_seq", out var seqProp) && seqProp.TryGetInt64(out var parsedSeq))
                 lastSeq = parsedSeq;
+            if (payload.TryGetProperty("subscriptions", out var subProp) && subProp.ValueKind == JsonValueKind.Array)
+            {
+                hasSubscriptionsField = true;
+                foreach (var item in subProp.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s)
+                        subscriptions.Add(s);
+                }
+            }
             dev = _pairing.Authenticate(tokProp.GetString());
         }
         catch (RemoteApiException)
@@ -697,9 +837,19 @@ public sealed class RemoteBridgeServer : IDisposable
             SingleWriter = false,
         });
 
+        if (!hasSubscriptionsField)
+        {
+            subscriptions.Add("approvals");
+            subscriptions.Add("sessions");
+            subscriptions.Add("chat");
+            subscriptions.Add("files");
+        }
+        var deviceScopes = new HashSet<string>(dev.Scopes, StringComparer.Ordinal);
         var clientHandle = new RemoteEventHub.WsClientHandle(
             connId,
             dev.DeviceId,
+            deviceScopes,
+            subscriptions,
             msg => queue.Writer.TryWrite(msg),
             _ => { try { wsCts.Cancel(); } catch { } });
         _events.Register(clientHandle);
@@ -720,7 +870,7 @@ public sealed class RemoteBridgeServer : IDisposable
                     device_id = dev.DeviceId,
                     current_seq = _events.CurrentSeq,
                     resumed,
-                    desktop_online = true,
+                    desktop_online = _isDesktopOnline(),
                 },
             }), wsCts.Token);
 
@@ -738,7 +888,10 @@ public sealed class RemoteBridgeServer : IDisposable
             else
             {
                 foreach (var ev in replay)
-                    queue.Writer.TryWrite(ev.Json);
+                {
+                    if (clientHandle.Accepts(ev))
+                        queue.Writer.TryWrite(ev.Json);
+                }
             }
 
             var writerTask = Task.Run(async () =>
@@ -771,6 +924,24 @@ public sealed class RemoteBridgeServer : IDisposable
                             ts = DateTimeOffset.UtcNow.UtcDateTime.ToString("O"),
                             payload = new { client_ts = clientTs, server_ts = DateTimeOffset.UtcNow.UtcDateTime.ToString("O") },
                         }));
+                    }
+                    else if (type is "chat.subscribe" or "chat.unsubscribe")
+                    {
+                        var sid = doc.RootElement.TryGetProperty("payload", out var pl) && pl.TryGetProperty("session_id", out var sidProp)
+                            ? sidProp.GetString()
+                            : null;
+                        if (!string.IsNullOrWhiteSpace(sid))
+                        {
+                            if (type == "chat.subscribe") clientHandle.SubscribeChat(sid);
+                            else clientHandle.UnsubscribeChat(sid);
+                            queue.Writer.TryWrite(RemoteJson.Serialize(new
+                            {
+                                v = RemoteJson.SchemaVersion,
+                                type = type == "chat.subscribe" ? "chat.subscribed" : "chat.unsubscribed",
+                                ts = DateTimeOffset.UtcNow.UtcDateTime.ToString("O"),
+                                payload = new { session_id = sid },
+                            }));
+                        }
                     }
                 }
                 catch (JsonException) { }

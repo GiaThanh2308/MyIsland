@@ -356,6 +356,57 @@ internal static class RemoteSettingsSection
             wlList,
         ], title: "File Vault Whitelist"));
 
+        // 4b. Remote Session Project Whitelist (claude / codex only, no raw shell)
+        var addProjBtn = new Button { Content = "Add project", Padding = new Thickness(12, 5, 12, 5), ToolTip = "Add a whitelisted project folder for remote claude/codex sessions" };
+        AutomationProperties.SetName(addProjBtn, "Add whitelisted project");
+        addProjBtn.Click += (_, _) =>
+        {
+            if (readOnly) return;
+            var dlg = new OpenFolderDialog { Title = "Add Whitelisted Project Folder" };
+            if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+                svc.AddProjectWhitelist(dlg.FolderName);
+        };
+
+        var projList = new StackPanel();
+        void RebuildProjects()
+        {
+            projList.Children.Clear();
+            if (!st.HasProjects)
+            {
+                var empty = Placeholder.Create(Glyphs.Folder, "No whitelisted projects", "Only folders listed here can start remote claude or codex sessions.");
+                empty.Margin = new Thickness(16, 12, 16, 12);
+                projList.Children.Add(empty);
+                return;
+            }
+            foreach (var p in st.Projects)
+            {
+                var row = new Grid { Margin = new Thickness(16, 8, 16, 8) };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var info = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+                info.Children.Add(new TextBlock { Text = $"{p.Alias} ({p.ProvidersText})", FontSize = 13 });
+                var pathTxt = new TextBlock { Text = p.Path, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+                pathTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+                info.Children.Add(pathTxt);
+                var rmBtn = new Button { Content = "Remove", Padding = new Thickness(10, 4, 10, 4), ToolTip = $"Remove project {p.Alias}" };
+                AutomationProperties.SetName(rmBtn, $"Remove project {p.Alias}");
+                var capturedPath = p.Path;
+                rmBtn.Click += (_, _) => svc.RemoveProjectWhitelist(capturedPath);
+                Grid.SetColumn(rmBtn, 1);
+                row.Children.Add(info);
+                row.Children.Add(rmBtn);
+                projList.Children.Add(row);
+            }
+        }
+        RebuildProjects();
+        st.Projects.CollectionChanged += (_, _) => RebuildProjects();
+
+        page.Children.Add(UiKit.SettingsGroup(
+        [
+            UiKit.SettingsRow("Allowed projects", "Remote sessions run only in whitelisted projects with claude or codex (never arbitrary shell).", addProjBtn),
+            projList,
+        ], title: "Session Project Whitelist"));
+
         // 5. Recent transfers
         var txList = new StackPanel();
         void RebuildTransfers()

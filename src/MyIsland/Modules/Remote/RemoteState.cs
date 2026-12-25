@@ -20,6 +20,14 @@ public sealed class RemoteWhitelistViewItem
     public required string Path { get; init; }
 }
 
+public sealed class RemoteProjectViewItem
+{
+    public required string ProjectId { get; init; }
+    public required string Alias { get; init; }
+    public required string Path { get; init; }
+    public required string ProvidersText { get; init; }
+}
+
 public sealed class RemoteTransferViewItem
 {
     public required string Glyph { get; init; }
@@ -41,11 +49,14 @@ public sealed partial class RemoteState : ObservableObject
     [ObservableProperty] ImageSource? _pairingQrImage;
     [ObservableProperty] bool _hasDevices;
     [ObservableProperty] bool _hasWhitelist;
+    [ObservableProperty] bool _hasProjects;
     [ObservableProperty] bool _hasTransfers;
+    [ObservableProperty] int _activeSessionRuns;
     [ObservableProperty] string _tailscaleHint = "No Tailscale IP detected";
 
     public ObservableCollection<RemoteDeviceViewItem> Devices { get; } = [];
     public ObservableCollection<RemoteWhitelistViewItem> Whitelist { get; } = [];
+    public ObservableCollection<RemoteProjectViewItem> Projects { get; } = [];
     public ObservableCollection<RemoteTransferViewItem> Transfers { get; } = [];
     public ObservableCollection<string> DetectedTailscaleIps { get; } = [];
 }

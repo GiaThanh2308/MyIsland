@@ -4,12 +4,14 @@ using System.Text;
 namespace MyIsland.Modules.Remote.Core;
 
 /// <summary>
-/// DPAPI CurrentUser encrypted secret store (CRYPTPROTECT_UI_FORBIDDEN) stored as a binary blob file
-/// outside JSON settings. Zero WPF dependency — reusable by headless RemoteHost in Phase 5.
+/// DPAPI encrypted secret store (CRYPTPROTECT_UI_FORBIDDEN) stored as a binary blob file
+/// outside JSON settings. Defaults to CurrentUser; headless Windows Service hosts may opt into
+/// LocalMachine (requiring tight NTFS ACLs on the secret directory). Zero WPF dependency.
 /// </summary>
 public sealed class DpapiSecretStore : IRemoteSecretStore
 {
     const int CryptProtectUiForbidden = 0x1;
+    const int CryptProtectLocalMachine = 0x4;
 
     [StructLayout(LayoutKind.Sequential)]
     struct DATA_BLOB
@@ -43,11 +45,17 @@ public sealed class DpapiSecretStore : IRemoteSecretStore
 
     static readonly byte[] Entropy = Encoding.UTF8.GetBytes("MyIsland.Remote.v1");
     readonly string _dir;
+    readonly bool _localMachine;
 
-    public DpapiSecretStore(string directory)
+    public DpapiSecretStore(string directory, bool localMachine = false)
     {
         _dir = Path.GetFullPath(directory);
+        _localMachine = localMachine;
     }
+
+    int ProtectFlags => _localMachine
+        ? CryptProtectUiForbidden | CryptProtectLocalMachine
+        : CryptProtectUiForbidden;
 
     string PathFor(string key)
     {
@@ -76,7 +84,7 @@ public sealed class DpapiSecretStore : IRemoteSecretStore
     public void Set(string key, ReadOnlySpan<byte> value)
     {
         Directory.CreateDirectory(_dir);
-        var cipher = Protect(value);
+        var cipher = Protect(value, ProtectFlags);
         var path = PathFor(key);
         var tmp = path + ".tmp";
         File.WriteAllBytes(tmp, cipher);
@@ -99,7 +107,7 @@ public sealed class DpapiSecretStore : IRemoteSecretStore
         catch { }
     }
 
-    static byte[] Protect(ReadOnlySpan<byte> plain)
+    static byte[] Protect(ReadOnlySpan<byte> plain, int flags)
     {
         var input = plain.ToArray();
         var inHandle = GCHandle.Alloc(input, GCHandleType.Pinned);
@@ -109,7 +117,7 @@ public sealed class DpapiSecretStore : IRemoteSecretStore
         {
             var inBlob = new DATA_BLOB { cbData = input.Length, pbData = inHandle.AddrOfPinnedObject() };
             var entBlob = new DATA_BLOB { cbData = Entropy.Length, pbData = entHandle.AddrOfPinnedObject() };
-            if (!CryptProtectData(ref inBlob, "MyIsland.Remote", ref entBlob, nint.Zero, nint.Zero, CryptProtectUiForbidden, out outBlob))
+            if (!CryptProtectData(ref inBlob, "MyIsland.Remote", ref entBlob, nint.Zero, nint.Zero, flags, out outBlob))
                 throw new InvalidOperationException($"DPAPI CryptProtectData failed: {Marshal.GetLastWin32Error()}");
             var result = new byte[outBlob.cbData];
             Marshal.Copy(outBlob.pbData, result, 0, outBlob.cbData);

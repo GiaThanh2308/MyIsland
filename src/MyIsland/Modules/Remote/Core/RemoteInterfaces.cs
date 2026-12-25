@@ -123,10 +123,61 @@ public interface IRemoteTranscriptSource
     bool IsAvailable { get; }
 }
 
-/// <summary>Phase 4 contract: whitelisted project session runner.</summary>
+/// <summary>Phase 4 contract: whitelisted project metadata exposed to Remote Companion.</summary>
+public sealed record RemoteProjectWhitelistEntry(
+    string ProjectId,
+    string Alias,
+    string Path,
+    IReadOnlyList<string> AllowedProviders);
+
+/// <summary>Provides user-whitelisted project directories allowed for remote agent sessions.</summary>
+public interface IRemoteProjectCatalog
+{
+    IReadOnlyList<RemoteProjectWhitelistEntry> GetProjects();
+    string DataDir { get; }
+}
+
+/// <summary>Launch specification built strictly from validated whitelist entries and allowlisted options.</summary>
+public sealed record RemoteSessionLaunchSpec(
+    string SessionId,
+    string RunId,
+    string Provider,
+    string WorkingDirectory,
+    string Prompt,
+    string? Model,
+    string PermissionMode,
+    bool IsResume);
+
+/// <summary>Abstraction over a managed agent child process bound to a Job Object.</summary>
+public interface IRemoteSessionProcess : IDisposable
+{
+    int ExitCode { get; }
+    bool HasExited { get; }
+    event Action<string>? OutputReceived;
+    event Action<string>? ErrorReceived;
+    Task WaitForExitAsync(CancellationToken ct);
+    Task SendLineAsync(string line, CancellationToken ct);
+    void CloseInput();
+    void RequestCancel(TimeSpan gracePeriod);
+}
+
+/// <summary>Creates managed agent processes without invoking a raw shell.</summary>
+public interface IRemoteSessionProcessFactory
+{
+    bool IsProviderAvailable(string provider);
+    IRemoteSessionProcess Start(RemoteSessionLaunchSpec spec);
+}
+
+/// <summary>Phase 4 contract: whitelisted project session runner and realtime chat controller.</summary>
 public interface IRemoteSessionRunner
 {
     bool IsAvailable { get; }
+    ProjectsResponse GetProjects();
+    SessionsListResponse ListSessions(string? status = null, string? provider = null, string? projectId = null, int limit = 20);
+    SessionSummaryDto GetSession(string sessionId);
+    StartSessionResponse StartSession(StartSessionRequest req, string deviceId);
+    SendMessageResponse SendMessage(string sessionId, SendMessageRequest req, string deviceId);
+    CancelSessionResponse CancelSession(string sessionId, string deviceId);
 }
 
 /// <summary>Local PC UI control interface (never exposed over HTTP).</summary>

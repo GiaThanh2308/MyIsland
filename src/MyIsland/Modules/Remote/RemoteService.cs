@@ -6,9 +6,10 @@ using MyIsland.Modules.Remote.Core;
 namespace MyIsland.Modules.Remote;
 
 /// <summary>
-/// Orchestrates the Remote Companion bridge inside MyIsland.exe.
-/// Strictly honors ReadOnly / Diagnostic mode: no ports opened, no Credential Manager / DPAPI access,
-/// no disk writes, and no background threads during --snapshot, --smoke-test, or --measure.
+/// WPF adapter orchestrating the headless <see cref="RemoteHost"/> inside MyIsland.exe.
+/// Strictly honors ReadOnly / Diagnostic mode: never instantiates RemoteHost, opens no ports,
+/// accesses no Credential Manager / DPAPI secrets, writes nothing to disk, and spawns no threads
+/// during --snapshot, --smoke-test, or --measure.
 /// </summary>
 public sealed class RemoteService : IRemoteHostControl, IDisposable
 {
@@ -17,22 +18,16 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
     readonly RemoteSettings _settings;
     readonly bool _readOnly;
 
-    RemoteSecretStore? _secrets;
-    JsonDeviceStore? _deviceStore;
-    TokenService? _tokens;
-    PairingService? _pairing;
-    RemoteTransferHistory? _history;
-    FileAccessService? _files;
-    RemoteEventHub? _events;
-    RemoteBridgeServer? _server;
+    RemoteHost? _host;
     Timer? _pairingCountdownTimer;
     DateTimeOffset? _pairingExpiryUtc;
 
     public RemoteSettings Settings => _settings;
     public RemoteState State => _state;
     public bool IsReadOnly => _readOnly;
-    public bool IsRunning => _server?.IsRunning ?? false;
-    public string? ActiveBindUrl => _server?.ActiveBaseUrl;
+    public bool IsRunning => _host?.IsRunning ?? false;
+    public string? ActiveBindUrl => _host?.ActiveBindUrl;
+    public RemoteHost? Host => _host;
 
     public RemoteService(ModuleContext ctx, RemoteState state)
     {
@@ -151,6 +146,43 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
         }
     }
 
+    public bool AddProjectWhitelist(string rawFolder, string? alias = null)
+    {
+        ClearError();
+        if (!PathGuard.TryValidateWhitelistRoot(rawFolder, Paths.DataDir, out var canonical, out var reason))
+        {
+            ShowError(reason);
+            return false;
+        }
+        if (_settings.ProjectWhitelist.Any(p => string.Equals(p.Path, canonical, StringComparison.OrdinalIgnoreCase)))
+        {
+            ShowError("That project folder is already whitelisted.");
+            return false;
+        }
+        var label = string.IsNullOrWhiteSpace(alias)
+            ? Path.GetFileName(canonical.TrimEnd(Path.DirectorySeparatorChar))
+            : alias.Trim();
+        if (string.IsNullOrWhiteSpace(label)) label = "Project";
+        _settings.ProjectWhitelist.Add(new RemoteProjectSetting
+        {
+            Alias = label,
+            Path = canonical,
+            AllowedProviders = ["claude", "codex"],
+        });
+        SaveSettings();
+        RefreshProjectsView();
+        return true;
+    }
+
+    public void RemoveProjectWhitelist(string path)
+    {
+        if (_settings.ProjectWhitelist.RemoveAll(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)) > 0)
+        {
+            SaveSettings();
+            RefreshProjectsView();
+        }
+    }
+
     public void SetDefaultScope(string scope, bool enabled)
     {
         if (!RemoteScopes.IsValid(scope)) return;
@@ -177,7 +209,7 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
             return;
 
         var baseUrl = ActiveBindUrl ?? $"http://{_settings.BindAddress}:{_settings.Port}";
-        var info = _pairing!.OpenPairing(baseUrl, _settings.DefaultScopes, _settings.RequireE2ee);
+        var info = _host!.Pairing.OpenPairing(baseUrl, _settings.DefaultScopes, _settings.RequireE2ee);
         _pairingExpiryUtc = info.ExpiresAt;
         _state.PairingUrl = info.PairingUrl;
         _state.IsPairingOpen = true;
@@ -189,7 +221,7 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
     public void CancelPairing()
     {
         StopPairingTimer();
-        _pairing?.CancelPairing();
+        _host?.Pairing.CancelPairing();
         _pairingExpiryUtc = null;
         _state.IsPairingOpen = false;
         _state.PairingUrl = "";
@@ -206,9 +238,9 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
             _state.HasDevices = _state.Devices.Count > 0;
             return;
         }
-        if (_pairing?.RevokeDevice(deviceId) == true)
+        if (_host?.Pairing.RevokeDevice(deviceId) == true)
         {
-            _events?.DisconnectDevice(deviceId, "revoked");
+            _host.Events.DisconnectDevice(deviceId, "revoked");
             RefreshDevicesView();
         }
     }
@@ -221,8 +253,8 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
             _state.HasDevices = false;
             return;
         }
-        _events?.DisconnectAll("revoke_all");
-        _pairing?.RevokeAll();
+        _host?.Events.DisconnectAll("revoke_all");
+        _host?.Pairing.RevokeAll();
         CancelPairing();
         RefreshDevicesView();
     }
@@ -230,7 +262,7 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
     public void Stop()
     {
         StopPairingTimer();
-        _server?.Stop();
+        _host?.Stop();
         _state.IsRunning = false;
         UpdateStatusText();
     }
@@ -240,8 +272,8 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
     public void Dispose()
     {
         StopPairingTimer();
-        _server?.Dispose();
-        _files?.Dispose();
+        _host?.Dispose();
+        _host = null;
     }
 
     bool TryStart()
@@ -249,10 +281,10 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
         EnsureCoreInitialized();
         try
         {
-            if (!_server!.IsRunning)
-                _server.Start(_settings.BindAddress, _settings.Port);
+            if (!_host!.IsRunning)
+                _host.Start(_settings.BindAddress, _settings.Port);
             _state.IsRunning = true;
-            _state.BindSummary = FormatBindSummary(_server.BoundAddress?.ToString() ?? _settings.BindAddress, _server.BoundPort);
+            _state.BindSummary = FormatBindSummary(_host.Server.BoundAddress?.ToString() ?? _settings.BindAddress, _host.BoundPort);
             UpdateStatusText();
             return true;
         }
@@ -267,32 +299,42 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
 
     void EnsureCoreInitialized()
     {
-        if (_server is not null) return;
+        if (_host is not null) return;
         var remoteDir = Path.Combine(Paths.DataDir, "remote");
-        _secrets = new RemoteSecretStore(Path.Combine(remoteDir, "secrets"));
-        _deviceStore = new JsonDeviceStore(Path.Combine(remoteDir, "devices.json"));
-        _tokens = new TokenService(_secrets);
-        _pairing = new PairingService(_tokens, _deviceStore);
-        _history = new RemoteTransferHistory(Path.Combine(remoteDir, "transfers.json"));
-        _events = new RemoteEventHub();
-        var catalog = new RemoteFileCatalogAdapter(_ctx.Settings, _settings, Paths.DataDir);
-        _files = new FileAccessService(catalog, _history, _settings.MaxUploadBytes);
-        _server = new RemoteBridgeServer(
-            _pairing,
-            _deviceStore,
-            _files,
-            _events,
+        var timeoutSec = Math.Clamp(_settings.SessionTimeoutSeconds, 30, 3600);
+        var config = new RemoteHostConfig
+        {
+            DataDir = Paths.DataDir,
+            BindAddress = _settings.BindAddress,
+            Port = _settings.Port,
+            PcLabel = _settings.ResolvePcLabel(),
+            RequireE2ee = _settings.RequireE2ee,
+            MaxUploadBytes = _settings.MaxUploadBytes,
+            MaxConcurrentRuns = Math.Clamp(_settings.MaxConcurrentRuns, 1, 8),
+            RunTimeout = TimeSpan.FromSeconds(timeoutSec),
+            IsDesktopOnline = true,
+            UseLocalMachineDpapi = false,
+        };
+        var secrets = new RemoteSecretStore(Path.Combine(remoteDir, "secrets"));
+        var fileCatalog = new RemoteFileCatalogAdapter(_ctx.Settings, _settings, Paths.DataDir);
+        var projectCatalog = new RemoteProjectCatalogAdapter(_settings, Paths.DataDir);
+        _host = new RemoteHost(
+            config,
+            fileCatalog,
+            projectCatalog,
+            secretStore: secrets,
+            webAssets: new RemoteWebAssets(dataDir: Paths.DataDir),
             pcLabel: () => _settings.ResolvePcLabel(),
-            requireE2ee: () => _settings.RequireE2ee,
-            webAssets: new RemoteWebAssets(dataDir: Paths.DataDir));
-        _server.LogWarning += msg => Log.Warn(msg);
-        _server.DevicesChanged += () => _ctx.Bus.Run(OnDevicesChanged);
-        _history.Recorded += _ => _ctx.Bus.Run(RefreshTransfersView);
+            requireE2ee: () => _settings.RequireE2ee);
+        _host.LogWarning += msg => Log.Warn(msg);
+        _host.DevicesChanged += () => _ctx.Bus.Run(OnDevicesChanged);
+        _host.TransferRecorded += _ => _ctx.Bus.Run(RefreshTransfersView);
+        _host.ActiveRunsChanged += count => _ctx.Bus.Run(() => _state.ActiveSessionRuns = count);
     }
 
     void OnDevicesChanged()
     {
-        if (_pairing is not null && !_pairing.IsPairingOpen && _state.IsPairingOpen)
+        if (_host is not null && !_host.Pairing.IsPairingOpen && _state.IsPairingOpen)
             CancelPairing();
         RefreshDevicesView();
     }
@@ -301,15 +343,16 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
     {
         RefreshDevicesView();
         RefreshWhitelistView();
+        RefreshProjectsView();
         RefreshTransfersView();
         _state.BindSummary = FormatBindSummary(_settings.BindAddress, _settings.Port);
     }
 
     void RefreshDevicesView()
     {
-        if (_deviceStore is null) return;
+        if (_host is null) return;
         _state.Devices.Clear();
-        foreach (var d in _deviceStore.GetAll().Where(x => !x.IsRevoked).OrderByDescending(x => x.LastSeenAt))
+        foreach (var d in _host.DeviceStore.GetAll().Where(x => !x.IsRevoked).OrderByDescending(x => x.LastSeenAt))
         {
             _state.Devices.Add(new RemoteDeviceViewItem
             {
@@ -342,11 +385,36 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
         _state.HasWhitelist = _state.Whitelist.Count > 0;
     }
 
+    void RefreshProjectsView()
+    {
+        _state.Projects.Clear();
+        foreach (var raw in _settings.ProjectWhitelist)
+        {
+            if (!PathGuard.TryValidateWhitelistRoot(raw.Path, Paths.DataDir, out var canonical, out _))
+                continue;
+            var alias = string.IsNullOrWhiteSpace(raw.Alias)
+                ? Path.GetFileName(canonical.TrimEnd(Path.DirectorySeparatorChar))
+                : raw.Alias.Trim();
+            if (string.IsNullOrWhiteSpace(alias)) alias = "Project";
+            var providers = raw.AllowedProviders is { Count: > 0 }
+                ? string.Join(", ", raw.AllowedProviders.Where(SessionRunnerService.AllowedProviders.Contains))
+                : "claude, codex";
+            _state.Projects.Add(new RemoteProjectViewItem
+            {
+                ProjectId = SessionRunnerService.ComputeProjectId(canonical),
+                Alias = alias,
+                Path = canonical,
+                ProvidersText = providers,
+            });
+        }
+        _state.HasProjects = _state.Projects.Count > 0;
+    }
+
     void RefreshTransfersView()
     {
-        if (_history is null) return;
+        if (_host is null) return;
         _state.Transfers.Clear();
-        foreach (var t in _history.GetAll().Take(25))
+        foreach (var t in _host.History.GetAll().Take(25))
         {
             var isReceive = string.Equals(t.Direction, "receive", StringComparison.OrdinalIgnoreCase);
             var glyph = t.Kind == "text" ? "\uE8C8" : isReceive ? "\uE896" : "\uE898";
@@ -444,6 +512,15 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
             Path = @"C:\Users\demo\Documents\SharedDocs",
         });
         _state.HasWhitelist = true;
+
+        _state.Projects.Add(new RemoteProjectViewItem
+        {
+            ProjectId = "prj_demo01",
+            Alias = "MyIsland",
+            Path = @"C:\Users\demo\source\MyIsland",
+            ProvidersText = "claude, codex",
+        });
+        _state.HasProjects = true;
 
         _state.Transfers.Add(new RemoteTransferViewItem
         {

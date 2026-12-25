@@ -197,3 +197,89 @@ public sealed record WsEnvelope(
     string? Id,
     string? Ts,
     JsonElement? Payload);
+
+// ---------- Phase 4: Whitelisted Project Start & Remote Chat v1 ----------
+
+public sealed record ProjectDto(
+    string ProjectId,
+    string Alias,
+    List<string> AvailableProviders,
+    int ActiveRuns);
+
+public sealed record ProjectsResponse(
+    int SchemaVersion,
+    List<ProjectDto> Projects);
+
+public sealed record StartSessionRequest(
+    string ProjectId,
+    string Provider,
+    string Prompt,
+    string? Model,
+    string? PermissionMode,
+    string? ClientRequestId);
+
+public sealed record StartSessionResponse(
+    int SchemaVersion,
+    string SessionId,
+    string RunId,
+    string Status);
+
+public sealed record SendMessageRequest(
+    string Text,
+    string? ClientMessageId);
+
+public sealed record SendMessageResponse(
+    string RunId,
+    string Status);
+
+public sealed record CancelSessionResponse(
+    string SessionId,
+    string Status);
+
+public sealed record SessionSummaryDto(
+    string SessionId,
+    string Provider,
+    string ProjectId,
+    string ProjectAlias,
+    string Title,
+    string Status,
+    string TrackingSource,
+    string UpdatedAt,
+    bool HasTranscript,
+    bool CanContinue,
+    int ActiveRunCount,
+    string? LastError);
+
+public sealed record SessionsListResponse(
+    int SchemaVersion,
+    string Coverage,
+    List<SessionSummaryDto> Sessions,
+    string? NextCursor);
+
+// ---------- Phase 5: Headless RemoteHost Command Queue & Wake-on-LAN ----------
+
+public sealed record HostCommandDto(
+    string CommandId,
+    string Kind,
+    string? SessionId,
+    string? TargetMac,
+    string Status,
+    string CreatedAt,
+    string? CompletedAt,
+    string? Error);
+
+public sealed record HostCommandsResponse(
+    int SchemaVersion,
+    List<HostCommandDto> Commands);
+
+public sealed record WakeOnLanRequest(
+    string MacAddress,
+    string? BroadcastAddress,
+    int? Port);
+
+public sealed record WakeOnLanResponse(
+    int SchemaVersion,
+    bool Sent,
+    string MacAddress,
+    string TargetEndpoint,
+    string? CommandId);

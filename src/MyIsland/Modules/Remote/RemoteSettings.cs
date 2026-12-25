@@ -2,6 +2,13 @@ using MyIsland.Modules.Remote.Core;
 
 namespace MyIsland.Modules.Remote;
 
+public sealed class RemoteProjectSetting
+{
+    public string Alias { get; set; } = "";
+    public string Path { get; set; } = "";
+    public List<string> AllowedProviders { get; set; } = ["claude", "codex"];
+}
+
 /// <summary>
 /// Non-sensitive settings stored in %LocalAppData%\MyIsland\remote.json.
 /// Excluded from SetupCode (never shares ports, IPs, or local paths). Contains NO secrets or tokens.
@@ -22,6 +29,15 @@ public sealed class RemoteSettings
 
     /// <summary>User-whitelisted folders available for read-only browsing and HTTP Range pull.</summary>
     public List<string> WhitelistFolders { get; set; } = [];
+
+    /// <summary>User-whitelisted project folders allowed for remote agent sessions (claude / codex).</summary>
+    public List<RemoteProjectSetting> ProjectWhitelist { get; set; } = [];
+
+    /// <summary>Maximum number of concurrent remote agent session runs (1..8, default 2).</summary>
+    public int MaxConcurrentRuns { get; set; } = SessionRunnerService.DefaultMaxConcurrentRuns;
+
+    /// <summary>Maximum duration for a single remote agent session run in seconds (default 600).</summary>
+    public int SessionTimeoutSeconds { get; set; } = (int)SessionRunnerService.DefaultRunTimeout.TotalSeconds;
 
     /// <summary>Default scope profile granted during QR pairing.</summary>
     public List<string> DefaultScopes { get; set; } = RemoteScopes.DefaultGranted.ToList();
