@@ -1,61 +1,588 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1115">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f5f5f2" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MyIsland">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="format-detection" content="telephone=no">
   <meta name="referrer" content="no-referrer">
   <title>MyIsland Remote</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <main class="shell">
+  <div class="app-layout" id="app-layout">
+    <!-- Topbar (mobile + desktop header) -->
     <header class="topbar">
       <div class="brand">
-        <img src="/icon.svg" alt="" width="24" height="24" class="brand-icon">
-        <span class="brand-name">MyIsland Remote</span>
+        <img src="/icon.svg" alt="" width="28" height="28" class="brand-icon">
+        <div class="brand-text">
+          <span class="brand-name">MyIsland Remote</span>
+          <span id="pc-subtitle" class="brand-sub">Chưa ghép nối</span>
+        </div>
       </div>
-      <span id="status-badge" class="badge">Checking</span>
+      <div class="topbar-status">
+        <button id="queue-pill" type="button" class="pill-btn hidden" aria-label="Hàng đợi đồng bộ">
+          <span id="queue-count">0</span> chờ
+        </button>
+        <span id="conn-badge" class="badge">Đang kiểm tra</span>
+      </div>
     </header>
 
-    <section id="pair-view" class="card">
-      <h1>Pair device</h1>
-      <p class="muted" id="pair-hint">Open the pairing link from your PC Settings QR code to connect.</p>
-      <label class="field">
-        <span class="field-label">Device name</span>
-        <input id="device-name" type="text" maxlength="64" autocomplete="off" placeholder="Phone">
-      </label>
-      <button id="pair-btn" type="button" class="btn-primary" disabled>Pair now</button>
-    </section>
+    <!-- Desktop / iPad Navigation Rail -->
+    <nav class="nav-rail" aria-label="Điều hướng chính">
+      <div class="nav-rail-header">
+        <img src="/icon.svg" alt="" width="28" height="28" class="brand-icon">
+        <div class="brand-text">
+          <span class="brand-name">MyIsland Remote</span>
+          <span id="rail-pc-label" class="brand-sub">Chưa ghép nối</span>
+        </div>
+      </div>
 
-    <section id="connected-view" class="card hidden">
-      <div class="row-between">
-        <div>
-          <h1 id="pc-label">Connected</h1>
-          <p class="muted" id="device-meta"></p>
-        </div>
-        <button id="logout-btn" type="button" class="btn-secondary">Sign out</button>
+      <div class="nav-list" role="tablist" aria-orientation="vertical">
+        <button type="button" class="nav-item active" data-tab="pair" role="tab" aria-selected="true">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"/></svg>
+          <span>Ghép nối</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="files" role="tab" aria-selected="false">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>Tệp</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="approvals" role="tab" aria-selected="false">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+          <span>Duyệt</span>
+          <span id="nav-approval-badge" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="sessions" role="tab" aria-selected="false">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>Phiên</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="chat" role="tab" aria-selected="false">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4z"/></svg>
+          <span>Chat</span>
+        </button>
       </div>
-      <div class="section">
-        <div class="row-between">
-          <h2>File Vault</h2>
-          <button id="refresh-roots-btn" type="button" class="btn-secondary">Refresh</button>
-        </div>
-        <ul id="roots-list" class="list"></ul>
-      </div>
-      <div id="entries-section" class="section hidden">
-        <div class="row-between">
-          <h2 id="entries-title">Files</h2>
-          <button id="entries-back-btn" type="button" class="btn-secondary">Back</button>
-        </div>
-        <ul id="entries-list" class="list"></ul>
-      </div>
-    </section>
 
-    <p id="message" class="message hidden" role="status" aria-live="polite"></p>
-  </main>
+      <div class="nav-rail-footer">
+        <div class="status-line">
+          <span class="status-dot" id="rail-status-dot"></span>
+          <span id="rail-status-text">Ngoại tuyến</span>
+        </div>
+        <div class="muted small" id="rail-ws-text">WS: Chưa mở</div>
+        <div class="muted small" id="rail-e2ee-text">E2EE: Chưa bật</div>
+      </div>
+    </nav>
+
+    <!-- Main Workspace -->
+    <main class="main-content" id="main-content">
+      <!-- Offline / Reconnect Banner -->
+      <div id="net-banner" class="banner hidden" role="status" aria-live="polite">
+        <span id="net-banner-text">Mất kết nối mạng</span>
+        <button id="net-retry-btn" type="button" class="btn-inline">Thử lại</button>
+      </div>
+
+      <!-- Toast / Status Bar -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- TAB 1: PAIRING / DEVICES -->
+      <section id="view-pair" class="view active" aria-label="Ghép nối và thiết bị">
+        <div class="split-grid">
+          <div class="split-pane">
+            <!-- PC Connection Status -->
+            <div class="card">
+              <div class="row-between">
+                <div>
+                  <h1 id="pair-pc-name">Ghép nối PC</h1>
+                  <p class="muted" id="pair-pc-meta">Quét mã QR hoặc dán liên kết từ MyIsland trên Windows.</p>
+                </div>
+                <span id="pair-desktop-pill" class="chip">Chưa rõ</span>
+              </div>
+
+              <div class="kv-grid" id="connection-details">
+                <div class="kv-item">
+                  <span class="kv-label">Máy tính</span>
+                  <span class="kv-val" id="info-pc-label">Chưa kết nối</span>
+                </div>
+                <div class="kv-item">
+                  <span class="kv-label">WebSocket</span>
+                  <span class="kv-val" id="info-ws-state">Chưa mở</span>
+                </div>
+                <div class="kv-item">
+                  <span class="kv-label">Bảo mật kênh</span>
+                  <span class="kv-val" id="info-e2ee-state">Đang kiểm tra</span>
+                </div>
+                <div class="kv-item">
+                  <span class="kv-label">Seq đồng bộ</span>
+                  <span class="kv-val mono" id="info-ws-seq">-</span>
+                </div>
+              </div>
+
+              <div id="fingerprint-box" class="code-box hidden">
+                <div class="row-between">
+                  <span class="kv-label">Vân tay khóa máy chủ (đối chiếu trên PC)</span>
+                </div>
+                <code id="info-fingerprint" class="mono"></code>
+              </div>
+
+              <div id="connected-actions" class="btn-row hidden">
+                <button id="sync-now-btn" type="button" class="btn-secondary">Đồng bộ ngay</button>
+                <button id="logout-btn" type="button" class="btn-danger-outline">Đăng xuất</button>
+              </div>
+            </div>
+
+            <!-- Pairing Form -->
+            <div class="card" id="pair-form-card">
+              <div class="row-between">
+                <h2>Ghép nối thiết bị mới</h2>
+                <button id="scan-qr-btn" type="button" class="btn-secondary btn-sm">Quét QR</button>
+              </div>
+
+              <div id="qr-scanner-box" class="qr-box hidden">
+                <div class="qr-frame">
+                  <video id="qr-video" playsinline muted></video>
+                  <div class="qr-reticle" aria-hidden="true"></div>
+                </div>
+                <div class="row-between">
+                  <span class="muted small" id="qr-status">Đưa mã QR vào khung hình</span>
+                  <button id="qr-stop-btn" type="button" class="btn-secondary btn-sm">Đóng camera</button>
+                </div>
+              </div>
+
+              <label class="field">
+                <span class="field-label">Dán liên kết hoặc mã ghép cặp</span>
+                <div class="input-with-btn">
+                  <input id="pair-code-raw" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="v1.id.code.pubkey.0 hoặc URL /pair#...">
+                  <button id="parse-pair-btn" type="button" class="btn-secondary">Nạp</button>
+                </div>
+              </label>
+
+              <div class="field-row">
+                <label class="field">
+                  <span class="field-label">Pairing ID</span>
+                  <input id="pair-id-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="id một lần">
+                </label>
+                <label class="field">
+                  <span class="field-label">Mã một lần</span>
+                  <input id="pair-secret-input" type="password" autocomplete="off" placeholder="secret code">
+                </label>
+              </div>
+
+              <label class="field">
+                <span class="field-label">Khóa công khai PC (nếu bật E2EE)</span>
+                <input id="pair-pubkey-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="base64url P-256 SPKI (tùy chọn trên Tailscale)">
+              </label>
+
+              <label class="field">
+                <span class="field-label">Tên thiết bị</span>
+                <input id="device-name-input" type="text" maxlength="64" autocomplete="off" placeholder="iPhone của tôi">
+              </label>
+
+              <!-- Tạm khóa: hiện dùng mã hóa Tailscale WireGuard; server-side E2EE envelope chưa bật. -->
+              <label class="toggle-row">
+                <span class="toggle-text">
+                  <span class="toggle-title">Mã hóa đầu-cuối (E2EE AES-256-GCM)</span>
+                  <span class="toggle-hint">Tạm khóa: đang dùng mã hóa Tailscale WireGuard (chưa bật server-side E2EE).</span>
+                </span>
+                <input id="pair-e2ee-toggle" type="checkbox" class="switch" disabled aria-disabled="true">
+              </label>
+
+              <details class="scopes-details">
+                <summary>Quyền yêu cầu (requested_scopes)</summary>
+                <div class="scopes-grid" id="requested-scopes">
+                  <label class="check-item"><input type="checkbox" value="files:read" checked><span>Đọc tệp (files:read)</span></label>
+                  <label class="check-item"><input type="checkbox" value="files:write" checked><span>Gửi tệp (files:write)</span></label>
+                  <label class="check-item"><input type="checkbox" value="agents:approve" checked><span>Duyệt lệnh (agents:approve)</span></label>
+                  <label class="check-item"><input type="checkbox" value="sessions:read" checked><span>Xem phiên (sessions:read)</span></label>
+                  <label class="check-item"><input type="checkbox" value="sessions:start" checked><span>Tạo phiên (sessions:start)</span></label>
+                  <label class="check-item"><input type="checkbox" value="chat:write" checked><span>Chat (chat:write)</span></label>
+                </div>
+              </details>
+
+              <button id="pair-submit-btn" type="button" class="btn-primary">Ghép nối ngay</button>
+            </div>
+          </div>
+
+          <div class="split-pane">
+            <!-- Security & Preferences -->
+            <div class="card">
+              <h2>Bảo mật thiết bị này</h2>
+              <label class="toggle-row">
+                <span class="toggle-text">
+                  <span class="toggle-title">Yêu cầu Face ID / WebAuthn trước khi Allow</span>
+                  <span class="toggle-hint" id="webauthn-hint">Xác thực sinh trắc học cục bộ trước khi gửi lệnh duyệt.</span>
+                </span>
+                <input id="webauthn-toggle" type="checkbox" class="switch">
+              </label>
+              <label class="toggle-row">
+                <span class="toggle-text">
+                  <span class="toggle-title">Chỉ bắt buộc Face ID cho lệnh rủi ro cao</span>
+                  <span class="toggle-hint">Tắt để yêu cầu với mọi lệnh Allow.</span>
+                </span>
+                <input id="webauthn-high-only" type="checkbox" class="switch" checked>
+              </label>
+              <div class="btn-row">
+                <button id="webauthn-enroll-btn" type="button" class="btn-secondary btn-sm">Đăng ký Face ID</button>
+                <button id="webauthn-clear-btn" type="button" class="btn-secondary btn-sm">Xóa khóa cục bộ</button>
+              </div>
+              <div class="divider"></div>
+              <label class="toggle-row">
+                <span class="toggle-text">
+                  <span class="toggle-title">Giữ phiên khi tải lại trang</span>
+                  <span class="toggle-hint">Lưu tạm token trong sessionStorage (tự xóa khi đóng tab/app). Mặc định chỉ giữ trong RAM.</span>
+                </span>
+                <input id="persist-session-toggle" type="checkbox" class="switch">
+              </label>
+            </div>
+
+            <!-- Devices List -->
+            <div class="card">
+              <div class="row-between">
+                <h2>Thiết bị đã ghép nối</h2>
+                <button id="refresh-devices-btn" type="button" class="btn-secondary btn-sm">Làm mới</button>
+              </div>
+              <div id="devices-empty" class="empty-state">Đăng nhập để xem danh sách thiết bị được phép.</div>
+              <ul id="devices-list" class="list"></ul>
+            </div>
+
+            <!-- Offline Sync Queue -->
+            <div class="card">
+              <div class="row-between">
+                <h2>Hàng đợi trạng thái ngoại tuyến</h2>
+                <button id="flush-queue-btn" type="button" class="btn-secondary btn-sm">Gửi lại</button>
+              </div>
+              <p class="muted small">Tin nhắn chat hoặc lệnh hủy khi rớt mạng sẽ chờ ở đây. Lệnh <strong>Allow</strong> tuyệt đối không tự gửi lại ngầm.</p>
+              <div id="queue-empty" class="empty-state">Không có mục nào đang chờ.</div>
+              <ul id="queue-list" class="list"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: FILES -->
+      <section id="view-files" class="view" aria-label="Tệp và hộp thư PC">
+        <div class="split-grid">
+          <div class="split-pane">
+            <!-- Roots -->
+            <div class="card">
+              <div class="row-between">
+                <h1>Tệp được chia sẻ</h1>
+                <button id="refresh-roots-btn" type="button" class="btn-secondary btn-sm">Làm mới</button>
+              </div>
+              <div id="roots-empty" class="empty-state">Ghép nối thiết bị để duyệt thư mục whitelist.</div>
+              <ul id="roots-list" class="list"></ul>
+            </div>
+
+            <!-- Inbox Upload -->
+            <div class="card">
+              <div class="row-between">
+                <h2>Gửi tệp lên Inbox PC</h2>
+                <span class="chip" id="inbox-status-chip">Chunk 4 MB</span>
+              </div>
+              <label class="drop-zone" id="upload-dropzone" for="upload-file-input">
+                <input id="upload-file-input" type="file" multiple class="sr-only">
+                <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7 10l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+                <span class="drop-title">Chọn tệp từ iPhone / iPad</span>
+                <span class="muted small">Hỗ trợ resume bitmap theo từng phần 4 MB khi rớt 4G/5G.</span>
+              </label>
+              <ul id="uploads-list" class="list"></ul>
+
+              <div class="divider"></div>
+              <label class="field">
+                <span class="field-label">Gửi nhanh văn bản hoặc liên kết</span>
+                <textarea id="inbox-text-input" rows="2" placeholder="Dán URL, ghi chú hoặc đoạn mã..."></textarea>
+              </label>
+              <button id="inbox-text-btn" type="button" class="btn-secondary">Gửi lên PC</button>
+            </div>
+          </div>
+
+          <div class="split-pane">
+            <!-- Folder Entries -->
+            <div class="card">
+              <div class="row-between">
+                <div class="min-w-0">
+                  <h2 id="entries-title">Nội dung thư mục</h2>
+                  <p class="muted small mono truncate" id="entries-path">Chọn một mục bên trái</p>
+                </div>
+                <button id="entries-back-btn" type="button" class="btn-secondary btn-sm" disabled>Lên</button>
+              </div>
+              <input id="entries-filter" type="search" placeholder="Lọc tên tệp trong danh sách..." aria-label="Lọc tên tệp">
+              <div id="entries-empty" class="empty-state">Chưa chọn thư mục.</div>
+              <ul id="entries-list" class="list"></ul>
+              <button id="entries-more-btn" type="button" class="btn-secondary hidden">Tải thêm</button>
+            </div>
+
+            <!-- Active Downloads (Range Resume) -->
+            <div class="card">
+              <div class="row-between">
+                <h2>Tải xuống (HTTP Range Resume)</h2>
+                <span class="chip" id="dl-count-chip">0</span>
+              </div>
+              <div id="downloads-empty" class="empty-state">Chưa có tệp nào đang tải.</div>
+              <ul id="downloads-list" class="list"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: AGENTS APPROVAL -->
+      <section id="view-approvals" class="view" aria-label="Phê duyệt Agent">
+        <div class="split-grid">
+          <div class="split-pane">
+            <div class="card">
+              <div class="row-between">
+                <div>
+                  <h1>Hàng đợi phê duyệt</h1>
+                  <p class="muted small" id="approvals-subtitle">Đồng bộ 2 chiều với thẻ Glance trên PC.</p>
+                </div>
+                <button id="refresh-approvals-btn" type="button" class="btn-secondary btn-sm">Làm mới</button>
+              </div>
+              <div id="approvals-unavailable" class="empty-state hidden"></div>
+              <div id="approvals-empty" class="empty-state">Không có yêu cầu phê duyệt nào đang chờ.</div>
+              <ul id="approvals-list" class="list"></ul>
+            </div>
+          </div>
+
+          <div class="split-pane">
+            <div id="approval-detail-empty" class="card empty-state">Chọn một thẻ phê duyệt để xem toàn bộ lệnh và quyết định.</div>
+
+            <article id="approval-detail-card" class="card approval-card hidden">
+              <div class="row-between wrap">
+                <div class="chip-group">
+                  <span id="ap-position" class="badge badge-accent mono">1 of 1</span>
+                  <span id="ap-agent" class="chip">claude</span>
+                  <span id="ap-project" class="chip">project</span>
+                  <span id="ap-risk" class="chip">medium</span>
+                </div>
+                <span id="ap-countdown" class="mono muted small">--:--</span>
+              </div>
+
+              <div>
+                <div class="kv-label" id="ap-tool-label">Công cụ</div>
+                <h2 id="ap-title" class="approval-title">Tool permission</h2>
+              </div>
+
+              <!-- Full command box (never truncated) -->
+              <div class="cmd-wrap">
+                <div class="row-between cmd-header">
+                  <span class="kv-label">Lệnh đầy đủ (không cắt cụt)</span>
+                  <button id="ap-copy-btn" type="button" class="btn-inline">Sao chép</button>
+                </div>
+                <pre id="ap-command" class="cmd-box mono"></pre>
+              </div>
+
+              <div id="ap-detail-wrap" class="cmd-wrap hidden">
+                <span class="kv-label">Chi tiết</span>
+                <pre id="ap-detail" class="cmd-box mono cmd-box-soft"></pre>
+              </div>
+
+              <!-- AskUserQuestion dynamic container -->
+              <div id="ap-questions-box" class="questions-box hidden"></div>
+
+              <!-- Optional deny reason -->
+              <label class="field" id="ap-reason-wrap">
+                <span class="field-label">Lý do từ chối (tùy chọn)</span>
+                <input id="ap-reason-input" type="text" maxlength="200" placeholder="Ví dụ: Không chạy lệnh xóa thư mục">
+              </label>
+
+              <!-- 2-way Controls -->
+              <div id="ap-actions-2way" class="approval-actions">
+                <div id="ap-webauthn-note" class="notice hidden">
+                  <span>Sẽ xác thực <strong>Face ID / WebAuthn</strong> trước khi gửi Allow.</span>
+                </div>
+                <div class="slide-allow" id="slide-allow" role="slider" tabindex="0" aria-label="Slide to allow once" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div class="slide-allow-fill" id="slide-allow-fill"></div>
+                  <span class="slide-allow-label" id="slide-allow-label">Slide to allow once</span>
+                  <div class="slide-allow-thumb" id="slide-allow-thumb" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                  </div>
+                </div>
+                <div class="btn-row">
+                  <button id="ap-deny-btn" type="button" class="btn-danger flex-1">Deny</button>
+                  <button id="ap-ask-pc-btn" type="button" class="btn-secondary">Mở trên PC</button>
+                </div>
+              </div>
+
+              <!-- Fallback non-2way (e.g. Antigravity toast/DB) -->
+              <div id="ap-actions-fallback" class="hidden">
+                <p class="notice">Nguồn này chỉ hỗ trợ xem trạng thái trên điện thoại. Hãy xử lý trực tiếp trên máy tính.</p>
+                <button id="ap-focus-only-btn" type="button" class="btn-primary full-w">Mở trên PC</button>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SESSIONS (Read-only paginated) -->
+      <section id="view-sessions" class="view" aria-label="Lịch sử phiên làm việc">
+        <div class="split-grid">
+          <div class="split-pane">
+            <div class="card">
+              <div class="row-between">
+                <h1>Phiên làm việc</h1>
+                <button id="refresh-sessions-btn" type="button" class="btn-secondary btn-sm">Làm mới</button>
+              </div>
+              <div class="filter-bar">
+                <select id="sess-status-filter" aria-label="Lọc trạng thái">
+                  <option value="all">Mọi trạng thái</option>
+                  <option value="working">Đang chạy</option>
+                  <option value="needs_you">Cần duyệt</option>
+                  <option value="ready">Sẵn sàng</option>
+                  <option value="done">Hoàn tất</option>
+                </select>
+                <select id="sess-provider-filter" aria-label="Lọc agent">
+                  <option value="all">Mọi agent</option>
+                  <option value="claude">Claude</option>
+                  <option value="codex">Codex</option>
+                  <option value="antigravity">Antigravity</option>
+                </select>
+              </div>
+              <div id="sessions-empty" class="empty-state">Ghép nối để xem các phiên trong dự án whitelist.</div>
+              <ul id="sessions-list" class="list"></ul>
+              <button id="sessions-more-btn" type="button" class="btn-secondary hidden">Tải thêm phiên</button>
+            </div>
+          </div>
+
+          <div class="split-pane">
+            <div class="card" id="transcript-card">
+              <div class="row-between wrap">
+                <div class="min-w-0">
+                  <h2 id="tr-title">Timeline hội thoại</h2>
+                  <p class="muted small truncate" id="tr-meta">Chỉ đọc · đã ẩn bí mật nhạy cảm</p>
+                </div>
+                <button id="tr-open-chat-btn" type="button" class="btn-secondary btn-sm hidden">Mở trong Chat</button>
+              </div>
+              <div id="tr-usage-bar" class="kv-grid hidden">
+                <div class="kv-item">
+                  <span class="kv-label">Token</span>
+                  <span class="kv-val mono" id="tr-tokens">-</span>
+                </div>
+                <div class="kv-item">
+                  <span class="kv-label">Chi phí ước tính</span>
+                  <span class="kv-val mono" id="tr-cost">-</span>
+                </div>
+              </div>
+              <button id="tr-load-older-btn" type="button" class="btn-secondary btn-sm hidden">Tải tin nhắn cũ hơn</button>
+              <div id="tr-empty" class="empty-state">Chọn một phiên bên trái để xem timeline.</div>
+              <div id="tr-timeline" class="timeline"></div>
+              <button id="tr-load-newer-btn" type="button" class="btn-secondary btn-sm hidden">Tải tin nhắn mới hơn</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: START & CHAT -->
+      <section id="view-chat" class="view" aria-label="Tạo phiên mới và Chat trực tuyến">
+        <div class="split-grid">
+          <div class="split-pane">
+            <div class="card">
+              <div class="row-between">
+                <h1>Tạo phiên mới</h1>
+                <button id="refresh-projects-btn" type="button" class="btn-secondary btn-sm">Làm mới</button>
+              </div>
+              <div id="projects-empty" class="empty-state hidden">Chưa có dự án whitelist trên PC.</div>
+              <label class="field">
+                <span class="field-label">Dự án (chỉ whitelist trên PC)</span>
+                <select id="chat-project-select">
+                  <option value="">Chọn dự án...</option>
+                </select>
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span class="field-label">Agent</span>
+                  <select id="chat-provider-select">
+                    <option value="claude">claude</option>
+                    <option value="codex">codex</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field-label">Chế độ quyền</span>
+                  <select id="chat-mode-select">
+                    <option value="ask">ask (hỏi duyệt)</option>
+                    <option value="plan">plan (chỉ đọc)</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field">
+                <span class="field-label">Model (tùy chọn)</span>
+                <input id="chat-model-input" type="text" autocomplete="off" placeholder="Để trống dùng mặc định">
+              </label>
+              <label class="field">
+                <span class="field-label">Prompt khởi đầu</span>
+                <textarea id="chat-start-prompt" rows="3" placeholder="Ví dụ: Chạy build và tóm tắt lỗi nếu có."></textarea>
+              </label>
+              <button id="chat-start-btn" type="button" class="btn-primary">Bắt đầu phiên</button>
+            </div>
+
+            <div class="card">
+              <h2>Phiên chat đang hoạt động</h2>
+              <div id="active-chats-empty" class="empty-state">Chưa chọn phiên chat nào.</div>
+              <ul id="active-chats-list" class="list"></ul>
+            </div>
+          </div>
+
+          <div class="split-pane">
+            <div class="card chat-card">
+              <div class="row-between">
+                <div class="min-w-0">
+                  <h2 id="chat-thread-title">Chưa chọn phiên</h2>
+                  <p class="muted small truncate" id="chat-thread-meta">Output stream realtime qua WebSocket v1</p>
+                </div>
+                <button id="chat-stop-btn" type="button" class="btn-danger-outline btn-sm" disabled>Dừng phiên</button>
+              </div>
+
+              <div id="chat-messages" class="chat-stream">
+                <div class="empty-state">Tạo phiên mới hoặc mở từ tab Phiên để bắt đầu chat.</div>
+              </div>
+
+              <div id="chat-tool-bar" class="tool-bar hidden"></div>
+
+              <div class="composer">
+                <textarea id="chat-input" rows="2" placeholder="Nhập tin nhắn tiếp theo..." disabled></textarea>
+                <button id="chat-send-btn" type="button" class="btn-primary" disabled>Gửi</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Bar (iPhone one-handed navigation) -->
+    <nav class="bottom-nav" aria-label="Điều hướng dưới cùng">
+      <button type="button" class="bnav-item active" data-tab="pair" aria-selected="true">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"/></svg>
+        <span>Ghép nối</span>
+      </button>
+      <button type="button" class="bnav-item" data-tab="files" aria-selected="false">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>Tệp</span>
+      </button>
+      <button type="button" class="bnav-item" data-tab="approvals" aria-selected="false">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+        <span>Duyệt</span>
+        <span id="bnav-approval-badge" class="bnav-badge hidden">0</span>
+      </button>
+      <button type="button" class="bnav-item" data-tab="sessions" aria-selected="false">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span>Phiên</span>
+      </button>
+      <button type="button" class="bnav-item" data-tab="chat" aria-selected="false">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4z"/></svg>
+        <span>Chat</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="/js/crypto.js" defer></script>
+  <script src="/js/webauthn.js" defer></script>
+  <script src="/js/ws.js" defer></script>
+  <script src="/js/api.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

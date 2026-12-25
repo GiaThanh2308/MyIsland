@@ -1,18 +1,31 @@
 {
   "name": "MyIsland Remote",
   "short_name": "MyIsland",
-  "description": "Tailscale-ready companion for pairing and whitelisted File Vault access.",
+  "description": "Remote companion for MyIsland PC: pairing, whitelisted files with Range resume, agent approvals, sessions, and chat.",
   "start_url": "/pair",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0f1115",
-  "theme_color": "#0f1115",
+  "orientation": "any",
+  "background_color": "#0e1014",
+  "theme_color": "#0e1014",
   "icons": [
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }
