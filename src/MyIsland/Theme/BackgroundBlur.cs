@@ -17,7 +17,7 @@ public static class BackgroundBlur
     public static string ImportImage(string sourceFile, string? previousManagedPath = null)
     {
         var ext = Path.GetExtension(sourceFile).ToLowerInvariant();
-        if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp")) ext = ".png";
+        if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".mp4")) ext = ".png";
         var dest = Path.Combine(BackgroundsDir, $"bg-{Guid.NewGuid():N}{ext}");
         File.Copy(sourceFile, dest, overwrite: true);
         DeleteManagedFile(previousManagedPath);

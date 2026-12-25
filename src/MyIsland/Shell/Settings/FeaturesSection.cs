@@ -57,7 +57,7 @@ public static class FeaturesSection
                 Choice("card-" + card.Id, cards.Count == 1 ? Loc.T("settings.features.show_home") : Loc.F("settings.features.show_home_named", card.Title), Loc.T("settings.features.show_home_hint"), layout.IsVisible(card.Id), v => layout.SetVisible(card.Id, v));
             foreach (var tab in tabs.Items.Where(t => tabs.OwnerOf(t.Id) == id))
                 Choice("tab-" + tab.Id, Loc.T("settings.features.show_tab"), Loc.T("settings.features.show_tab_hint"), presentation.TabVisible(tab.Id), v => presentation.SetTab(tab.Id, v));
-            var notch = segments.Items.Where(s => segments.OwnerOf(s.Id) == id && s.Slot != SegmentSlot.GameBar).ToList();
+            var notch = segments.Items.Where(s => segments.OwnerOf(s.Id) == id && s.Slot is not (SegmentSlot.GameBar or SegmentSlot.GameBarLyrics)).ToList();
             if (notch.Count > 0)
                 Choice("notch-" + id, Loc.T("settings.features.show_notch"), Loc.T("settings.features.show_notch_hint"),
                     notch.Any(s => s.Presented?.Invoke() ?? presentation.SegmentVisible(s.Id)), v =>

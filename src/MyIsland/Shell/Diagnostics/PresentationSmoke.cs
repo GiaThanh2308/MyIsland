@@ -70,7 +70,7 @@ internal sealed partial class SmokeTest
             var home = W.TabHost.Children.OfType<Border>().First(b => b.Child is HomeView);
             W.RootElement.UpdateLayout();
             if (Outline.Of(home).Contains("Open Features", StringComparison.Ordinal) == false) return "empty Home has no recovery action";
-            p.SetSegments(_h.Segments.Items.Where(s => s.Slot != SegmentSlot.GameBar).Select(s => s.Id), false);
+            p.SetSegments(_h.Segments.Items.Where(s => s.Slot is not (SegmentSlot.GameBar or SegmentSlot.GameBarLyrics)).Select(s => s.Id), false);
             foreach (var (segment, _) in legacySegments) segment.SetPresented!(false);
             await Task.Delay(50);
             if (W.PillStrip.Children.OfType<FrameworkElement>().Any(e => e.Visibility == Visibility.Visible)

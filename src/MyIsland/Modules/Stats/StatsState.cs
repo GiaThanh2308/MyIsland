@@ -30,6 +30,12 @@ public sealed partial class StatsState : ObservableObject
     [ObservableProperty] string _batteryText = "";
     [ObservableProperty] string _batteryGlyph = "";
 
+    // Real-time Game mode FPS (sampled only while Game mode FPS segment is visible).
+    [ObservableProperty] bool _fpsAvailable = true;
+    [ObservableProperty] int? _fpsValue;
+    [ObservableProperty] string _fpsText = "--";
+    [ObservableProperty] string _fpsBrushKey = "TextTertiaryBrush";
+
     /// <summary>True only when GPU counters are available and hold a real reading (hides "GPU n/a" on the pill).</summary>
     public bool ShowGpu => GpuAvailable && !string.IsNullOrWhiteSpace(GpuText)
         && !string.Equals(GpuText, "n/a", StringComparison.OrdinalIgnoreCase) && GpuText != "--";

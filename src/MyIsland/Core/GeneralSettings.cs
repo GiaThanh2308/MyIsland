@@ -8,8 +8,8 @@ public enum ThemeChoice { System, Dark, Light }
 /// <summary>6 curated visual presets for MyIsland surfaces, borders, and typography contrast.</summary>
 public enum VisualPreset { Obsidian, FrostedGlass, LinearSlate, WarmPaper, FluentMica, MonochromeInk }
 
-/// <summary>Where a custom Glass background image is displayed.</summary>
-public enum BackgroundScope { PillOnly, PillAndPanel }
+/// <summary>Where a custom Glass background image or animation is displayed.</summary>
+public enum BackgroundScope { PillOnly, PillAndPanel, PanelOnly }
 
 /// <summary>Music visualizer style in the collapsed Dynamic Island pill.</summary>
 public enum MusicVisualizerStyle { ClassicBars, MirrorWave, PulseRing, EqualizerDots, SpectrumLine, None }
@@ -55,6 +55,8 @@ public sealed partial class GeneralSettings : ObservableObject
     [ObservableProperty] int _backgroundFocalX = 50;
     [ObservableProperty] int _backgroundFocalY = 50;
     [ObservableProperty] int _backgroundScrimOpacity = 55;
+    /// <summary>Play animated GIF/WebP/MP4 backgrounds while the pill is collapsed. Local preference: never in setup codes.</summary>
+    [ObservableProperty] bool _animateBackgroundInPill;
     [ObservableProperty] MusicVisualizerStyle _visualizerStyle = MusicVisualizerStyle.ClassicBars;
     [ObservableProperty] VisualizerColorMode _visualizerColorMode = VisualizerColorMode.Accent;
     [ObservableProperty] IslandStyle _islandStyle = IslandStyle.DynamicIsland;

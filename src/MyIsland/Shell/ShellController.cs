@@ -55,6 +55,7 @@ public sealed class ShellController : IShell
         _vm = new ShellViewModel(settings, () => OpenSettings());
         _w.DataContext = _vm;
         GameMode = new GameModeController(this, store, foreground, segments);
+        GameMode.LyricsEnabledChanged += on => GameModeLyricsChanged?.Invoke(on);
         _editMode = new EditModeController(this, layout);
         _tabReorder = new TabReorderController(this, window);
         Nudge = new NotchNudge(window, this, settings, store, foreground);
@@ -88,6 +89,8 @@ public sealed class ShellController : IShell
 
     public bool IsPinned => _general.Pinned;
     public bool IsGameMode => _mode == ShellMode.GameBar;
+    public bool IsGameModeLyricsEnabled => GameMode.IsLyricsEnabled;
+    public event Action<bool>? GameModeLyricsChanged;
     public bool IsIslandHovered => _w.IsIslandHovered;
     public event Action<bool>? IslandHoverChanged;
     public bool IsEditMode { get => _vm.IsEditMode; set => _vm.IsEditMode = value && _mode == ShellMode.Expanded; }
@@ -180,7 +183,14 @@ public sealed class ShellController : IShell
         {
             Loc.LanguageChanged -= RefreshLocalization;
             _general.PropertyChanged -= OnSetting;
+            DisposeBackdrop();
         };
+        Motion.Changed += OnBackdropMotionChanged;
+        _power = new PowerAndSessionWatcher(_w.Source);
+        _power.Changed += UpdateBackdropPlayback;
+        _backdrop = new AnimatedBackdropController(_w.Dispatcher);
+        _backdrop.FramePresented += OnBackdropFramePresented;
+        _backdrop.MediaFailed += (p, err) => Log.Warn($"Backdrop media failed ({Path.GetFileName(p)}): {err}");
         RefreshLocalization();
         _layout.Changed += () => _store.Save("general", _general);
         _vm.PropertyChanged += (_, e) =>
@@ -225,6 +235,7 @@ public sealed class ShellController : IShell
         if (m != ShellMode.Expanded) _shortcuts.InputCaptured = false;
         _peek?.Dispose(); // the panel or the game bar takes over the pill: a peek never comes back afterwards
         UpdateGlance();
+        UpdateBackdropPlayback();
         ModeChanged?.Invoke(m);
         NotifyCadence();
     }
@@ -814,6 +825,8 @@ public sealed class ShellController : IShell
     }
 
     internal void SetGameBarView(UIElement? view) => _w.SetGameBarView(view);
+    internal void SetGameBarLyricsView(UIElement? view) => _w.SetGameBarLyricsView(view);
+    internal void SetGameBarLyricsVisible(bool visible) => _w.SetGameBarLyricsVisible(visible);
     internal void SetGameBarLayout(double height, double opacity, double offsetX, double offsetY) => _w.SetGameBarLayout(height, opacity, offsetX, offsetY);
     public void AddHwndHook(HwndSourceHook hook) => _w.Source.AddHook(hook);
 
@@ -1030,19 +1043,114 @@ public sealed class ShellController : IShell
 
     CancellationTokenSource? _bgCts;
     System.Windows.Media.Imaging.BitmapSource? _bgBitmap;
+    AnimatedBackdropController? _backdrop;
+    PowerAndSessionWatcher? _power;
+    bool _usingAnimatedBackdrop;
+
+    void OnBackdropMotionChanged()
+    {
+        if (!_w.Dispatcher.CheckAccess()) { _w.Dispatcher.BeginInvoke(OnBackdropMotionChanged); return; }
+        UpdateBackdropPlayback();
+    }
+
+    void OnBackdropFramePresented(WriteableBitmap? frame)
+    {
+        if (!_usingAnimatedBackdrop) return;
+        _bgBitmap = frame;
+        _w.SetBackground(frame, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
+    }
+
+    void UpdateBackdropPlayback()
+    {
+        if (_backdrop is null) return;
+        if (!_w.Dispatcher.CheckAccess()) { _w.Dispatcher.BeginInvoke(UpdateBackdropPlayback); return; }
+
+        var decision = MyIsland.Theme.BackdropMedia.BackdropPlaybackPolicy.Decide(new(
+            HasMedia: _usingAnimatedBackdrop && _backdrop.HasMedia,
+            IsAnimated: _backdrop.IsAnimated,
+            IsExpanded: _mode == ShellMode.Expanded,
+            IsGameBar: _mode == ShellMode.GameBar,
+            Scope: _general.BackgroundScope,
+            AnimateInPill: _general.AnimateBackgroundInPill,
+            MotionEnabled: Motion.Enabled,
+            IsSessionLocked: _power?.IsSessionLocked == true,
+            IsSuspended: _power?.IsSuspended == true,
+            IsBatterySaver: _power?.IsBatterySaver == true,
+            IsOffscreen: _w.Offscreen));
+
+        _backdrop.ApplyDecision(decision);
+    }
+
+    void DisposeBackdrop()
+    {
+        Motion.Changed -= OnBackdropMotionChanged;
+        _bgCts?.Cancel();
+        _bgCts?.Dispose();
+        _bgCts = null;
+        if (_power is not null)
+        {
+            _power.Changed -= UpdateBackdropPlayback;
+            _power.Dispose();
+            _power = null;
+        }
+        if (_backdrop is not null)
+        {
+            _backdrop.FramePresented -= OnBackdropFramePresented;
+            _backdrop.Dispose();
+            _backdrop = null;
+        }
+    }
 
     async Task RefreshBackgroundAsync()
     {
         _bgCts?.Cancel();
         _bgCts?.Dispose();
         var cts = _bgCts = new CancellationTokenSource();
+
         var path = _general.BackgroundImagePath;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        var hasFile = !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+
+        if (!hasFile)
         {
+            _usingAnimatedBackdrop = false;
+            _backdrop?.Clear();
             _bgBitmap = null;
             _w.SetBackground(null, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
             return;
         }
+
+        // Route all potentially animated files (GIF, WebP, MP4) through the streaming Skia/MF pipeline.
+        if (MyIsland.Theme.BackdropMedia.BackdropMediaProbe.IsPotentiallyAnimatedExtension(path))
+        {
+            _usingAnimatedBackdrop = true;
+
+            if (_backdrop is null) return;
+            var ok = await _backdrop.LoadAsync(
+                path,
+                _general.BackgroundBlur,
+                _general.BackgroundFocalX,
+                _general.BackgroundFocalY,
+                offscreen: _w.Offscreen,
+                ct: cts.Token);
+
+            if (cts.IsCancellationRequested) return;
+            if (!ok)
+            {
+                _usingAnimatedBackdrop = false;
+                _bgBitmap = null;
+                _w.SetBackground(null, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
+                return;
+            }
+
+            _bgBitmap = _backdrop.TargetBitmap;
+            _w.SetBackground(_bgBitmap, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
+            UpdateBackdropPlayback();
+            return;
+        }
+
+        // Static image (PNG/JPG/BMP): zero decoder retained in memory.
+        _usingAnimatedBackdrop = false;
+        _backdrop?.Clear();
         var bmp = await ThemeManager.BakeBackgroundAsync(path, _general.BackgroundBlur, cts.Token);
         if (cts.IsCancellationRequested) return;
         _bgBitmap = bmp;
@@ -1063,14 +1171,29 @@ public sealed class ShellController : IShell
                 ThemeManager.Apply(_general);
                 _w.RefreshBackgroundTheme();
                 break;
-            case nameof(GeneralSettings.BackgroundImagePath) or nameof(GeneralSettings.BackgroundBlur):
-                if (e.PropertyName == nameof(GeneralSettings.BackgroundImagePath)) ThemeManager.Apply(_general);
+            case nameof(GeneralSettings.BackgroundImagePath):
+                ThemeManager.Apply(_general);
                 _ = RefreshBackgroundAsync();
+                break;
+            case nameof(GeneralSettings.BackgroundBlur):
+                if (_usingAnimatedBackdrop)
+                    _backdrop?.UpdateVisualParams(_general.BackgroundBlur, _general.BackgroundFocalX, _general.BackgroundFocalY);
+                else
+                    _ = RefreshBackgroundAsync();
                 break;
             case nameof(GeneralSettings.BackgroundScope) or nameof(GeneralSettings.BackgroundFocalX)
                 or nameof(GeneralSettings.BackgroundFocalY) or nameof(GeneralSettings.BackgroundScrimOpacity):
-                if (e.PropertyName == nameof(GeneralSettings.BackgroundScope)) ThemeManager.Apply(_general);
+                if (e.PropertyName == nameof(GeneralSettings.BackgroundScope))
+                {
+                    ThemeManager.Apply(_general);
+                    UpdateBackdropPlayback();
+                }
+                if (_usingAnimatedBackdrop)
+                    _backdrop?.UpdateVisualParams(_general.BackgroundBlur, _general.BackgroundFocalX, _general.BackgroundFocalY);
                 _w.SetBackground(_bgBitmap, _general.BackgroundScope, _general.BackgroundFocalX, _general.BackgroundFocalY, _general.BackgroundScrimOpacity);
+                break;
+            case nameof(GeneralSettings.AnimateBackgroundInPill):
+                UpdateBackdropPlayback();
                 break;
             case nameof(GeneralSettings.IslandStyle):
                 _dwell?.Stop();

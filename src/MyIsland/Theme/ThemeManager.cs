@@ -48,7 +48,7 @@ public static class ThemeManager
 
         var palette = GetPalette(gs.VisualPreset, dark);
         var hasPanelBg = !string.IsNullOrWhiteSpace(gs.BackgroundImagePath)
-            && gs.BackgroundScope == BackgroundScope.PillAndPanel
+            && gs.BackgroundScope is BackgroundScope.PillAndPanel or BackgroundScope.PanelOnly
             && System.IO.File.Exists(gs.BackgroundImagePath);
 
         var surfaceCol = ParseColor(palette.Surface);

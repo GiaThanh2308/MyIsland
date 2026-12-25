@@ -1,0 +1,928 @@
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+
+namespace MyIsland.Modules.Remote.Core;
+
+/// <summary>
+/// Lightweight HTTP/1.1 + minimal RFC 6455 WebSocket v1 server on TcpListener.
+/// Zero ASP.NET Core / Kestrel overhead, zero WPF dependency, clean CancellationToken shutdown.
+/// Strictly binds only 127.0.0.1 or a configured Tailscale IP.
+/// </summary>
+public sealed class RemoteBridgeServer : IDisposable
+{
+    public const int MaxHeaderBytes = 16 * 1024;      // 16 KB
+    public const int MaxJsonBodyBytes = 64 * 1024;    // 64 KB
+    public const int MaxTextBodyBytes = 256 * 1024;   // 256 KB
+    public const int MaxWsFrameBytes = 64 * 1024;     // 64 KB
+    public const int MaxConcurrentConnections = 32;
+    const string WsGuid = "258EAFA5-E914-47DA-95CA-C5AB0C5B11";
+
+    readonly PairingService _pairing;
+    readonly IRemoteDeviceStore _devices;
+    readonly FileAccessService _files;
+    readonly RemoteEventHub _events;
+    readonly RateLimiter _apiLimiter;
+    readonly Func<string> _pcLabel;
+    readonly Func<bool> _requireE2ee;
+    readonly IRemoteAgentBridge? _agents;
+
+    readonly object _lifecycleGate = new();
+    TcpListener? _listener;
+    CancellationTokenSource? _cts;
+    Task? _acceptLoop;
+    SemaphoreSlim? _connSlots;
+    HashSet<string> _allowedHosts = new(StringComparer.OrdinalIgnoreCase);
+
+    public int BoundPort { get; private set; }
+    public IPAddress? BoundAddress { get; private set; }
+    public bool IsRunning { get { lock (_lifecycleGate) return _listener is not null; } }
+    public string? ActiveBaseUrl => IsRunning && BoundAddress is not null
+        ? (BoundAddress.AddressFamily == AddressFamily.InterNetworkV6 ? $"http://[{BoundAddress}]:{BoundPort}" : $"http://{BoundAddress}:{BoundPort}")
+        : null;
+
+    public event Action<string>? LogWarning;
+    public event Action? DevicesChanged;
+
+    public RemoteBridgeServer(
+        PairingService pairing,
+        IRemoteDeviceStore devices,
+        FileAccessService files,
+        RemoteEventHub events,
+        Func<string>? pcLabel = null,
+        Func<bool>? requireE2ee = null,
+        IRemoteAgentBridge? agents = null,
+        RateLimiter? apiLimiter = null)
+    {
+        _pairing = pairing;
+        _devices = devices;
+        _files = files;
+        _events = events;
+        _pcLabel = pcLabel ?? (() => "MYISLAND-PC");
+        _requireE2ee = requireE2ee ?? (() => false);
+        _agents = agents;
+        _apiLimiter = apiLimiter ?? new RateLimiter(
+            maxPerKey: 240,
+            globalMax: 600,
+            window: TimeSpan.FromMinutes(1),
+            lockout: TimeSpan.FromSeconds(15));
+    }
+
+    public void Start(string bindAddress, int port)
+    {
+        if (!RemoteNetworkGuard.TryValidateBind(bindAddress, port, out var ip, out var reason))
+            throw new InvalidOperationException(reason);
+
+        lock (_lifecycleGate)
+        {
+            if (_listener is not null)
+                throw new InvalidOperationException("Remote bridge server is already running.");
+
+            var listener = new TcpListener(ip, port);
+            listener.Start(backlog: 32);
+            var actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+            var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "127.0.0.1",
+                "localhost",
+                ip.ToString(),
+            };
+
+            _allowedHosts = allowed;
+            _listener = listener;
+            BoundAddress = ip;
+            BoundPort = actualPort;
+            _cts = new CancellationTokenSource();
+            _connSlots = new SemaphoreSlim(MaxConcurrentConnections, MaxConcurrentConnections);
+            _acceptLoop = Task.Run(() => AcceptLoopAsync(listener, _connSlots, _cts.Token));
+        }
+    }
+
+    public void Stop()
+    {
+        TcpListener? listener;
+        CancellationTokenSource? cts;
+        Task? loop;
+        SemaphoreSlim? slots;
+        lock (_lifecycleGate)
+        {
+            listener = _listener;
+            cts = _cts;
+            loop = _acceptLoop;
+            slots = _connSlots;
+            _listener = null;
+            _cts = null;
+            _acceptLoop = null;
+            _connSlots = null;
+            BoundPort = 0;
+            BoundAddress = null;
+        }
+        if (listener is null) return;
+
+        _events.DisconnectAll("server_stopping");
+        try { cts?.Cancel(); } catch { }
+        try { listener.Stop(); } catch { }
+        try { loop?.Wait(TimeSpan.FromSeconds(2)); } catch { }
+        cts?.Dispose();
+        slots?.Dispose();
+    }
+
+    public void Dispose() => Stop();
+
+    async Task AcceptLoopAsync(TcpListener listener, SemaphoreSlim slots, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(ct);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (ObjectDisposedException) { break; }
+            catch (SocketException) { if (ct.IsCancellationRequested) break; continue; }
+
+            if (!slots.Wait(0))
+            {
+                try { client.Dispose(); } catch { }
+                continue;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    client.NoDelay = true;
+                    using (client)
+                        await HandleClientAsync(client, ct);
+                }
+                catch (OperationCanceledException) { }
+                catch (IOException) { }
+                catch (SocketException) { }
+                catch (Exception ex)
+                {
+                    LogWarning?.Invoke($"RemoteBridge client error: {ex.Message}");
+                }
+                finally
+                {
+                    try { slots.Release(); } catch (ObjectDisposedException) { }
+                }
+            }, ct);
+        }
+    }
+
+    sealed class PrefixedReadStream(Stream inner, byte[] prefix) : Stream
+    {
+        int _pos;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken ct) => inner.FlushAsync(ct);
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_pos < prefix.Length)
+            {
+                var copy = Math.Min(count, prefix.Length - _pos);
+                Buffer.BlockCopy(prefix, _pos, buffer, offset, copy);
+                _pos += copy;
+                return copy;
+            }
+            return inner.Read(buffer, offset, count);
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (_pos < prefix.Length)
+            {
+                var copy = Math.Min(buffer.Length, prefix.Length - _pos);
+                prefix.AsMemory(_pos, copy).CopyTo(buffer);
+                _pos += copy;
+                return copy;
+            }
+            return await inner.ReadAsync(buffer, ct);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
+            ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct) => inner.WriteAsync(buffer, offset, count, ct);
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default) => inner.WriteAsync(buffer, ct);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    async Task HandleClientAsync(TcpClient client, CancellationToken ct)
+    {
+        var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "unknown";
+        await using var netStream = client.GetStream();
+
+        var (head, leftover) = await ReadHeadAsync(netStream, ct);
+        if (head is null)
+        {
+            await SendErrorAsync(netStream, RemoteErrorCodes.BadRequest, "Malformed HTTP request.", null, null, ct);
+            return;
+        }
+        Stream stream = leftover.Length > 0 ? new PrefixedReadStream(netStream, leftover) : netStream;
+
+        // DNS rebinding / CSRF protection against Host and Origin headers.
+        if (!RemoteNetworkGuard.IsAllowedHostHeader(head.Header("Host"), _allowedHosts))
+        {
+            await SendErrorAsync(netStream, RemoteErrorCodes.Forbidden, "Host header is not allowed.", null, null, ct);
+            return;
+        }
+        if (!RemoteNetworkGuard.IsAllowedOriginHeader(head.Header("Origin"), _allowedHosts))
+        {
+            await SendErrorAsync(netStream, RemoteErrorCodes.Forbidden, "Origin header is not allowed.", null, null, ct);
+            return;
+        }
+
+        // WebSocket upgrade route (/ws/v1).
+        if (string.Equals(head.Path, "/ws/v1", StringComparison.Ordinal)
+            && string.Equals(head.Method, "GET", StringComparison.OrdinalIgnoreCase)
+            && IsWebSocketUpgrade(head))
+        {
+            // Spec v1: NEVER accept Bearer token in query string!
+            if (head.QueryValue("token") is not null || head.QueryValue("access_token") is not null)
+            {
+                await SendErrorAsync(netStream, RemoteErrorCodes.BadRequest, "Do not pass tokens in WebSocket query string.", null, null, ct);
+                return;
+            }
+            await HandleWebSocketAsync(stream, head, ct);
+            return;
+        }
+
+        try
+        {
+            await RouteHttpAsync(stream, head, remoteIp, ct);
+        }
+        catch (RemoteApiException ex)
+        {
+            await SendErrorAsync(netStream, ex.Code, ex.Message, ex.RetryAfterSeconds, ex.Details, ct);
+        }
+    }
+
+    async Task RouteHttpAsync(Stream stream, RemoteHttpHead head, string remoteIp, CancellationToken ct)
+    {
+        var method = head.Method.ToUpperInvariant();
+        var path = head.Path;
+
+        // Global + per-IP rate limit (direct socket IP, never trusting X-Forwarded-For without managed tunnel).
+        if (path != "/api/v1/health" && !_apiLimiter.TryConsume(remoteIp, out var retry))
+            throw new RemoteApiException(RemoteErrorCodes.RateLimited, "Rate limit exceeded.", retry);
+
+        // 1. GET /api/v1/health (public, minimal info)
+        if (path == "/api/v1/health" && method == "GET")
+        {
+            var resp = new HealthResponse(
+                RemoteJson.SchemaVersion,
+                "ok",
+                DesktopOnline: true,
+                E2eeRequired: _requireE2ee(),
+                PairingOpen: _pairing.IsPairingOpen);
+            await SendJsonAsync(stream, 200, resp, ct);
+            return;
+        }
+
+        // 2. POST /api/v1/pair/complete (public, strictly rate-limited)
+        if (path == "/api/v1/pair/complete" && method == "POST")
+        {
+            var body = await ReadFixedBodyAsync(stream, head, MaxJsonBodyBytes, ct);
+            if (!RemoteJson.TryDeserializeStrict<PairCompleteRequest>(body, out var req, out var err) || req is null)
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, err ?? "Invalid request.");
+            var resp = _pairing.CompletePairing(req, remoteIp, _pcLabel());
+            DevicesChanged?.Invoke();
+            await SendJsonAsync(stream, 201, resp, ct);
+            return;
+        }
+
+        // 3. POST /api/v1/auth/refresh
+        if (path == "/api/v1/auth/refresh" && method == "POST")
+        {
+            var body = await ReadFixedBodyAsync(stream, head, MaxJsonBodyBytes, ct);
+            if (!RemoteJson.TryDeserializeStrict<RefreshRequest>(body, out var req, out var err) || req is null)
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, err ?? "Invalid request.");
+            var resp = _pairing.Refresh(req, remoteIp);
+            await SendJsonAsync(stream, 200, resp, ct);
+            return;
+        }
+
+        // --- All routes below require Authorization: Bearer <token> ---
+        var token = head.BearerToken();
+
+        // 4. POST /api/v1/auth/logout
+        if (path == "/api/v1/auth/logout" && method == "POST")
+        {
+            var dev = _pairing.Authenticate(token);
+            _pairing.RevokeDevice(dev.DeviceId);
+            _events.DisconnectDevice(dev.DeviceId, "logout");
+            DevicesChanged?.Invoke();
+            await SendEmptyAsync(stream, 204, ct);
+            return;
+        }
+
+        // 5. GET /api/v1/devices
+        if (path == "/api/v1/devices" && method == "GET")
+        {
+            var dev = _pairing.Authenticate(token);
+            var canSeeAll = dev.Scopes.Contains(RemoteScopes.DevicesRead, StringComparer.Ordinal);
+            var list = _devices.GetAll()
+                .Where(d => canSeeAll || string.Equals(d.DeviceId, dev.DeviceId, StringComparison.Ordinal))
+                .Select(d => new DeviceDto(
+                    d.DeviceId,
+                    d.DeviceName,
+                    d.Scopes,
+                    d.CreatedAt.UtcDateTime.ToString("O"),
+                    d.LastSeenAt.UtcDateTime.ToString("O"),
+                    d.RevokedAt?.UtcDateTime.ToString("O")))
+                .ToList();
+            await SendJsonAsync(stream, 200, new DevicesResponse(RemoteJson.SchemaVersion, list), ct);
+            return;
+        }
+
+        // 6. DELETE /api/v1/devices/{device_id}
+        if (path.StartsWith("/api/v1/devices/", StringComparison.Ordinal) && method == "DELETE")
+        {
+            var dev = _pairing.Authenticate(token);
+            var targetId = path["/api/v1/devices/".Length..];
+            if (string.IsNullOrWhiteSpace(targetId) || targetId.Contains('/'))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid device id.");
+            if (!string.Equals(targetId, dev.DeviceId, StringComparison.Ordinal)
+                && !dev.Scopes.Contains(RemoteScopes.DevicesRead, StringComparer.Ordinal))
+                throw new RemoteApiException(RemoteErrorCodes.Forbidden, "Cannot revoke another device.");
+            if (!_pairing.RevokeDevice(targetId))
+                throw new RemoteApiException(RemoteErrorCodes.NotFound, "Device not found or already revoked.");
+            _events.DisconnectDevice(targetId, "revoked");
+            DevicesChanged?.Invoke();
+            await SendEmptyAsync(stream, 204, ct);
+            return;
+        }
+
+        // 7. GET /api/v1/files/roots
+        if (path == "/api/v1/files/roots" && method == "GET")
+        {
+            _pairing.Authenticate(token, RemoteScopes.FilesRead);
+            await SendJsonAsync(stream, 200, _files.GetRoots(), ct);
+            return;
+        }
+
+        // 8. GET /api/v1/files/roots/{root_id}/entries?path=&cursor=&limit=50
+        if (path.StartsWith("/api/v1/files/roots/", StringComparison.Ordinal) && path.EndsWith("/entries", StringComparison.Ordinal) && method == "GET")
+        {
+            _pairing.Authenticate(token, RemoteScopes.FilesRead);
+            var mid = path["/api/v1/files/roots/".Length..^"/entries".Length];
+            if (string.IsNullOrWhiteSpace(mid) || mid.Contains('/'))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid root id.");
+            var relPath = head.QueryValue("path");
+            var cursor = head.QueryValue("cursor");
+            var limit = int.TryParse(head.QueryValue("limit"), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLimit)
+                ? parsedLimit
+                : FileAccessService.DefaultPageLimit;
+            await SendJsonAsync(stream, 200, _files.GetEntries(mid, relPath, cursor, limit), ct);
+            return;
+        }
+
+        // 9. HEAD / GET /api/v1/files/pull/{handle}
+        if (path.StartsWith("/api/v1/files/pull/", StringComparison.Ordinal) && method is "GET" or "HEAD")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.FilesRead);
+            var handle = path["/api/v1/files/pull/".Length..];
+            if (string.IsNullOrWhiteSpace(handle) || handle.Contains('/'))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid file handle.");
+            var file = _files.ResolvePullHandle(handle);
+            await SendPullFileAsync(stream, head, file, dev, headOnly: method == "HEAD", ct);
+            return;
+        }
+
+        // 10. POST /api/v1/inbox/uploads
+        if (path == "/api/v1/inbox/uploads" && method == "POST")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.FilesWrite);
+            var body = await ReadFixedBodyAsync(stream, head, MaxJsonBodyBytes, ct);
+            if (!RemoteJson.TryDeserializeStrict<CreateUploadRequest>(body, out var req, out var err) || req is null)
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, err ?? "Invalid request.");
+            await SendJsonAsync(stream, 201, _files.CreateUpload(req, dev.DeviceId), ct);
+            return;
+        }
+
+        // 11. PUT /api/v1/inbox/uploads/{upload_id}/parts?offset=&index=
+        if (path.StartsWith("/api/v1/inbox/uploads/", StringComparison.Ordinal) && path.EndsWith("/parts", StringComparison.Ordinal) && method == "PUT")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.FilesWrite);
+            var uploadId = path["/api/v1/inbox/uploads/".Length..^"/parts".Length];
+            if (!long.TryParse(head.QueryValue("offset"), NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
+                || !int.TryParse(head.QueryValue("index"), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "offset and index query parameters are required.");
+            if (!long.TryParse(head.Header("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var len) || len < 0)
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Valid Content-Length header is required.");
+            var resp = await _files.WriteUploadPartAsync(uploadId, dev.DeviceId, index, offset, stream, len, ct);
+            await SendJsonAsync(stream, 200, resp, ct);
+            return;
+        }
+
+        // 12. POST /api/v1/inbox/uploads/{upload_id}/commit
+        if (path.StartsWith("/api/v1/inbox/uploads/", StringComparison.Ordinal) && path.EndsWith("/commit", StringComparison.Ordinal) && method == "POST")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.FilesWrite);
+            var uploadId = path["/api/v1/inbox/uploads/".Length..^"/commit".Length];
+            var resp = await _files.CommitUploadAsync(uploadId, dev.DeviceId, dev.DeviceName, ct);
+            _events.Publish("file.transfer", new { direction = "receive", name = resp.SavedName, size = resp.Size, state = "done" });
+            await SendJsonAsync(stream, 201, resp, ct);
+            return;
+        }
+
+        // 13. GET / DELETE /api/v1/inbox/uploads/{upload_id}
+        if (path.StartsWith("/api/v1/inbox/uploads/", StringComparison.Ordinal) && method is "GET" or "DELETE")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.FilesWrite);
+            var uploadId = path["/api/v1/inbox/uploads/".Length..];
+            if (string.IsNullOrWhiteSpace(uploadId) || uploadId.Contains('/'))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid upload id.");
+            if (method == "GET")
+            {
+                await SendJsonAsync(stream, 200, _files.GetUploadStatus(uploadId, dev.DeviceId), ct);
+                return;
+            }
+            if (!_files.CancelUpload(uploadId, dev.DeviceId))
+                throw new RemoteApiException(RemoteErrorCodes.NotFound, "Upload not found.");
+            await SendEmptyAsync(stream, 204, ct);
+            return;
+        }
+
+        // 14. POST /api/v1/inbox/text
+        if (path == "/api/v1/inbox/text" && method == "POST")
+        {
+            var dev = _pairing.Authenticate(token, RemoteScopes.FilesWrite);
+            var body = await ReadFixedBodyAsync(stream, head, MaxTextBodyBytes, ct);
+            if (!RemoteJson.TryDeserializeStrict<InboxTextRequest>(body, out var req, out var err) || req is null)
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, err ?? "Invalid request.");
+            var resp = _files.AcceptInboxText(req, dev.DeviceId, dev.DeviceName);
+            await SendJsonAsync(stream, 201, resp, ct);
+            return;
+        }
+
+        // 15. Phase 3 placeholder: approvals return clean 503 desktop_offline when no agent bridge is attached.
+        if (path.StartsWith("/api/v1/approvals", StringComparison.Ordinal))
+        {
+            _pairing.Authenticate(token, RemoteScopes.AgentsApprove);
+            if (_agents is null || !_agents.IsDesktopOnline)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Agent approvals bridge is not available.");
+        }
+
+        throw new RemoteApiException(RemoteErrorCodes.NotFound, "Endpoint not found.");
+    }
+
+    async Task SendPullFileAsync(
+        Stream stream,
+        RemoteHttpHead head,
+        ResolvedPullFile file,
+        RemoteDeviceRecord dev,
+        bool headOnly,
+        CancellationToken ct)
+    {
+        // RFC 9110 If-Match: fail with 412 if client expects a specific ETag that changed.
+        var ifMatch = head.Header("If-Match");
+        if (!string.IsNullOrWhiteSpace(ifMatch) && !RemoteHttpHelpers.ETagMatches(ifMatch, file.ETag))
+            throw new RemoteApiException(RemoteErrorCodes.PreconditionFailed, "File changed on PC (ETag mismatch).");
+
+        var rangeHeader = head.Header("Range");
+        var ifRange = head.Header("If-Range");
+        var applyRange = true;
+        if (!string.IsNullOrWhiteSpace(rangeHeader) && !string.IsNullOrWhiteSpace(ifRange))
+        {
+            // If-Range mismatch -> ignore Range and return 200 full file so client doesn't stitch corrupt bytes.
+            applyRange = RemoteHttpHelpers.ETagMatches(ifRange, file.ETag);
+        }
+
+        long start = 0;
+        long end = Math.Max(0, file.Size - 1);
+        var status = 200;
+        string? contentRange = null;
+
+        if (applyRange && !string.IsNullOrWhiteSpace(rangeHeader))
+        {
+            var kind = RemoteHttpHelpers.ParseRange(rangeHeader, file.Size, out start, out end);
+            if (kind == RemoteRangeKind.Unsatisfiable)
+            {
+                var errBytes = RemoteJson.SerializeUtf8(RemoteErrorCodes.Envelope(RemoteErrorCodes.RangeNotSatisfiable, "Range not satisfiable."));
+                var hdr = BuildHeader(416, "application/json; charset=utf-8", errBytes.Length,
+                    $"Content-Range: bytes */{file.Size}\r\n");
+                await stream.WriteAsync(hdr, ct);
+                if (!headOnly) await stream.WriteAsync(errBytes, ct);
+                await stream.FlushAsync(ct);
+                return;
+            }
+            if (kind == RemoteRangeKind.Satisfiable)
+            {
+                status = 206;
+                contentRange = $"bytes {start}-{end}/{file.Size}";
+            }
+        }
+
+        var contentLength = file.Size == 0 ? 0 : end - start + 1;
+        var extra = new StringBuilder();
+        extra.Append("Accept-Ranges: bytes\r\n");
+        extra.Append("ETag: ").Append(file.ETag).Append("\r\n");
+        extra.Append("Content-Disposition: ").Append(RemoteHttpHelpers.ContentDisposition(file.Name)).Append("\r\n");
+        if (contentRange is not null)
+            extra.Append("Content-Range: ").Append(contentRange).Append("\r\n");
+
+        await stream.WriteAsync(BuildHeader(status, file.Mime, contentLength, extra.ToString()), ct);
+        if (headOnly || contentLength == 0)
+        {
+            await stream.FlushAsync(ct);
+            return;
+        }
+
+        var buf = ArrayPool<byte>.Shared.Rent(128 * 1024);
+        long sent = 0;
+        try
+        {
+            await using var fs = new FileStream(file.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 128 * 1024, useAsync: true);
+            fs.Position = start;
+            var remaining = contentLength;
+            while (remaining > 0)
+            {
+                var toRead = (int)Math.Min(buf.Length, remaining);
+                var read = await fs.ReadAsync(buf.AsMemory(0, toRead), ct);
+                if (read <= 0) break;
+                await stream.WriteAsync(buf.AsMemory(0, read), ct);
+                remaining -= read;
+                sent += read;
+            }
+            await stream.FlushAsync(ct);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buf);
+        }
+
+        _files.RecordPullCompleted(file, dev.DeviceId, dev.DeviceName, sent);
+    }
+
+    // ---------- Minimal RFC 6455 WebSocket v1 ----------
+
+    async Task HandleWebSocketAsync(Stream stream, RemoteHttpHead head, CancellationToken ct)
+    {
+        var key = head.Header("Sec-WebSocket-Key");
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            await SendErrorAsync(stream, RemoteErrorCodes.BadRequest, "Missing Sec-WebSocket-Key.", null, null, ct);
+            return;
+        }
+
+        var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key.Trim() + WsGuid)));
+        var handshake = Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 101 Switching Protocols\r\n" +
+            $"Upgrade: websocket\r\n" +
+            $"Connection: Upgrade\r\n" +
+            $"Sec-WebSocket-Accept: {accept}\r\n" +
+            $"X-Remote-Schema: {RemoteJson.SchemaVersion}\r\n\r\n");
+        await stream.WriteAsync(handshake, ct);
+        await stream.FlushAsync(ct);
+
+        using var wsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        // First frame must be auth within 5 seconds (close code 4001 otherwise).
+        string? firstText;
+        using (var authTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(wsCts.Token, authTimeout.Token))
+        {
+            try { firstText = await ReadWsTextFrameAsync(stream, linked.Token); }
+            catch (OperationCanceledException)
+            {
+                await WriteWsCloseAsync(stream, 4001, "auth_timeout", CancellationToken.None);
+                return;
+            }
+        }
+
+        if (firstText is null) return;
+        RemoteDeviceRecord dev;
+        string? reqId = null;
+        long? lastSeq = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(firstText);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("type", out var tProp) || tProp.GetString() != "auth")
+            {
+                await WriteWsCloseAsync(stream, 4001, "auth_required", CancellationToken.None);
+                return;
+            }
+            if (root.TryGetProperty("id", out var idProp)) reqId = idProp.GetString();
+            if (!root.TryGetProperty("payload", out var payload)
+                || !payload.TryGetProperty("access_token", out var tokProp))
+            {
+                await WriteWsCloseAsync(stream, 4001, "invalid_auth", CancellationToken.None);
+                return;
+            }
+            if (payload.TryGetProperty("last_seq", out var seqProp) && seqProp.TryGetInt64(out var parsedSeq))
+                lastSeq = parsedSeq;
+            dev = _pairing.Authenticate(tokProp.GetString());
+        }
+        catch (RemoteApiException)
+        {
+            await WriteWsTextFrameAsync(stream, RemoteJson.Serialize(new
+            {
+                v = RemoteJson.SchemaVersion,
+                type = "auth.error",
+                id = reqId,
+                payload = new { code = RemoteErrorCodes.Unauthorized, message = "Authentication failed." },
+            }), CancellationToken.None);
+            await WriteWsCloseAsync(stream, 4001, "unauthorized", CancellationToken.None);
+            return;
+        }
+        catch (JsonException)
+        {
+            await WriteWsCloseAsync(stream, 4001, "bad_json", CancellationToken.None);
+            return;
+        }
+
+        var connId = "ws_" + TokenService.GenerateOpaqueToken(6);
+        var queue = Channel.CreateBounded<string>(new BoundedChannelOptions(RemoteEventHub.MaxClientQueueFrames)
+        {
+            FullMode = BoundedChannelFullMode.Wait,
+            SingleReader = true,
+            SingleWriter = false,
+        });
+
+        var clientHandle = new RemoteEventHub.WsClientHandle(
+            connId,
+            dev.DeviceId,
+            msg => queue.Writer.TryWrite(msg),
+            _ => { try { wsCts.Cancel(); } catch { } });
+        _events.Register(clientHandle);
+
+        try
+        {
+            List<SequencedRemoteEvent> replay = [];
+            var resumed = lastSeq is null || _events.TryGetEventsSince(lastSeq.Value, out replay);
+
+            await WriteWsTextFrameAsync(stream, RemoteJson.Serialize(new
+            {
+                v = RemoteJson.SchemaVersion,
+                type = "auth.ok",
+                id = reqId,
+                ts = DateTimeOffset.UtcNow.UtcDateTime.ToString("O"),
+                payload = new
+                {
+                    device_id = dev.DeviceId,
+                    current_seq = _events.CurrentSeq,
+                    resumed,
+                    desktop_online = true,
+                },
+            }), wsCts.Token);
+
+            if (!resumed)
+            {
+                await WriteWsTextFrameAsync(stream, RemoteJson.Serialize(new
+                {
+                    v = RemoteJson.SchemaVersion,
+                    type = "sync.required",
+                    seq = _events.CurrentSeq,
+                    ts = DateTimeOffset.UtcNow.UtcDateTime.ToString("O"),
+                    payload = new { reason = "buffer_overflow", current_seq = _events.CurrentSeq },
+                }), wsCts.Token);
+            }
+            else
+            {
+                foreach (var ev in replay)
+                    queue.Writer.TryWrite(ev.Json);
+            }
+
+            var writerTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var msg in queue.Reader.ReadAllAsync(wsCts.Token))
+                        await WriteWsTextFrameAsync(stream, msg, wsCts.Token);
+                }
+                catch { }
+            }, wsCts.Token);
+
+            while (!wsCts.IsCancellationRequested)
+            {
+                var text = await ReadWsTextFrameAsync(stream, wsCts.Token);
+                if (text is null) break;
+                try
+                {
+                    using var doc = JsonDocument.Parse(text);
+                    var type = doc.RootElement.TryGetProperty("type", out var tp) ? tp.GetString() : null;
+                    if (type == "ping")
+                    {
+                        var clientTs = doc.RootElement.TryGetProperty("payload", out var pl) && pl.TryGetProperty("client_ts", out var ctProp)
+                            ? ctProp.GetString()
+                            : null;
+                        queue.Writer.TryWrite(RemoteJson.Serialize(new
+                        {
+                            v = RemoteJson.SchemaVersion,
+                            type = "pong",
+                            ts = DateTimeOffset.UtcNow.UtcDateTime.ToString("O"),
+                            payload = new { client_ts = clientTs, server_ts = DateTimeOffset.UtcNow.UtcDateTime.ToString("O") },
+                        }));
+                    }
+                }
+                catch (JsonException) { }
+            }
+
+            queue.Writer.TryComplete();
+            await writerTask;
+            await WriteWsCloseAsync(stream, 1000, "closed", CancellationToken.None);
+        }
+        finally
+        {
+            _events.Unregister(connId);
+            queue.Writer.TryComplete();
+        }
+    }
+
+    static bool IsWebSocketUpgrade(RemoteHttpHead head) =>
+        string.Equals(head.Header("Upgrade"), "websocket", StringComparison.OrdinalIgnoreCase)
+        && (head.Header("Connection")?.Contains("upgrade", StringComparison.OrdinalIgnoreCase) ?? false);
+
+    static async Task<string?> ReadWsTextFrameAsync(Stream stream, CancellationToken ct)
+    {
+        var hdr = new byte[2];
+        if (!await ReadExactAsync(stream, hdr, ct)) return null;
+        var opcode = hdr[0] & 0x0F;
+        var masked = (hdr[1] & 0x80) != 0;
+        long len = hdr[1] & 0x7F;
+        if (opcode == 0x08) return null; // Close
+        if (!masked) return null; // RFC 6455: client-to-server frames MUST be masked
+
+        if (len == 126)
+        {
+            var ext = new byte[2];
+            if (!await ReadExactAsync(stream, ext, ct)) return null;
+            len = (ext[0] << 8) | ext[1];
+        }
+        else if (len == 127)
+        {
+            var ext = new byte[8];
+            if (!await ReadExactAsync(stream, ext, ct)) return null;
+            len = 0;
+            for (var i = 0; i < 8; i++) len = (len << 8) | ext[i];
+        }
+
+        if (len < 0 || len > MaxWsFrameBytes) return null;
+        var mask = new byte[4];
+        if (!await ReadExactAsync(stream, mask, ct)) return null;
+        var payload = new byte[len];
+        if (len > 0 && !await ReadExactAsync(stream, payload, ct)) return null;
+        for (var i = 0; i < payload.Length; i++) payload[i] ^= mask[i & 3];
+
+        if (opcode == 0x09) return ""; // Ping ignored at text layer
+        if (opcode == 0x0A) return ""; // Pong
+        return opcode == 0x01 ? Encoding.UTF8.GetString(payload) : null;
+    }
+
+    static async Task WriteWsTextFrameAsync(Stream stream, string text, CancellationToken ct)
+    {
+        var payload = Encoding.UTF8.GetBytes(text);
+        var hdr = BuildWsHeader(0x81, payload.Length);
+        await stream.WriteAsync(hdr, ct);
+        if (payload.Length > 0) await stream.WriteAsync(payload, ct);
+        await stream.FlushAsync(ct);
+    }
+
+    static async Task WriteWsCloseAsync(Stream stream, int code, string reason, CancellationToken ct)
+    {
+        try
+        {
+            var reasonBytes = Encoding.UTF8.GetBytes(reason);
+            var payload = new byte[2 + reasonBytes.Length];
+            payload[0] = (byte)((code >> 8) & 0xFF);
+            payload[1] = (byte)(code & 0xFF);
+            Buffer.BlockCopy(reasonBytes, 0, payload, 2, reasonBytes.Length);
+            var hdr = BuildWsHeader(0x88, payload.Length);
+            await stream.WriteAsync(hdr, ct);
+            await stream.WriteAsync(payload, ct);
+            await stream.FlushAsync(ct);
+        }
+        catch { }
+    }
+
+    static byte[] BuildWsHeader(byte firstByte, int length)
+    {
+        if (length <= 125) return [firstByte, (byte)length];
+        if (length <= 65535) return [firstByte, 126, (byte)(length >> 8), (byte)(length & 0xFF)];
+        var hdr = new byte[10];
+        hdr[0] = firstByte;
+        hdr[1] = 127;
+        for (var i = 0; i < 8; i++) hdr[9 - i] = (byte)((length >> (i * 8)) & 0xFF);
+        return hdr;
+    }
+
+    static async Task<bool> ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
+    {
+        var offset = 0;
+        while (offset < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), ct);
+            if (read <= 0) return false;
+            offset += read;
+        }
+        return true;
+    }
+
+    // ---------- HTTP wire helpers ----------
+
+    static async Task<(RemoteHttpHead? Head, byte[] Leftover)> ReadHeadAsync(NetworkStream stream, CancellationToken ct)
+    {
+        var buf = new byte[MaxHeaderBytes];
+        var filled = 0;
+        while (filled < buf.Length)
+        {
+            var read = await stream.ReadAsync(buf.AsMemory(filled, buf.Length - filled), ct);
+            if (read <= 0) return (null, []);
+            filled += read;
+            var span = buf.AsSpan(0, filled);
+            var end = span.IndexOf("\r\n\r\n"u8);
+            if (end >= 0)
+            {
+                var head = RemoteHttpHelpers.ParseHead(span[..end]);
+                var tailStart = end + 4;
+                var tail = tailStart < filled ? buf[tailStart..filled] : [];
+                return (head, tail);
+            }
+        }
+        return (null, []);
+    }
+
+    static async Task<byte[]> ReadFixedBodyAsync(Stream stream, RemoteHttpHead head, int maxBytes, CancellationToken ct)
+    {
+        var lenHeader = head.Header("Content-Length");
+        if (string.IsNullOrWhiteSpace(lenHeader))
+            return [];
+        if (!long.TryParse(lenHeader, NumberStyles.None, CultureInfo.InvariantCulture, out var len) || len < 0)
+            throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid Content-Length header.");
+        if (len > maxBytes)
+            throw new RemoteApiException(RemoteErrorCodes.PayloadTooLarge, $"Payload exceeds {maxBytes} bytes.");
+        var result = new byte[len];
+        var offset = 0;
+        while (offset < result.Length)
+        {
+            var read = await stream.ReadAsync(result.AsMemory(offset, result.Length - offset), ct);
+            if (read <= 0) throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Unexpected end of request body.");
+            offset += read;
+        }
+        return result;
+    }
+
+    static byte[] BuildHeader(int status, string contentType, long contentLength, string? extraHeaders = null)
+    {
+        var sb = new StringBuilder(256);
+        sb.Append("HTTP/1.1 ").Append(status).Append(' ').Append(RemoteHttpHelpers.Reason(status)).Append("\r\n");
+        sb.Append("Content-Type: ").Append(contentType).Append("\r\n");
+        sb.Append("Content-Length: ").Append(contentLength.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+        sb.Append("Cache-Control: no-store\r\n");
+        sb.Append("Referrer-Policy: no-referrer\r\n");
+        sb.Append("X-Content-Type-Options: nosniff\r\n");
+        sb.Append("X-Remote-Schema: ").Append(RemoteJson.SchemaVersion).Append("\r\n");
+        if (!string.IsNullOrEmpty(extraHeaders)) sb.Append(extraHeaders);
+        sb.Append("Connection: close\r\n\r\n");
+        return Encoding.ASCII.GetBytes(sb.ToString());
+    }
+
+    static async Task SendJsonAsync<T>(Stream stream, int status, T value, CancellationToken ct)
+    {
+        var bytes = RemoteJson.SerializeUtf8(value);
+        await stream.WriteAsync(BuildHeader(status, "application/json; charset=utf-8", bytes.Length), ct);
+        await stream.WriteAsync(bytes, ct);
+        await stream.FlushAsync(ct);
+    }
+
+    static async Task SendEmptyAsync(Stream stream, int status, CancellationToken ct)
+    {
+        await stream.WriteAsync(BuildHeader(status, "text/plain", 0), ct);
+        await stream.FlushAsync(ct);
+    }
+
+    static async Task SendErrorAsync(
+        Stream stream,
+        string code,
+        string message,
+        int? retryAfterSeconds,
+        Dictionary<string, object?>? details,
+        CancellationToken ct)
+    {
+        var status = RemoteErrorCodes.StatusOf(code);
+        var bytes = RemoteJson.SerializeUtf8(RemoteErrorCodes.Envelope(code, message, retryAfterSeconds, details));
+        var extra = retryAfterSeconds is { } ra ? $"Retry-After: {ra}\r\n" : null;
+        await stream.WriteAsync(BuildHeader(status, "application/json; charset=utf-8", bytes.Length, extra), ct);
+        await stream.WriteAsync(bytes, ct);
+        await stream.FlushAsync(ct);
+    }
+}

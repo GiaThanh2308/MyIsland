@@ -43,7 +43,7 @@ public static class SetupCode
             "IslandStyle", "ReduceMotion", "DisabledModules", "CardOrder", "CardVisible", "CardSizes", "TabOrder")),
         new("hotkeys", "Hotkeys", new(typeof(ShortcutSettings), "Keys")),
         new("gamemode", "Game mode", new(typeof(GameModeSettings), "AutoDetect", "Opacity:0.3..1", "Height:16..40",
-            "OffsetX:-1500..1500", "OffsetY:0..400", "Segments")),
+            "OffsetX:-1500..1500", "OffsetY:0..400", "ShowLyrics", "Segments")),
     ];
 
     /// <summary>Shell sections, then every module that shares settings (on or off: its file is there either way).</summary>

@@ -9,6 +9,7 @@ using MyIsland.Modules.Notes;
 using MyIsland.Modules.Notifications;
 using MyIsland.Modules.Office;
 using MyIsland.Modules.Pomodoro;
+using MyIsland.Modules.Remote;
 using MyIsland.Modules.Search;
 using MyIsland.Modules.Stats;
 using MyIsland.Modules.Volume;
@@ -48,6 +49,8 @@ public static class ModuleList
             Shared: new(typeof(WeatherSettings), "Units", "ShowInPill"), Glyph: WeatherModule.Sun, Setup: c => WeatherSetup.Create(c)),
         new("search", "Search", "One search box for clipboard history, files, notes, notifications, tabs and settings, with its own hotkey.", () => new SearchModule(),
             Glyph: "", Tip: ctx => ctx.Shortcuts.GestureOf("search", SearchModule.DefaultKey) is { Length: > 0 } g ? $"Press {g} to search clipboard, files, notes and settings." : null),
+        new("remote", "Remote Companion", "Tailscale-ready REST/WebSocket bridge, QR pairing, and whitelisted file vault for your phone.", () => new RemoteModule(),
+            Glyph: "\uE975", DefaultEnabled: false),
     ];
 
     /// <summary>The welcome tour's Features step: groups in order, each with module ids in order. A module missing here joins the last group.</summary>
@@ -55,7 +58,7 @@ public static class ModuleList
     [
         ("At a glance", ["stats", "media", "weather", "capture", "timer", "volume"]),
         ("Get things done", ["clipboard", "search", "note", "bookmarks", "filetray", "office"]),
-        ("For developers", ["agents", "ai", "notifications"]),
+        ("For developers", ["agents", "ai", "notifications", "remote"]),
     ];
 
     /// <summary>Old module id to the ids it was split into. An old id in DisabledModules turns all of them off.</summary>

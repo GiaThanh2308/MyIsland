@@ -1,0 +1,663 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using MyIsland.Core;
+using MyIsland.Modules;
+using MyIsland.Modules.Remote;
+using MyIsland.Modules.Remote.Core;
+using MyIsland.Shell;
+
+internal static class RemoteCompanionChecks
+{
+    sealed class MemorySecretStore : IRemoteSecretStore
+    {
+        readonly Dictionary<string, byte[]> _map = new(StringComparer.Ordinal);
+        public bool TryGet(string key, out byte[] value)
+        {
+            if (_map.TryGetValue(key, out var raw)) { value = raw.ToArray(); return true; }
+            value = [];
+            return false;
+        }
+        public void Set(string key, ReadOnlySpan<byte> value) => _map[key] = value.ToArray();
+        public void Delete(string key) => _map.Remove(key);
+    }
+
+    sealed class TestFileCatalog(string dataDir, List<RemotePinnedFile> pinned, List<RemoteWhitelistFolder> whitelist, string inbox) : IRemoteFileCatalog
+    {
+        public string DataDir { get; } = dataDir;
+        public IReadOnlyList<RemotePinnedFile> GetPinnedFiles() => pinned;
+        public IReadOnlyList<RemoteWhitelistFolder> GetWhitelistFolders() => whitelist;
+        public string? GetInboxFolder() => inbox;
+    }
+
+    public static void Run()
+    {
+        VerifyCoreIsWpfFree();
+        VerifyNetworkGuard();
+        VerifyPathGuard();
+        VerifyDpapiSecretStoreRoundtrip();
+        VerifyPairingTokensRevokeAndReuseDetection();
+        VerifyRateLimiterAndMemoryCap();
+        VerifyEndToEndHttpRangeUploadRevokeAndWebSocket().GetAwaiter().GetResult();
+        VerifyReadOnlyDiagnosticOpensNoPortOrSecrets();
+    }
+
+    static void VerifyCoreIsWpfFree()
+    {
+        var coreDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "MyIsland", "Modules", "Remote", "Core"));
+        if (!Directory.Exists(coreDir)) return;
+        foreach (var file in Directory.EnumerateFiles(coreDir, "*.cs"))
+        {
+            var text = File.ReadAllText(file);
+            Require(!text.Contains("System.Windows", StringComparison.Ordinal), $"{Path.GetFileName(file)} must not reference System.Windows");
+            Require(!text.Contains("PresentationFramework", StringComparison.Ordinal), $"{Path.GetFileName(file)} must not reference WPF");
+        }
+    }
+
+    static void VerifyNetworkGuard()
+    {
+        Require(RemoteNetworkGuard.TryValidateBind("127.0.0.1", 47831, out var loop, out _) && loop.Equals(IPAddress.Loopback));
+        Require(RemoteNetworkGuard.TryValidateBind("100.84.12.34", 47831, out var ts, out _) && RemoteNetworkGuard.IsTailscaleAddress(ts));
+        Require(RemoteNetworkGuard.TryValidateBind("fd7a:115c:a1e0::1", 47831, out var ts6, out _) && RemoteNetworkGuard.IsTailscaleAddress(ts6));
+        Require(RemoteNetworkGuard.TryValidateBind("127.0.0.1", 0, out _, out _));
+
+        // Forbidden wildcard, public IPs, and reserved Notifications port 47821
+        Require(!RemoteNetworkGuard.TryValidateBind("0.0.0.0", 47831, out _, out _));
+        Require(!RemoteNetworkGuard.TryValidateBind("::", 47831, out _, out _));
+        Require(!RemoteNetworkGuard.TryValidateBind("192.168.1.25", 47831, out _, out _));
+        Require(!RemoteNetworkGuard.TryValidateBind("8.8.8.8", 47831, out _, out _));
+        Require(!RemoteNetworkGuard.TryValidateBind("127.0.0.1", 47821, out _, out _));
+        Require(!RemoteNetworkGuard.TryValidateBind("127.0.0.1", 80, out _, out _));
+
+        // Host & Origin DNS-rebinding protection
+        var allow = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "127.0.0.1", "localhost" };
+        Require(RemoteNetworkGuard.IsAllowedHostHeader("127.0.0.1:47831", allow));
+        Require(!RemoteNetworkGuard.IsAllowedHostHeader("evil.example:47831", allow));
+        Require(RemoteNetworkGuard.IsAllowedOriginHeader(null, allow));
+        Require(RemoteNetworkGuard.IsAllowedOriginHeader("http://127.0.0.1:47831", allow));
+        Require(!RemoteNetworkGuard.IsAllowedOriginHeader("https://attacker.example", allow));
+    }
+
+    static void VerifyPathGuard()
+    {
+        var temp = CreateTempDir();
+        try
+        {
+            var dataDir = Path.Combine(temp, "MyIslandData");
+            var wlDir = Path.Combine(temp, "Shared");
+            var otherDir = Path.Combine(temp, "Outside");
+            Directory.CreateDirectory(dataDir);
+            Directory.CreateDirectory(wlDir);
+            Directory.CreateDirectory(otherDir);
+
+            // Drive roots rejected
+            Require(!PathGuard.TryValidateWhitelistRoot(@"C:\", dataDir, out _, out _));
+            Require(!PathGuard.TryValidateWhitelistRoot(@"D:\", dataDir, out _, out _));
+
+            // App data dir and its parent rejected
+            Require(!PathGuard.TryValidateWhitelistRoot(dataDir, dataDir, out _, out _));
+            Require(!PathGuard.TryValidateWhitelistRoot(Path.Combine(dataDir, "remote"), dataDir, out _, out _));
+            Require(!PathGuard.TryValidateWhitelistRoot(temp, dataDir, out _, out _));
+            Require(!PathGuard.TryValidateWhitelistRoot(PathGuard.DefaultMyIslandDataDir(), dataDir, out _, out _));
+
+            // Credential directories rejected
+            var sshDir = Path.Combine(temp, ".ssh");
+            Directory.CreateDirectory(sshDir);
+            Require(!PathGuard.TryValidateWhitelistRoot(sshDir, dataDir, out _, out _));
+
+            // Valid whitelist folder accepted
+            Require(PathGuard.TryValidateWhitelistRoot(wlDir, dataDir, out var canonicalWl, out _));
+
+            // Traversal, ADS, backslash, double encoding, control/bidi, reserved device names blocked
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "../Outside/secret.txt", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "sub/../../Outside/secret.txt", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "%252e%252e/Outside/secret.txt", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, @"..\Outside\secret.txt", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "report.pdf:stream", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "bad\0name.txt", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "bad\u202Etxt", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "CON.txt", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "COM1", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "id_rsa", dataDir, out _, out _, out _));
+            Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "cert.pfx", dataDir, out _, out _, out _));
+
+            // Valid relative file inside whitelist succeeds
+            var okFile = Path.Combine(wlDir, "hello.txt");
+            File.WriteAllText(okFile, "world");
+            Require(PathGuard.TryResolveInsideRoot(canonicalWl, "hello.txt", dataDir, out var resolved, out var rel, out _));
+            Require(string.Equals(resolved, okFile, StringComparison.OrdinalIgnoreCase) && rel == "hello.txt");
+
+            // Pinned file in MyIsland data dir or credential file blocked
+            var secretFile = Path.Combine(dataDir, "remote", "devices.json");
+            Require(!PathGuard.IsPinnedFileAllowed(secretFile, dataDir, out _, out _));
+            Require(!PathGuard.IsPinnedFileAllowed(Path.Combine(wlDir, "private.key"), dataDir, out _, out _));
+            Require(PathGuard.IsPinnedFileAllowed(okFile, dataDir, out _, out _));
+
+            // Upload name sanitization
+            Require(PathGuard.SanitizeUploadName("../../CON.txt") == "_CON.txt");
+            Require(PathGuard.SanitizeUploadName("a\u202Eb.pdf") == "ab.pdf");
+            Require(PathGuard.SanitizeUploadName("...") == "upload");
+
+            // Reparse point (NTFS directory junction) escape blocked
+            var junctionPath = Path.Combine(wlDir, "junc_escape");
+            if (TryCreateJunction(junctionPath, otherDir))
+            {
+                File.WriteAllText(Path.Combine(otherDir, "secret.txt"), "nope");
+                Require(!PathGuard.TryResolveInsideRoot(canonicalWl, "junc_escape/secret.txt", dataDir, out _, out _, out _));
+            }
+        }
+        finally
+        {
+            TryDeleteDir(temp);
+        }
+    }
+
+    static void VerifyDpapiSecretStoreRoundtrip()
+    {
+        var temp = CreateTempDir();
+        try
+        {
+            var store = new DpapiSecretStore(temp);
+            var secret = RandomNumberGenerator.GetBytes(32);
+            store.Set("test_pepper", secret);
+            Require(store.TryGet("test_pepper", out var loaded));
+            Require(loaded.SequenceEqual(secret));
+            // Raw file on disk must not contain plaintext bytes.
+            var raw = File.ReadAllBytes(Directory.GetFiles(temp, "*.dpapi")[0]);
+            Require(!raw.AsSpan().SequenceEqual(secret));
+            store.Delete("test_pepper");
+            Require(!store.TryGet("test_pepper", out _));
+        }
+        finally
+        {
+            TryDeleteDir(temp);
+        }
+    }
+
+    static void VerifyPairingTokensRevokeAndReuseDetection()
+    {
+        var temp = CreateTempDir();
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var secrets = new MemorySecretStore();
+            var tokens = new TokenService(secrets);
+            var store = new JsonDeviceStore(Path.Combine(temp, "devices.json"));
+            var pairing = new PairingService(tokens, store, now: () => now);
+
+            var info = pairing.OpenPairing("http://127.0.0.1:47831", [RemoteScopes.FilesRead, RemoteScopes.FilesWrite]);
+            // Secret must live in #fragment, never query string.
+            Require(info.PairingUrl.Contains("/pair#v1.", StringComparison.Ordinal));
+            Require(!info.PairingUrl.Contains('?'));
+
+            var parts = info.CompactPayload.Split('.');
+            Require(parts.Length == 5 && parts[0] == "v1");
+            var pid = parts[1];
+            var code = parts[2];
+
+            // Scope ceiling: requesting sessions:start when PC did not allow it must NOT be granted.
+            var paired = pairing.CompletePairing(
+                new PairCompleteRequest(pid, code, "iPhone Test", null, [RemoteScopes.FilesRead, RemoteScopes.SessionsStart]),
+                "127.0.0.1",
+                "TEST-PC");
+            Require(paired.GrantedScopes.SequenceEqual([RemoteScopes.FilesRead]));
+
+            // Plaintext tokens MUST NOT appear in devices.json!
+            var diskJson = File.ReadAllText(store.FilePath);
+            Require(!diskJson.Contains(paired.AccessToken, StringComparison.Ordinal));
+            Require(!diskJson.Contains(paired.RefreshToken, StringComparison.Ordinal));
+
+            // One-time challenge cannot be reused.
+            ExpectApiError(() => pairing.CompletePairing(
+                new PairCompleteRequest(pid, code, "Replay", null, null),
+                "127.0.0.1",
+                "TEST-PC"), RemoteErrorCodes.Gone);
+
+            // Authenticate works with valid scope, fails with missing scope.
+            var auth = pairing.Authenticate(paired.AccessToken, RemoteScopes.FilesRead);
+            Require(auth.DeviceId == paired.DeviceId);
+            ExpectApiError(() => pairing.Authenticate(paired.AccessToken, RemoteScopes.FilesWrite), RemoteErrorCodes.Forbidden);
+
+            // Refresh rotates tokens.
+            var rotated = pairing.Refresh(new RefreshRequest(paired.DeviceId, paired.RefreshToken), "127.0.0.1");
+            Require(rotated.AccessToken != paired.AccessToken && rotated.RefreshToken != paired.RefreshToken);
+            Require(pairing.Authenticate(rotated.AccessToken, RemoteScopes.FilesRead).DeviceId == paired.DeviceId);
+
+            // Reuse of old refresh token revokes the entire device!
+            ExpectApiError(() => pairing.Refresh(new RefreshRequest(paired.DeviceId, paired.RefreshToken), "127.0.0.1"), RemoteErrorCodes.Unauthorized);
+            ExpectApiError(() => pairing.Authenticate(rotated.AccessToken), RemoteErrorCodes.Unauthorized);
+
+            // Challenge expiry & 3-strike lockout.
+            var expInfo = pairing.OpenPairing("http://127.0.0.1:47831");
+            var expParts = expInfo.CompactPayload.Split('.');
+            now = now.AddSeconds(121);
+            ExpectApiError(() => pairing.CompletePairing(
+                new PairCompleteRequest(expParts[1], expParts[2], "Late", null, null),
+                "127.0.0.1",
+                "TEST-PC"), RemoteErrorCodes.Gone);
+
+            var lockInfo = pairing.OpenPairing("http://127.0.0.1:47831");
+            var lockParts = lockInfo.CompactPayload.Split('.');
+            for (var i = 0; i < 3; i++)
+                ExpectApiError(() => pairing.CompletePairing(new PairCompleteRequest(lockParts[1], "wrong", "Brute", null, null), "10.0.0." + i, "TEST-PC"), RemoteErrorCodes.Unauthorized);
+            ExpectApiError(() => pairing.CompletePairing(new PairCompleteRequest(lockParts[1], lockParts[2], "AfterLock", null, null), "10.0.0.9", "TEST-PC"), RemoteErrorCodes.Gone);
+
+            // Revoke all rotates pepper and invalidates existing device tokens.
+            var info2 = pairing.OpenPairing("http://127.0.0.1:47831");
+            var p2 = info2.CompactPayload.Split('.');
+            var paired2 = pairing.CompletePairing(new PairCompleteRequest(p2[1], p2[2], "iPad", null, null), "127.0.0.2", "TEST-PC");
+            Require(pairing.Authenticate(paired2.AccessToken).DeviceId == paired2.DeviceId);
+            pairing.RevokeAll();
+            ExpectApiError(() => pairing.Authenticate(paired2.AccessToken), RemoteErrorCodes.Unauthorized);
+        }
+        finally
+        {
+            TryDeleteDir(temp);
+        }
+    }
+
+    static void VerifyRateLimiterAndMemoryCap()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var limiter = new RateLimiter(
+            maxPerKey: 3,
+            globalMax: 20,
+            window: TimeSpan.FromMinutes(1),
+            lockout: TimeSpan.FromSeconds(30),
+            now: () => now,
+            maxBuckets: 16);
+
+        Require(limiter.TryConsume("1.2.3.4", out _));
+        Require(limiter.TryConsume("1.2.3.4", out _));
+        Require(limiter.TryConsume("1.2.3.4", out _));
+        Require(!limiter.TryConsume("1.2.3.4", out var retry) && retry > 0);
+
+        // Spray many unique IPs: bucket count must remain strictly bounded.
+        for (var i = 0; i < 100; i++)
+            limiter.TryConsume($"10.0.0.{i}", out _);
+        Require(limiter.BucketCount <= 16);
+
+        // After window + lockout elapse, sweep removes expired buckets.
+        now = now.AddMinutes(2);
+        limiter.ForceSweep();
+        Require(limiter.BucketCount == 0);
+    }
+
+    static async Task VerifyEndToEndHttpRangeUploadRevokeAndWebSocket()
+    {
+        var temp = CreateTempDir();
+        try
+        {
+            var dataDir = Path.Combine(temp, "MyIslandData");
+            var wlDir = Path.Combine(temp, "Vault");
+            var inboxDir = Path.Combine(temp, "Inbox");
+            Directory.CreateDirectory(dataDir);
+            Directory.CreateDirectory(wlDir);
+            Directory.CreateDirectory(inboxDir);
+
+            // Create a pinned file & a whitelist file (plus a hidden denied .key file that must never be listed).
+            var sampleBytes = Encoding.UTF8.GetBytes("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-range-test-payload!");
+            var pinnedPath = Path.Combine(temp, "pinned_doc.txt");
+            await File.WriteAllBytesAsync(pinnedPath, sampleBytes);
+            var vaultPath = Path.Combine(wlDir, "vault_file.bin");
+            await File.WriteAllBytesAsync(vaultPath, sampleBytes);
+            await File.WriteAllTextAsync(Path.Combine(wlDir, "secret.key"), "should-be-hidden");
+
+            var wlRootId = FileAccessService.ComputeWhitelistRootId(wlDir);
+            var catalog = new TestFileCatalog(
+                dataDir,
+                [new RemotePinnedFile(pinnedPath)],
+                [new RemoteWhitelistFolder(wlRootId, "Vault", wlDir)],
+                inboxDir);
+
+            var secrets = new MemorySecretStore();
+            var tokens = new TokenService(secrets);
+            var deviceStore = new JsonDeviceStore(Path.Combine(dataDir, "remote", "devices.json"));
+            var pairing = new PairingService(tokens, deviceStore);
+            var history = new RemoteTransferHistory(Path.Combine(dataDir, "remote", "transfers.json"));
+            using var files = new FileAccessService(catalog, history);
+            var events = new RemoteEventHub();
+            using var server = new RemoteBridgeServer(pairing, deviceStore, files, events, () => "TEST-PC");
+            server.Start("127.0.0.1", 0);
+
+            var baseUrl = server.ActiveBaseUrl!;
+            using var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
+
+            // 1. Health endpoint (public, minimal)
+            var healthResp = await http.GetAsync("/api/v1/health");
+            Require(healthResp.StatusCode == HttpStatusCode.OK);
+            var healthJson = await healthResp.Content.ReadAsStringAsync();
+            Require(healthJson.Contains("\"status\":\"ok\"") && !healthJson.Contains(temp, StringComparison.OrdinalIgnoreCase));
+
+            // 2. Unauthorized without token
+            var unauth = await http.GetAsync("/api/v1/files/roots");
+            Require(unauth.StatusCode == HttpStatusCode.Unauthorized);
+
+            // 3. Pair device via REST
+            var pairInfo = pairing.OpenPairing(baseUrl, RemoteScopes.All);
+            var parts = pairInfo.CompactPayload.Split('.');
+            var pairBody = new StringContent(
+                RemoteJson.Serialize(new PairCompleteRequest(parts[1], parts[2], "iPhone E2E", null, RemoteScopes.All.ToList())),
+                Encoding.UTF8,
+                "application/json");
+            var pairResp = await http.PostAsync("/api/v1/pair/complete", pairBody);
+            Require(pairResp.StatusCode == HttpStatusCode.Created);
+            var pairResult = JsonSerializer.Deserialize<PairCompleteResponse>(await pairResp.Content.ReadAsStringAsync(), RemoteJson.Relaxed)!;
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", pairResult.AccessToken);
+
+            // 4. List roots & entries (opaque handles, no OS paths leaked, .key hidden)
+            var roots = JsonSerializer.Deserialize<FileRootsResponse>(await http.GetStringAsync("/api/v1/files/roots"), RemoteJson.Relaxed)!;
+            Require(roots.InboxEnabled && roots.Roots.Count == 2);
+
+            var trayEntries = JsonSerializer.Deserialize<FileEntriesResponse>(await http.GetStringAsync("/api/v1/files/roots/tray/entries"), RemoteJson.Relaxed)!;
+            Require(trayEntries.Entries.Count == 1 && trayEntries.Entries[0].Handle.StartsWith("fh_"));
+            var handle = trayEntries.Entries[0].Handle;
+            var etag = trayEntries.Entries[0].Etag;
+
+            var wlEntriesJson = await http.GetStringAsync($"/api/v1/files/roots/{wlRootId}/entries");
+            Require(!wlEntriesJson.Contains("secret.key", StringComparison.OrdinalIgnoreCase));
+            Require(!wlEntriesJson.Contains(wlDir, StringComparison.OrdinalIgnoreCase));
+
+            // Traversal via HTTP rejected
+            var travResp = await http.GetAsync($"/api/v1/files/roots/{wlRootId}/entries?path=../MyIslandData");
+            Require(travResp.StatusCode == HttpStatusCode.Forbidden);
+
+            // 5. HTTP Range + ETag + If-Range + If-Match + 416
+            using (var rangeReq = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/files/pull/{handle}"))
+            {
+                rangeReq.Headers.TryAddWithoutValidation("Range", "bytes=10-19");
+                rangeReq.Headers.TryAddWithoutValidation("If-Range", etag);
+                using var r = await http.SendAsync(rangeReq);
+                Require(r.StatusCode == HttpStatusCode.PartialContent);
+                Require(r.Content.Headers.ContentRange?.ToString() == $"bytes 10-19/{sampleBytes.Length}");
+                var slice = await r.Content.ReadAsByteArrayAsync();
+                Require(slice.SequenceEqual(sampleBytes[10..20]));
+            }
+
+            // If-Range mismatch -> 200 full file
+            using (var staleRangeReq = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/files/pull/{handle}"))
+            {
+                staleRangeReq.Headers.TryAddWithoutValidation("Range", "bytes=0-4");
+                staleRangeReq.Headers.TryAddWithoutValidation("If-Range", "\"stale-etag\"");
+                using var r = await http.SendAsync(staleRangeReq);
+                Require(r.StatusCode == HttpStatusCode.OK);
+                Require((await r.Content.ReadAsByteArrayAsync()).SequenceEqual(sampleBytes));
+            }
+
+            // If-Match mismatch -> 412 Precondition Failed
+            using (var matchReq = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/files/pull/{handle}"))
+            {
+                matchReq.Headers.TryAddWithoutValidation("If-Match", "\"wrong-etag\"");
+                using var r = await http.SendAsync(matchReq);
+                Require(r.StatusCode == HttpStatusCode.PreconditionFailed);
+            }
+
+            // Out-of-bounds range -> 416 Range Not Satisfiable
+            using (var badRangeReq = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/files/pull/{handle}"))
+            {
+                badRangeReq.Headers.TryAddWithoutValidation("Range", "bytes=9999-");
+                using var r = await http.SendAsync(badRangeReq);
+                Require(r.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable);
+            }
+
+            // 6. Resumable bitmap upload (out-of-order + idempotent retry + 409 missing chunk + SHA-256 verify)
+            var uploadPayload = RandomNumberGenerator.GetBytes(150_000); // > 2 x 64KB chunks
+            var uploadSha = Convert.ToHexStringLower(SHA256.HashData(uploadPayload));
+            const int chunkSize = 64 * 1024;
+
+            var createResp = await http.PostAsync("/api/v1/inbox/uploads", new StringContent(
+                RemoteJson.Serialize(new CreateUploadRequest("resume_test.bin", uploadPayload.Length, chunkSize, uploadSha, "cu_1")),
+                Encoding.UTF8,
+                "application/json"));
+            Require(createResp.StatusCode == HttpStatusCode.Created);
+            var created = JsonSerializer.Deserialize<CreateUploadResponse>(await createResp.Content.ReadAsStringAsync(), RemoteJson.Relaxed)!;
+
+            // Upload chunk 2 FIRST (out of order)
+            var c2 = uploadPayload[(chunkSize * 2)..];
+            using (var r = await http.PutAsync($"/api/v1/inbox/uploads/{created.UploadId}/parts?offset={chunkSize * 2}&index=2", new ByteArrayContent(c2)))
+                Require(r.StatusCode == HttpStatusCode.OK);
+
+            // Commit before chunks 0 and 1 must return 409 Conflict with missing_chunks
+            var premature = await http.PostAsync($"/api/v1/inbox/uploads/{created.UploadId}/commit", null);
+            Require(premature.StatusCode == HttpStatusCode.Conflict);
+            Require((await premature.Content.ReadAsStringAsync()).Contains("missing_chunks"));
+
+            // Upload chunk 0 and retry chunk 0 idempotently
+            var c0 = uploadPayload[..chunkSize];
+            using (var r = await http.PutAsync($"/api/v1/inbox/uploads/{created.UploadId}/parts?offset=0&index=0", new ByteArrayContent(c0)))
+                Require(r.StatusCode == HttpStatusCode.OK);
+            using (var r = await http.PutAsync($"/api/v1/inbox/uploads/{created.UploadId}/parts?offset=0&index=0", new ByteArrayContent(c0)))
+                Require(r.StatusCode == HttpStatusCode.OK);
+
+            var status = JsonSerializer.Deserialize<UploadStatusResponse>(
+                await http.GetStringAsync($"/api/v1/inbox/uploads/{created.UploadId}"),
+                RemoteJson.Relaxed)!;
+            Require(status.ReceivedChunks.SequenceEqual([0, 2]));
+            Require(status.BytesReceivedContiguous == chunkSize);
+            Require(!status.Complete);
+
+            // Upload chunk 1 and commit -> 201 Created + file matches byte-for-byte
+            var c1 = uploadPayload[chunkSize..(chunkSize * 2)];
+            using (var r = await http.PutAsync($"/api/v1/inbox/uploads/{created.UploadId}/parts?offset={chunkSize}&index=1", new ByteArrayContent(c1)))
+                Require(r.StatusCode == HttpStatusCode.OK);
+
+            var commitResp = await http.PostAsync($"/api/v1/inbox/uploads/{created.UploadId}/commit", null);
+            Require(commitResp.StatusCode == HttpStatusCode.Created);
+            var committed = JsonSerializer.Deserialize<CommitUploadResponse>(await commitResp.Content.ReadAsStringAsync(), RemoteJson.Relaxed)!;
+            Require(committed.Sha256 == uploadSha && committed.Size == uploadPayload.Length);
+            Require((await File.ReadAllBytesAsync(Path.Combine(inboxDir, committed.SavedName))).SequenceEqual(uploadPayload));
+
+            // 7. Transfer history recorded both pull and upload
+            Require(history.GetAll().Count >= 2);
+
+            // 8. Phase 3 placeholder returns 503 desktop_offline
+            var approvals = await http.GetAsync("/api/v1/approvals");
+            Require(approvals.StatusCode == HttpStatusCode.ServiceUnavailable);
+            Require((await approvals.Content.ReadAsStringAsync()).Contains(RemoteErrorCodes.DesktopOffline));
+
+            // 9. WebSocket v1 rejects query string token, authenticates via first frame, answers ping
+            await VerifyWebSocketV1Async(server.BoundPort, pairResult.AccessToken);
+
+            // 10. Revoking device immediately invalidates its Bearer token
+            var revokeResp = await http.DeleteAsync($"/api/v1/devices/{pairResult.DeviceId}");
+            Require(revokeResp.StatusCode == HttpStatusCode.NoContent);
+            var afterRevoke = await http.GetAsync("/api/v1/files/roots");
+            Require(afterRevoke.StatusCode == HttpStatusCode.Unauthorized);
+        }
+        finally
+        {
+            TryDeleteDir(temp);
+        }
+    }
+
+    static async Task VerifyWebSocketV1Async(int port, string accessToken)
+    {
+        // Token in query string must be refused with 400
+        using (var rawBad = new TcpClient())
+        {
+            await rawBad.ConnectAsync("127.0.0.1", port);
+            await using var s = rawBad.GetStream();
+            var req = Encoding.ASCII.GetBytes(
+                $"GET /ws/v1?access_token={accessToken} HTTP/1.1\r\n" +
+                $"Host: 127.0.0.1:{port}\r\n" +
+                $"Upgrade: websocket\r\n" +
+                $"Connection: Upgrade\r\n" +
+                $"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+                $"Sec-WebSocket-Version: 13\r\n\r\n");
+            await s.WriteAsync(req);
+            var buf = new byte[512];
+            var n = await s.ReadAsync(buf);
+            Require(Encoding.ASCII.GetString(buf, 0, n).StartsWith("HTTP/1.1 400 "));
+        }
+
+        // Valid upgrade + auth first frame -> auth.ok + ping -> pong
+        using (var raw = new TcpClient())
+        {
+            await raw.ConnectAsync("127.0.0.1", port);
+            await using var s = raw.GetStream();
+            var req = Encoding.ASCII.GetBytes(
+                $"GET /ws/v1 HTTP/1.1\r\n" +
+                $"Host: 127.0.0.1:{port}\r\n" +
+                $"Upgrade: websocket\r\n" +
+                $"Connection: Upgrade\r\n" +
+                $"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+                $"Sec-WebSocket-Version: 13\r\n\r\n");
+            await s.WriteAsync(req);
+            var hs = new byte[512];
+            var hsLen = await s.ReadAsync(hs);
+            Require(Encoding.ASCII.GetString(hs, 0, hsLen).StartsWith("HTTP/1.1 101 "));
+
+            await SendMaskedTextAsync(s, RemoteJson.Serialize(new
+            {
+                v = 1,
+                type = "auth",
+                id = "c1",
+                payload = new { access_token = accessToken, last_seq = 0, subscriptions = new[] { "files" } },
+            }));
+            var authOk = await ReadServerTextAsync(s);
+            Require(authOk.Contains("\"type\":\"auth.ok\""), $"Expected auth.ok, got: {authOk}");
+
+            // Because last_seq=0, server replays the file.transfer event from step 6.
+            var replayed = await ReadServerTextAsync(s);
+            Require(replayed.Contains("\"type\":\"file.transfer\""), $"Expected replayed file.transfer, got: {replayed}");
+
+            await SendMaskedTextAsync(s, RemoteJson.Serialize(new { v = 1, type = "ping", payload = new { client_ts = "t0" } }));
+            var pong = await ReadServerTextAsync(s);
+            Require(pong.Contains("\"type\":\"pong\""), $"Expected pong, got: {pong}");
+        }
+    }
+
+    static void VerifyReadOnlyDiagnosticOpensNoPortOrSecrets()
+    {
+        WpfTestApp.Run(app =>
+        {
+            var store = new SettingsStore { ReadOnly = true };
+            store.Get<RemoteSettings>("remote").Enabled = true;
+            var w = new NotchWindow { Offscreen = true };
+            w.InitHandle();
+            var hotkeys = new HotkeyService(w.Source);
+            var fg = new ForegroundWatcher();
+            try
+            {
+                var gs = store.Get<GeneralSettings>("general");
+                var bus = new EventBus(app.Dispatcher);
+                var cards = new Registry<CardDescriptor>();
+                var tabs = new Registry<TabDescriptor>();
+                var sections = new Registry<SettingsSectionDescriptor>();
+                var segments = new Registry<SegmentDescriptor>();
+                var shortcuts = new Shortcuts(hotkeys, store);
+                var sounds = new Sounds(store);
+                var layout = new CardLayout(cards, gs);
+                var shell = new ShellController(w, gs, store, shortcuts, fg, layout, tabs, sections, segments);
+                var ctx = new ModuleContext
+                {
+                    Bus = bus,
+                    Settings = store,
+                    Hotkeys = hotkeys,
+                    Shortcuts = shortcuts,
+                    Sounds = sounds,
+                    Shell = shell,
+                    Dispatcher = app.Dispatcher,
+                    Cards = cards,
+                    Tabs = tabs,
+                    SettingsSections = sections,
+                    Segments = segments,
+                    Search = new Registry<SearchSource>(),
+                    Diagnostic = true,
+                };
+                var state = new RemoteState();
+                using var svc = new RemoteService(ctx, state);
+                Require(svc.IsReadOnly);
+                Require(!svc.IsRunning);
+                Require(svc.ActiveBindUrl is null);
+                Require(state.HasDevices && state.HasWhitelist && state.HasTransfers);
+            }
+            finally
+            {
+                fg.Dispose();
+                w.Close();
+            }
+        });
+    }
+
+    static async Task SendMaskedTextAsync(NetworkStream s, string json)
+    {
+        var payload = Encoding.UTF8.GetBytes(json);
+        var mask = new byte[] { 0x12, 0x34, 0x56, 0x78 };
+        var frame = new List<byte> { 0x81 };
+        if (payload.Length <= 125) frame.Add((byte)(0x80 | payload.Length));
+        else { frame.Add(0xFE); frame.Add((byte)(payload.Length >> 8)); frame.Add((byte)(payload.Length & 0xFF)); }
+        frame.AddRange(mask);
+        for (var i = 0; i < payload.Length; i++) frame.Add((byte)(payload[i] ^ mask[i & 3]));
+        await s.WriteAsync(frame.ToArray());
+        await s.FlushAsync();
+    }
+
+    static async Task<string> ReadServerTextAsync(NetworkStream s)
+    {
+        var hdr = new byte[2];
+        await s.ReadExactlyAsync(hdr);
+        var len = hdr[1] & 0x7F;
+        if (len == 126)
+        {
+            var ext = new byte[2];
+            await s.ReadExactlyAsync(ext);
+            len = (ext[0] << 8) | ext[1];
+        }
+        var payload = new byte[len];
+        await s.ReadExactlyAsync(payload);
+        return Encoding.UTF8.GetString(payload);
+    }
+
+    static bool TryCreateJunction(string linkPath, string targetPath)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{targetPath}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using var p = Process.Start(psi);
+            p?.WaitForExit(3000);
+            return p?.ExitCode == 0 && Directory.Exists(linkPath);
+        }
+        catch { return false; }
+    }
+
+    static void ExpectApiError(Action action, string expectedCode)
+    {
+        try
+        {
+            action();
+            throw new InvalidOperationException($"Expected RemoteApiException({expectedCode}), but succeeded.");
+        }
+        catch (RemoteApiException ex) when (ex.Code == expectedCode) { }
+    }
+
+    static string CreateTempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"myisland-remote-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    static void TryDeleteDir(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
+    }
+
+    static void Require(bool cond, string? msg = null)
+    {
+        if (!cond) throw new InvalidOperationException(msg ?? "assertion failed");
+    }
+}

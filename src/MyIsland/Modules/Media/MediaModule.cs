@@ -53,6 +53,8 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         ctx.Segments.Register(new SegmentDescriptor("media.glance", SegmentSlot.Glance, 10, () => MediaSegments.Glance(_m)));
         ctx.Segments.Register(new SegmentDescriptor("media.game", SegmentSlot.GameBar, 10, () => MediaSegments.Game(_m),
             "Now playing", "Title and artist, only while something plays."));
+        ctx.Segments.Register(new SegmentDescriptor("media.game.lyrics", SegmentSlot.GameBarLyrics, 10, () => MediaSegments.GameLyrics(_m),
+            "Game bar lyrics"));
 
         ctx.Bus.Subscribe<MediaUnavailable>(_ => { Clear(); _m.IsAvailable = false; _m.IsReady = true; });
         ctx.Bus.Subscribe<MediaSessions>(Apply);
@@ -70,6 +72,7 @@ public sealed class MediaModule : INotchModule, ICadenceAware
             }
         };
         ctx.Shell.TabChanged += _ => { UpdateTicker(); SyncLyrics(); };
+        ctx.Shell.GameModeLyricsChanged += _ => SyncLyrics();
 
         if (ctx.Settings.ReadOnly) { SeedDemo(); return; } // snapshot run: demo track & demo lyrics, never touch OS media sessions or network
         _provider.Start();
@@ -370,8 +373,9 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         }
 
         // Schedule a single one-shot wake-up for the next timestamp only when someone is looking at synced lyrics.
+        var gameLyricsOn = _ctx.Shell.IsGameModeLyricsEnabled;
         var needLive = _m.IsPlaying && _m.HasTimeline && _rate > 0
-            && ((_fast && _ctx.Shell.ActiveTab is "home" or "media") || _cfg.ShowLyricsInPill || _cfg.LyricsBarMode != LyricsBarMode.Off);
+            && ((_fast && _ctx.Shell.ActiveTab is "home" or "media") || _cfg.ShowLyricsInPill || _cfg.LyricsBarMode != LyricsBarMode.Off || gameLyricsOn);
         if (!needLive || idx + 1 >= doc.Lines.Count)
         {
             _lyricTimer.Stop();
@@ -379,8 +383,8 @@ public sealed class MediaModule : INotchModule, ICadenceAware
         }
 
         var remaining = (doc.Lines[idx + 1].Time - pos).TotalMilliseconds / _rate;
-        // Collapsed mode strictly honors the >= 1 s idle rule; expanded Home/Media gets crisp timestamp precision.
-        var minMs = _fast ? 50.0 : 1000.0;
+        // Collapsed mode strictly honors the >= 1 s idle rule; expanded Home/Media and active GameMode lyrics get crisp timestamp precision.
+        var minMs = _fast ? 50.0 : (gameLyricsOn ? 150.0 : 1000.0);
         var delayMs = Math.Clamp(remaining + 20, minMs, 60_000);
         _lyricTimer.Stop();
         _lyricTimer.Interval = TimeSpan.FromMilliseconds(delayMs);

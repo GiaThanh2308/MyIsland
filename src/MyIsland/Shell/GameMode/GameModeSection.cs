@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using MyIsland.Core;
@@ -90,6 +91,9 @@ public static class GameModeSection
         // Segments
         page.Children.Add(Section(Loc.T("settings.gamemode.segments")));
         page.Children.Add(Muted(Loc.T("settings.gamemode.segments_hint")));
+        var lyricsToggle = UiKit.Toggle(s.ShowLyrics, v => { s.ShowLyrics = v; game.SettingsChanged(); });
+        AutomationProperties.SetAutomationId(lyricsToggle, "gamemode-show-lyrics");
+        page.Children.Add(UiKit.Row(Loc.T("settings.gamemode.show_lyrics"), Loc.T("settings.gamemode.show_lyrics_hint"), lyricsToggle));
         foreach (var sd in segments.Items.Where(x => x.Slot == SegmentSlot.GameBar))
         {
             var id = sd.Id;

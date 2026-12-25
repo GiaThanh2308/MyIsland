@@ -28,6 +28,27 @@ internal static class StatsSegments
 
     // ---------- game bar: one element per segment (the shell sets margins and inherits the bar font size) ----------
 
+    /// <summary>"60 FPS": color-coded numeric FPS readout (green >= 55, yellow 30-54, red &lt; 30). Only sampled while visible.</summary>
+    public static FrameworkElement GameFps(StatsState st, Action<bool> wanted)
+    {
+        var value = new Run { FontWeight = FontWeights.SemiBold };
+        UiKit.Bind(value, Run.TextProperty, st, nameof(StatsState.FpsText));
+        var label = Label(" FPS");
+        var t = new TextBlock { VerticalAlignment = VerticalAlignment.Center, MinWidth = 48 };
+        t.Inlines.Add(value);
+        t.Inlines.Add(label);
+
+        void ApplyColor() => value.SetResourceReference(TextElement.ForegroundProperty, st.FpsBrushKey);
+        st.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(StatsState.FpsBrushKey)) ApplyColor();
+        };
+        ApplyColor();
+        UiKit.BindVisible(t, st, nameof(StatsState.FpsAvailable));
+        t.IsVisibleChanged += (_, e) => wanted((bool)e.NewValue);
+        return t;
+    }
+
     public static FrameworkElement GameCpu(StatsState st) => Pair("CPU", st, nameof(StatsState.CpuText), 44);
 
     /// <summary>"GPU 34% 61°C": the temperature shows in the game bar only.</summary>

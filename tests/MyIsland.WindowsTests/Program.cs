@@ -268,6 +268,7 @@ var tests = new List<(string Name, Action Run)>
     ("Dot 3A: Loc EN/VI catalog, zero em-dash, and live culture switch", LocChecks),
     ("Dot 3A: UiScale frame bounds & screen clamp across 0.85, 1.00, 1.20", UiScaleChecks),
     ("Dot 3A: Default tab order places Agents right after Home, swapped with Search", TabOrderChecks),
+    ("Remote Companion: WPF-free core, PathGuard, Range/ETag, resumable upload, QR pairing, revoke, rate limit & WS v1", RemoteCompanionChecks.Run),
 };
 var failures = 0;
 foreach (var (name, run) in tests)
@@ -549,6 +550,7 @@ static void TabOrderChecks()
             Require(agentsTab is not null && searchTab is not null);
             Require(agentsTab!.Order < searchTab!.Order);
             Require(agentsTab.Order == 5 && searchTab.Order == 35);
+            Require(!ModuleList.All.Single(m => m.Id == "remote").DefaultEnabled);
         }
         finally
         {

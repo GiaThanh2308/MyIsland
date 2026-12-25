@@ -333,18 +333,65 @@ public static class AppearanceSection
         visGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.vis_color"), Loc.T("settings.appearance.vis_color_hint"), visColorBox));
         page.Children.Add(UiKit.SettingsGroup(visGroup, Loc.T("settings.appearance.vis_group")));
 
-        // Glass custom background
+        // Glass custom background (static images, GIF, Animated WebP, MP4)
         var bgGroup = new List<FrameworkElement>();
-        var bgPick = new Button { Content = Loc.T("settings.appearance.choose_image") };
+        var bgPick = new Button { Content = Loc.T("settings.appearance.bg_choose_media") };
         var bgClear = new Button { Content = Loc.T("settings.appearance.remove"), Margin = new Thickness(8, 0, 0, 0), IsEnabled = !string.IsNullOrEmpty(gs.BackgroundImagePath) };
+
+        var bgStatus = new TextBlock
+        {
+            Style = (Style)Application.Current.FindResource("Caption"),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(bgStatus, "bg-media-status");
+
+        var bgAnimateToggle = UiKit.Toggle(gs.AnimateBackgroundInPill, v => gs.AnimateBackgroundInPill = v);
+        AutomationProperties.SetAutomationId(bgAnimateToggle, "bg-animate-pill-toggle");
+        var bgAnimateRow = UiKit.SettingsRow(
+            Loc.T("settings.appearance.bg_animate_pill"),
+            Loc.T("settings.appearance.bg_animate_pill_hint"),
+            bgAnimateToggle);
+        AutomationProperties.SetAutomationId(bgAnimateRow, "bg-animate-pill-row");
+
+        var bgPillOnlyHint = new TextBlock
+        {
+            Text = Loc.T("settings.appearance.bg_pill_only_hint"),
+            Style = (Style)Application.Current.FindResource("Caption"),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+            Visibility = Visibility.Collapsed,
+        };
+        bgPillOnlyHint.SetResourceReference(TextBlock.ForegroundProperty, "WarningBrush");
+        AutomationProperties.SetAutomationId(bgPillOnlyHint, "bg-pill-only-hint");
+
+        bool currentBgAnimated = MyIsland.Theme.BackdropMedia.BackdropMediaProbe.ProbeIsAnimated(gs.BackgroundImagePath);
+
+        void SyncAnimatedUi()
+        {
+            bgAnimateRow.Visibility = currentBgAnimated ? Visibility.Visible : Visibility.Collapsed;
+            var showPillHint = currentBgAnimated && gs.BackgroundScope == BackgroundScope.PillOnly && !gs.AnimateBackgroundInPill;
+            bgPillOnlyHint.Visibility = showPillHint ? Visibility.Visible : Visibility.Collapsed;
+        }
+        bgAnimateToggle.Checked += (_, _) => SyncAnimatedUi();
+        bgAnimateToggle.Unchecked += (_, _) => SyncAnimatedUi();
 
         var scopeSeg = new StackPanel { Orientation = Orientation.Horizontal };
         RadioButton? pillAndPanelRadio = null;
-        foreach (var (sc, labelKey) in new[] { (BackgroundScope.PillOnly, "settings.appearance.bg_pill_only"), (BackgroundScope.PillAndPanel, "settings.appearance.bg_pill_panel") })
+        foreach (var (sc, labelKey, autoId) in new[]
+        {
+            (BackgroundScope.PillOnly, "settings.appearance.bg_pill_only", "bg-scope-pill"),
+            (BackgroundScope.PanelOnly, "settings.appearance.bg_panel_only", "bg-scope-panel"),
+            (BackgroundScope.PillAndPanel, "settings.appearance.bg_pill_panel", "bg-scope-both"),
+        })
         {
             var s = sc;
             var rb = new RadioButton { Style = (Style)Application.Current.FindResource("SegmentButton"), Content = Loc.T(labelKey), GroupName = "bgScope", IsChecked = gs.BackgroundScope == s };
-            rb.Checked += (_, _) => gs.BackgroundScope = s;
+            AutomationProperties.SetAutomationId(rb, autoId);
+            rb.Checked += (_, _) => { gs.BackgroundScope = s; SyncAnimatedUi(); };
             if (sc == BackgroundScope.PillAndPanel) pillAndPanelRadio = rb;
             scopeSeg.Children.Add(rb);
         }
@@ -353,34 +400,86 @@ public static class AppearanceSection
 
         var (blurControl, blurSlider) = SliderWithReadout(gs.BackgroundBlur, 0, 24, "", v => gs.BackgroundBlur = v, Loc.T("settings.appearance.bg_blur"));
 
-        bgPick.Click += (_, _) =>
+        void ShowBgStatus(string text, bool isError)
         {
-            var dlg = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp|All files|*.*" };
-            if (dlg.ShowDialog() == true)
+            bgStatus.Text = text;
+            bgStatus.SetResourceReference(TextBlock.ForegroundProperty, isError ? "DangerBrush" : "TextSecondaryBrush");
+            bgStatus.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        bgPick.Click += async (_, _) =>
+        {
+            var dlg = new OpenFileDialog
             {
-                gs.BackgroundImagePath = BackgroundBlur.ImportImage(dlg.FileName, gs.BackgroundImagePath);
+                Filter = "Background media|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.mp4|Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp|Animated (GIF, WebP, MP4)|*.gif;*.webp;*.mp4|All files|*.*",
+            };
+            if (dlg.ShowDialog() != true) return;
+
+            bgPick.IsEnabled = false;
+            try
+            {
+                var selected = dlg.FileName;
+                var probe = await Task.Run(() => MyIsland.Theme.BackdropMedia.BackdropMediaProbe.Probe(selected));
+                if (!probe.Ok)
+                {
+                    ShowBgStatus(Loc.T("settings.appearance.bg_error_unsupported"), isError: true);
+                    return;
+                }
+
+                string imported;
+                try
+                {
+                    imported = BackgroundBlur.ImportImage(selected, gs.BackgroundImagePath);
+                }
+                catch (Exception ex)
+                {
+                    ShowBgStatus(Loc.F("settings.appearance.bg_error_copy", ex.Message), isError: true);
+                    return;
+                }
+
+                gs.BackgroundImagePath = imported;
                 gs.BackgroundBlur = 0;
                 gs.BackgroundScope = BackgroundScope.PillAndPanel;
                 blurSlider.Value = 0;
                 if (pillAndPanelRadio is not null) pillAndPanelRadio.IsChecked = true;
                 bgClear.IsEnabled = true;
+                currentBgAnimated = probe.IsAnimated;
+                ShowBgStatus(
+                    probe.IsAnimated
+                        ? Loc.F("settings.appearance.bg_status_animated", probe.Width, probe.Height)
+                        : Loc.T("settings.appearance.bg_status_static"),
+                    isError: false);
+                SyncAnimatedUi();
+            }
+            finally
+            {
+                bgPick.IsEnabled = true;
             }
         };
         bgClear.Click += (_, _) =>
         {
             BackgroundBlur.DeleteManagedFile(gs.BackgroundImagePath);
             gs.BackgroundImagePath = "";
+            gs.AnimateBackgroundInPill = false;
+            bgAnimateToggle.IsChecked = false;
             bgClear.IsEnabled = false;
+            currentBgAnimated = false;
+            ShowBgStatus("", isError: false);
+            SyncAnimatedUi();
         };
         var bgBtns = new StackPanel { Orientation = Orientation.Horizontal };
         bgBtns.Children.Add(bgPick);
         bgBtns.Children.Add(bgClear);
         bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_image"), Loc.T("settings.appearance.bg_image_hint"), bgBtns));
+        bgGroup.Add(bgStatus);
         bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_scope"), Loc.T("settings.appearance.bg_scope_hint"), scopeBox));
+        bgGroup.Add(bgAnimateRow);
+        bgGroup.Add(bgPillOnlyHint);
         bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_blur"), Loc.T("settings.appearance.bg_blur_hint"), blurControl));
         bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_focal_x"), Loc.T("settings.appearance.bg_focal_x_hint"), SliderWithReadout(gs.BackgroundFocalX, 0, 100, "%", v => gs.BackgroundFocalX = v, Loc.T("settings.appearance.bg_focal_x")).Panel));
         bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_focal_y"), Loc.T("settings.appearance.bg_focal_y_hint"), SliderWithReadout(gs.BackgroundFocalY, 0, 100, "%", v => gs.BackgroundFocalY = v, Loc.T("settings.appearance.bg_focal_y")).Panel));
         bgGroup.Add(UiKit.SettingsRow(Loc.T("settings.appearance.bg_scrim"), Loc.T("settings.appearance.bg_scrim_hint"), SliderWithReadout(gs.BackgroundScrimOpacity, 25, 85, "%", v => gs.BackgroundScrimOpacity = v, Loc.T("settings.appearance.bg_scrim")).Panel));
+        SyncAnimatedUi();
         page.Children.Add(UiKit.SettingsGroup(bgGroup, Loc.T("settings.appearance.bg_group")));
 
         page.Children.Add(UiKit.Row(Loc.T("settings.appearance.reduce_motion"), Loc.T("settings.appearance.reduce_motion_hint"), UiKit.Toggle(gs.ReduceMotion, v => gs.ReduceMotion = v)));
