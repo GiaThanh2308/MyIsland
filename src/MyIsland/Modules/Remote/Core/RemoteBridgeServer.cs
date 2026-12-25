@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
@@ -497,12 +498,37 @@ public sealed class RemoteBridgeServer : IDisposable
             return;
         }
 
-        // 15. Phase 3 placeholder: approvals return clean 503 desktop_offline when no agent bridge is attached.
+        // 15. Agent approvals (scope: agents:approve)
         if (path.StartsWith("/api/v1/approvals", StringComparison.Ordinal))
         {
-            _pairing.Authenticate(token, RemoteScopes.AgentsApprove);
+            var dev = _pairing.Authenticate(token, RemoteScopes.AgentsApprove);
             if (_agents is null || !_agents.IsDesktopOnline)
                 throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Agent approvals bridge is not available.");
+
+            // 15a. GET /api/v1/approvals
+            if (path == "/api/v1/approvals" && method == "GET")
+            {
+                await SendJsonAsync(stream, 200, _agents.GetPendingApprovals(), ct);
+                return;
+            }
+
+            // 15b. POST /api/v1/approvals/{request_id}/respond
+            if (path.StartsWith("/api/v1/approvals/", StringComparison.Ordinal)
+                && path.EndsWith("/respond", StringComparison.Ordinal)
+                && method == "POST")
+            {
+                var requestId = path["/api/v1/approvals/".Length..^"/respond".Length];
+                if (string.IsNullOrWhiteSpace(requestId) || requestId.Contains('/'))
+                    throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid approval request id.");
+                var body = await ReadFixedBodyAsync(stream, head, MaxJsonBodyBytes, ct);
+                if (!RemoteJson.TryDeserializeStrict<ApprovalRespondRequest>(body, out var req, out var err) || req is null)
+                    throw new RemoteApiException(RemoteErrorCodes.BadRequest, err ?? "Invalid request.");
+                var resp = _agents.RespondApproval(requestId, req, dev.DeviceId);
+                await SendJsonAsync(stream, 200, resp, ct);
+                return;
+            }
+
+            throw new RemoteApiException(RemoteErrorCodes.NotFound, "Approval endpoint not found.");
         }
 
         // 16. GET /api/v1/projects (scope: sessions:start or sessions:read)
@@ -532,19 +558,88 @@ public sealed class RemoteBridgeServer : IDisposable
             return;
         }
 
-        // 18. GET /api/v1/sessions (scope: sessions:read)
+        // 18. GET /api/v1/sessions (scope: sessions:read) — merges Modules/Agents/ and active remote runs with cursor pagination
         if (path == "/api/v1/sessions" && method == "GET")
         {
             _pairing.Authenticate(token, RemoteScopes.SessionsRead);
-            if (_sessions is null || !_sessions.IsAvailable)
+            var hasSessions = _sessions is not null && _sessions.IsAvailable;
+            var hasAgents = _agents is not null && _agents.IsDesktopOnline;
+            if (!hasSessions && !hasAgents)
                 throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Session runner is not available.");
+
             var status = head.QueryValue("status");
             var provider = head.QueryValue("provider");
             var projectId = head.QueryValue("project_id");
+            var cursor = head.QueryValue("cursor");
+            var offset = DecodeSessionCursor(cursor);
             var limit = int.TryParse(head.QueryValue("limit"), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLimit)
-                ? parsedLimit
+                ? Math.Clamp(parsedLimit <= 0 ? 20 : parsedLimit, 1, 50)
                 : 20;
-            await SendJsonAsync(stream, 200, _sessions.ListSessions(status, provider, projectId, limit), ct);
+
+            var merged = new List<SessionSummaryDto>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (hasSessions)
+            {
+                foreach (var s in _sessions!.ListSessions(status, provider, projectId, limit: 50).Sessions)
+                {
+                    if (seen.Add(s.SessionId))
+                        merged.Add(s);
+                }
+            }
+            if (hasAgents)
+            {
+                foreach (var s in _agents!.GetSessions())
+                {
+                    if (!seen.Add(s.SessionId)) continue;
+                    if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(s.Status, status, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!string.IsNullOrWhiteSpace(provider) && !string.Equals(provider, "all", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(s.Provider, provider, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!string.IsNullOrWhiteSpace(projectId) && !string.Equals(s.ProjectId, projectId, StringComparison.Ordinal))
+                        continue;
+                    merged.Add(s);
+                }
+            }
+
+            merged.Sort((a, b) =>
+            {
+                var ta = DateTimeOffset.TryParse(a.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var da) ? da : DateTimeOffset.MinValue;
+                var tb = DateTimeOffset.TryParse(b.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var db) ? db : DateTimeOffset.MinValue;
+                return tb.CompareTo(ta);
+            });
+
+            var page = offset >= merged.Count
+                ? new List<SessionSummaryDto>()
+                : merged.Skip(offset).Take(limit).ToList();
+            var nextCursor = offset + page.Count < merged.Count ? EncodeSessionCursor(offset + page.Count) : null;
+            var coverage = hasAgents && hasSessions
+                ? "whitelisted_projects_remote_runs_and_agent_sessions"
+                : hasAgents
+                    ? "agent_sessions_and_known_transcripts"
+                    : "whitelisted_projects_and_remote_runs";
+
+            await SendJsonAsync(stream, 200, new SessionsListResponse(RemoteJson.SchemaVersion, coverage, page, nextCursor), ct);
+            return;
+        }
+
+        // 18b. GET /api/v1/sessions/{session_id}/transcript (scope: sessions:read)
+        if (path.StartsWith("/api/v1/sessions/", StringComparison.Ordinal) && path.EndsWith("/transcript", StringComparison.Ordinal) && method == "GET")
+        {
+            _pairing.Authenticate(token, RemoteScopes.SessionsRead);
+            if (_agents is null || !_agents.IsDesktopOnline)
+                throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Agent transcript source is not available.");
+            var sessionId = path["/api/v1/sessions/".Length..^"/transcript".Length];
+            if (string.IsNullOrWhiteSpace(sessionId) || sessionId.Contains('/'))
+                throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid session id.");
+            var cursor = head.QueryValue("cursor");
+            var direction = head.QueryValue("direction") ?? "backward";
+            var limit = int.TryParse(head.QueryValue("limit"), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLimit)
+                ? Math.Clamp(parsedLimit <= 0 ? 30 : parsedLimit, 1, 50)
+                : 30;
+            var page = await _agents.ReadTranscriptAsync(sessionId, cursor, limit, direction, ct);
+            await SendJsonAsync(stream, 200, page, ct);
             return;
         }
 
@@ -583,13 +678,28 @@ public sealed class RemoteBridgeServer : IDisposable
         if (path.StartsWith("/api/v1/sessions/", StringComparison.Ordinal) && method == "GET")
         {
             _pairing.Authenticate(token, RemoteScopes.SessionsRead);
-            if (_sessions is null || !_sessions.IsAvailable)
+            var hasSessions = _sessions is not null && _sessions.IsAvailable;
+            var hasAgents = _agents is not null && _agents.IsDesktopOnline;
+            if (!hasSessions && !hasAgents)
                 throw new RemoteApiException(RemoteErrorCodes.DesktopOffline, "Session runner is not available.");
             var sessionId = path["/api/v1/sessions/".Length..];
             if (string.IsNullOrWhiteSpace(sessionId) || sessionId.Contains('/'))
                 throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid session id.");
-            await SendJsonAsync(stream, 200, _sessions.GetSession(sessionId), ct);
-            return;
+            if (hasSessions)
+            {
+                try
+                {
+                    await SendJsonAsync(stream, 200, _sessions!.GetSession(sessionId), ct);
+                    return;
+                }
+                catch (RemoteApiException ex) when (ex.StatusCode == 404 && hasAgents) { }
+            }
+            if (hasAgents && _agents!.GetSession(sessionId) is { } agentSession)
+            {
+                await SendJsonAsync(stream, 200, agentSession, ct);
+                return;
+            }
+            throw new RemoteApiException(RemoteErrorCodes.NotFound, "Session not found.");
         }
 
         // 22. Phase 5: GET /api/v1/host/commands (scope: sessions:read or files:read)
@@ -762,21 +872,36 @@ public sealed class RemoteBridgeServer : IDisposable
         await stream.FlushAsync(ct);
 
         using var wsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var writeLock = new SemaphoreSlim(1, 1);
 
         // First frame must be auth within 5 seconds (close code 4001 otherwise).
-        string? firstText;
+        string? firstText = null;
         using (var authTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(wsCts.Token, authTimeout.Token))
         {
-            try { firstText = await ReadWsTextFrameAsync(stream, linked.Token); }
+            try
+            {
+                while (firstText is null)
+                {
+                    var frame = await ReadWsFrameAsync(stream, linked.Token);
+                    if (frame is null) return;
+                    if (frame.Opcode == 0x09)
+                    {
+                        await WriteWsControlFrameAsync(stream, writeLock, 0x8A, frame.Payload, linked.Token);
+                        continue;
+                    }
+                    if (frame.Opcode == 0x0A) continue;
+                    if (frame.Opcode != 0x01) return;
+                    firstText = Encoding.UTF8.GetString(frame.Payload);
+                }
+            }
             catch (OperationCanceledException)
             {
-                await WriteWsCloseAsync(stream, 4001, "auth_timeout", CancellationToken.None);
+                await WriteWsCloseAsync(stream, writeLock, 4001, "auth_timeout", CancellationToken.None);
                 return;
             }
         }
 
-        if (firstText is null) return;
         RemoteDeviceRecord dev;
         string? reqId = null;
         long? lastSeq = null;
@@ -788,14 +913,14 @@ public sealed class RemoteBridgeServer : IDisposable
             var root = doc.RootElement;
             if (!root.TryGetProperty("type", out var tProp) || tProp.GetString() != "auth")
             {
-                await WriteWsCloseAsync(stream, 4001, "auth_required", CancellationToken.None);
+                await WriteWsCloseAsync(stream, writeLock, 4001, "auth_required", CancellationToken.None);
                 return;
             }
             if (root.TryGetProperty("id", out var idProp)) reqId = idProp.GetString();
             if (!root.TryGetProperty("payload", out var payload)
                 || !payload.TryGetProperty("access_token", out var tokProp))
             {
-                await WriteWsCloseAsync(stream, 4001, "invalid_auth", CancellationToken.None);
+                await WriteWsCloseAsync(stream, writeLock, 4001, "invalid_auth", CancellationToken.None);
                 return;
             }
             if (payload.TryGetProperty("last_seq", out var seqProp) && seqProp.TryGetInt64(out var parsedSeq))
@@ -813,19 +938,19 @@ public sealed class RemoteBridgeServer : IDisposable
         }
         catch (RemoteApiException)
         {
-            await WriteWsTextFrameAsync(stream, RemoteJson.Serialize(new
+            await WriteWsTextFrameAsync(stream, writeLock, RemoteJson.Serialize(new
             {
                 v = RemoteJson.SchemaVersion,
                 type = "auth.error",
                 id = reqId,
                 payload = new { code = RemoteErrorCodes.Unauthorized, message = "Authentication failed." },
             }), CancellationToken.None);
-            await WriteWsCloseAsync(stream, 4001, "unauthorized", CancellationToken.None);
+            await WriteWsCloseAsync(stream, writeLock, 4001, "unauthorized", CancellationToken.None);
             return;
         }
         catch (JsonException)
         {
-            await WriteWsCloseAsync(stream, 4001, "bad_json", CancellationToken.None);
+            await WriteWsCloseAsync(stream, writeLock, 4001, "bad_json", CancellationToken.None);
             return;
         }
 
@@ -853,13 +978,14 @@ public sealed class RemoteBridgeServer : IDisposable
             msg => queue.Writer.TryWrite(msg),
             _ => { try { wsCts.Cancel(); } catch { } });
         _events.Register(clientHandle);
+        Timer? keepaliveTimer = null;
 
         try
         {
             List<SequencedRemoteEvent> replay = [];
             var resumed = lastSeq is null || _events.TryGetEventsSince(lastSeq.Value, out replay);
 
-            await WriteWsTextFrameAsync(stream, RemoteJson.Serialize(new
+            await WriteWsTextFrameAsync(stream, writeLock, RemoteJson.Serialize(new
             {
                 v = RemoteJson.SchemaVersion,
                 type = "auth.ok",
@@ -876,7 +1002,7 @@ public sealed class RemoteBridgeServer : IDisposable
 
             if (!resumed)
             {
-                await WriteWsTextFrameAsync(stream, RemoteJson.Serialize(new
+                await WriteWsTextFrameAsync(stream, writeLock, RemoteJson.Serialize(new
                 {
                     v = RemoteJson.SchemaVersion,
                     type = "sync.required",
@@ -899,15 +1025,37 @@ public sealed class RemoteBridgeServer : IDisposable
                 try
                 {
                     await foreach (var msg in queue.Reader.ReadAllAsync(wsCts.Token))
-                        await WriteWsTextFrameAsync(stream, msg, wsCts.Token);
+                        await WriteWsTextFrameAsync(stream, writeLock, msg, wsCts.Token);
                 }
                 catch { }
             }, wsCts.Token);
 
+            // Per-connection RFC 6455 Ping keepalive (zero timers when no WS client is connected)
+            // so iOS Safari / Tailscale NAT proxies do not silently drop backgrounded sockets.
+            keepaliveTimer = new Timer(_ =>
+            {
+                if (wsCts.IsCancellationRequested) return;
+                _ = Task.Run(async () =>
+                {
+                    try { await WriteWsControlFrameAsync(stream, writeLock, 0x89, [], wsCts.Token); }
+                    catch { try { wsCts.Cancel(); } catch { } }
+                });
+            }, null, TimeSpan.FromSeconds(25), TimeSpan.FromSeconds(25));
+
             while (!wsCts.IsCancellationRequested)
             {
-                var text = await ReadWsTextFrameAsync(stream, wsCts.Token);
-                if (text is null) break;
+                var frame = await ReadWsFrameAsync(stream, wsCts.Token);
+                if (frame is null) break;
+                if (frame.Opcode == 0x09)
+                {
+                    // RFC 6455 §5.5.3: reply with Pong (0x0A) echoing the Ping application data.
+                    await WriteWsControlFrameAsync(stream, writeLock, 0x8A, frame.Payload, wsCts.Token);
+                    continue;
+                }
+                if (frame.Opcode == 0x0A) continue; // Pong received
+                if (frame.Opcode != 0x01) break;
+
+                var text = Encoding.UTF8.GetString(frame.Payload);
                 try
                 {
                     using var doc = JsonDocument.Parse(text);
@@ -947,12 +1095,15 @@ public sealed class RemoteBridgeServer : IDisposable
                 catch (JsonException) { }
             }
 
+            keepaliveTimer.Dispose();
+            keepaliveTimer = null;
             queue.Writer.TryComplete();
             await writerTask;
-            await WriteWsCloseAsync(stream, 1000, "closed", CancellationToken.None);
+            await WriteWsCloseAsync(stream, writeLock, 1000, "closed", CancellationToken.None);
         }
         finally
         {
+            keepaliveTimer?.Dispose();
             _events.Unregister(connId);
             queue.Writer.TryComplete();
         }
@@ -962,7 +1113,9 @@ public sealed class RemoteBridgeServer : IDisposable
         string.Equals(head.Header("Upgrade"), "websocket", StringComparison.OrdinalIgnoreCase)
         && (head.Header("Connection")?.Contains("upgrade", StringComparison.OrdinalIgnoreCase) ?? false);
 
-    static async Task<string?> ReadWsTextFrameAsync(Stream stream, CancellationToken ct)
+    sealed record WsFrame(int Opcode, byte[] Payload);
+
+    static async Task<WsFrame?> ReadWsFrameAsync(Stream stream, CancellationToken ct)
     {
         var hdr = new byte[2];
         if (!await ReadExactAsync(stream, hdr, ct)) return null;
@@ -987,30 +1140,57 @@ public sealed class RemoteBridgeServer : IDisposable
         }
 
         if (len < 0 || len > MaxWsFrameBytes) return null;
+        if ((opcode == 0x09 || opcode == 0x0A) && len > 125) return null; // RFC 6455 §5.5: control frames <= 125 bytes
         var mask = new byte[4];
         if (!await ReadExactAsync(stream, mask, ct)) return null;
         var payload = new byte[len];
         if (len > 0 && !await ReadExactAsync(stream, payload, ct)) return null;
         for (var i = 0; i < payload.Length; i++) payload[i] ^= mask[i & 3];
 
-        if (opcode == 0x09) return ""; // Ping ignored at text layer
-        if (opcode == 0x0A) return ""; // Pong
-        return opcode == 0x01 ? Encoding.UTF8.GetString(payload) : null;
+        return new WsFrame(opcode, payload);
     }
 
-    static async Task WriteWsTextFrameAsync(Stream stream, string text, CancellationToken ct)
+    static async Task WriteWsTextFrameAsync(Stream stream, SemaphoreSlim writeLock, string text, CancellationToken ct)
     {
         var payload = Encoding.UTF8.GetBytes(text);
         var hdr = BuildWsHeader(0x81, payload.Length);
-        await stream.WriteAsync(hdr, ct);
-        if (payload.Length > 0) await stream.WriteAsync(payload, ct);
-        await stream.FlushAsync(ct);
-    }
-
-    static async Task WriteWsCloseAsync(Stream stream, int code, string reason, CancellationToken ct)
-    {
+        await writeLock.WaitAsync(ct);
         try
         {
+            await stream.WriteAsync(hdr, ct);
+            if (payload.Length > 0) await stream.WriteAsync(payload, ct);
+            await stream.FlushAsync(ct);
+        }
+        finally
+        {
+            writeLock.Release();
+        }
+    }
+
+    static async Task WriteWsControlFrameAsync(Stream stream, SemaphoreSlim writeLock, byte firstByte, byte[] payload, CancellationToken ct)
+    {
+        var len = Math.Min(payload.Length, 125);
+        var hdr = BuildWsHeader(firstByte, len);
+        await writeLock.WaitAsync(ct);
+        try
+        {
+            await stream.WriteAsync(hdr, ct);
+            if (len > 0) await stream.WriteAsync(payload.AsMemory(0, len), ct);
+            await stream.FlushAsync(ct);
+        }
+        finally
+        {
+            writeLock.Release();
+        }
+    }
+
+    static async Task WriteWsCloseAsync(Stream stream, SemaphoreSlim writeLock, int code, string reason, CancellationToken ct)
+    {
+        var entered = false;
+        try
+        {
+            entered = await writeLock.WaitAsync(TimeSpan.FromSeconds(1), ct);
+            if (!entered) return;
             var reasonBytes = Encoding.UTF8.GetBytes(reason);
             var payload = new byte[2 + reasonBytes.Length];
             payload[0] = (byte)((code >> 8) & 0xFF);
@@ -1022,7 +1202,28 @@ public sealed class RemoteBridgeServer : IDisposable
             await stream.FlushAsync(ct);
         }
         catch { }
+        finally
+        {
+            if (entered) writeLock.Release();
+        }
     }
+
+    static int DecodeSessionCursor(string? cursor)
+    {
+        if (string.IsNullOrWhiteSpace(cursor)) return 0;
+        try
+        {
+            var bytes = Base64Url.DecodeFromChars(cursor);
+            var text = Encoding.UTF8.GetString(bytes);
+            if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var val) && val >= 0)
+                return val;
+        }
+        catch { }
+        throw new RemoteApiException(RemoteErrorCodes.BadRequest, "Invalid pagination cursor.");
+    }
+
+    static string EncodeSessionCursor(int offset) =>
+        Base64Url.EncodeToString(Encoding.UTF8.GetBytes(offset.ToString(CultureInfo.InvariantCulture)));
 
     static byte[] BuildWsHeader(byte firstByte, int length)
     {

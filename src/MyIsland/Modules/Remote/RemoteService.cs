@@ -1,5 +1,6 @@
 using System.Windows;
 using MyIsland.Core;
+using MyIsland.Modules.Agents;
 using MyIsland.Modules.FileTray;
 using MyIsland.Modules.Remote.Core;
 
@@ -21,6 +22,8 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
     RemoteHost? _host;
     Timer? _pairingCountdownTimer;
     DateTimeOffset? _pairingExpiryUtc;
+    IDisposable? _approvalCreatedSub;
+    IDisposable? _approvalResolvedSub;
 
     public RemoteSettings Settings => _settings;
     public RemoteState State => _state;
@@ -272,6 +275,10 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
     public void Dispose()
     {
         StopPairingTimer();
+        _approvalCreatedSub?.Dispose();
+        _approvalCreatedSub = null;
+        _approvalResolvedSub?.Dispose();
+        _approvalResolvedSub = null;
         _host?.Dispose();
         _host = null;
     }
@@ -318,11 +325,18 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
         var secrets = new RemoteSecretStore(Path.Combine(remoteDir, "secrets"));
         var fileCatalog = new RemoteFileCatalogAdapter(_ctx.Settings, _settings, Paths.DataDir);
         var projectCatalog = new RemoteProjectCatalogAdapter(_settings, Paths.DataDir);
+        var agentsModule = _ctx.Services.TryGetValue(typeof(AgentsModule), out var am) ? am as AgentsModule : null;
+        var approvalBridge = _ctx.Services.TryGetValue(typeof(IAgentApprovalBridge), out var ab) ? ab as IAgentApprovalBridge : agentsModule;
+        IRemoteAgentBridge? agentBridge = approvalBridge is not null || agentsModule is not null
+            ? new RemoteAgentBridgeAdapter(approvalBridge, agentsModule, isDesktopOnline: () => true)
+            : null;
+
         _host = new RemoteHost(
             config,
             fileCatalog,
             projectCatalog,
             secretStore: secrets,
+            agentBridge: agentBridge,
             webAssets: new RemoteWebAssets(dataDir: Paths.DataDir),
             pcLabel: () => _settings.ResolvePcLabel(),
             requireE2ee: () => _settings.RequireE2ee);
@@ -330,6 +344,21 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
         _host.DevicesChanged += () => _ctx.Bus.Run(OnDevicesChanged);
         _host.TransferRecorded += _ => _ctx.Bus.Run(RefreshTransfersView);
         _host.ActiveRunsChanged += count => _ctx.Bus.Run(() => _state.ActiveSessionRuns = count);
+
+        _approvalCreatedSub?.Dispose();
+        _approvalCreatedSub = _ctx.Bus.Subscribe<AgentApprovalCreatedEvent>(ev =>
+            _host?.Events.Publish("approval.created", RemoteAgentBridgeAdapter.ToApprovalDto(ev.Approval)));
+        _approvalResolvedSub?.Dispose();
+        _approvalResolvedSub = _ctx.Bus.Subscribe<AgentApprovalResolvedEvent>(ev =>
+            _host?.Events.Publish("approval.resolved", new
+            {
+                request_id = ev.RequestId,
+                session_id = ev.SessionId,
+                resolution = ev.Resolution,
+                resolved_by = ev.ResolvedBy,
+                resolved_at = ev.ResolvedAt.UtcDateTime.ToString("O"),
+                reason = ev.Reason,
+            }));
     }
 
     void OnDevicesChanged()

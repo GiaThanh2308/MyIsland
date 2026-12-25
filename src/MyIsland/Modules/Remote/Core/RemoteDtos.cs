@@ -198,6 +198,87 @@ public sealed record WsEnvelope(
     string? Ts,
     JsonElement? Payload);
 
+// ---------- Phase 3: Two-way Agent Approvals & Read-only Transcript v1 ----------
+
+public sealed record ApprovalQuestionOptionDto(
+    string Label,
+    string? Description);
+
+public sealed record ApprovalQuestionItemDto(
+    string Id,
+    string Header,
+    string Prompt,
+    bool MultiSelect,
+    bool AllowOther,
+    List<ApprovalQuestionOptionDto> Options);
+
+public sealed record ApprovalQuestionPayloadDto(
+    List<ApprovalQuestionItemDto> Items);
+
+public sealed record ApprovalDto(
+    string RequestId,
+    string SessionId,
+    string Agent,
+    string ProjectAlias,
+    string Kind,
+    string? Tool,
+    string RiskLevel,
+    string Summary,
+    string? Detail,
+    bool CanRespond2Way,
+    int Version,
+    string CreatedAt,
+    string ExpiresAt,
+    ApprovalQuestionPayloadDto? Question);
+
+public sealed record ApprovalsListResponse(
+    int SchemaVersion,
+    bool DesktopOnline,
+    List<ApprovalDto> Approvals);
+
+public sealed record ApprovalQuestionAnswerDto(
+    string QuestionId,
+    List<string> SelectedLabels,
+    string? OtherText = null);
+
+public sealed record ApprovalRespondRequest(
+    string Decision,
+    string? Reason = null,
+    List<ApprovalQuestionAnswerDto>? Answers = null,
+    int? ExpectedVersion = null,
+    bool ConfirmHighRisk = false);
+
+public sealed record ApprovalRespondResponse(
+    int SchemaVersion,
+    string RequestId,
+    string Resolution,
+    string ResolvedBy,
+    string ResolvedAt);
+
+public sealed record TranscriptItemDto(
+    string ItemId,
+    string Role,
+    string Kind,
+    string? Ts,
+    string? Text,
+    string? Tool,
+    string? Summary,
+    bool Truncated,
+    int? OriginalBytes);
+
+public sealed record TranscriptPageResponse(
+    int SchemaVersion,
+    string SessionId,
+    string Provider,
+    string Direction,
+    string Status,
+    List<TranscriptItemDto> Items,
+    string? PrevCursor,
+    string? NextCursor,
+    bool HasMore,
+    int SkippedInvalidLines,
+    string? Error);
+
 // ---------- Phase 4: Whitelisted Project Start & Remote Chat v1 ----------
 
 public sealed record ProjectDto(

@@ -16,12 +16,14 @@ public sealed class PairingService
 {
     public const int MaxAttemptsPerChallenge = 3;
     public static readonly TimeSpan ChallengeTtl = TimeSpan.FromSeconds(120);
+    public static readonly TimeSpan LastSeenDebounceInterval = TimeSpan.FromSeconds(60);
 
     readonly TokenService _tokens;
     readonly IRemoteDeviceStore _devices;
     readonly RateLimiter _pairLimiter;
     readonly Func<DateTimeOffset> _now;
     readonly object _gate = new();
+    readonly Dictionary<string, DateTimeOffset> _lastSeenFlushed = new(StringComparer.Ordinal);
 
     ActiveChallenge? _active;
 
@@ -187,6 +189,7 @@ public sealed class PairingService
             LastSeenAt = t,
         };
         _devices.Upsert(record);
+        lock (_gate) _lastSeenFlushed[deviceId] = t;
 
         return new PairCompleteResponse(
             RemoteJson.SchemaVersion,
@@ -218,8 +221,24 @@ public sealed class PairingService
         if (requiredScope is not null && !dev.Scopes.Contains(requiredScope, StringComparer.Ordinal))
             throw new RemoteApiException(RemoteErrorCodes.Forbidden, $"Missing required scope: {requiredScope}");
 
+        // Debounce devices.json writes: only persist last_seen_at when >= 60s since last disk write.
+        var shouldFlush = false;
+        lock (_gate)
+        {
+            var prev = _lastSeenFlushed.TryGetValue(dev.DeviceId, out var cached) ? cached : dev.LastSeenAt;
+            if (t - prev >= LastSeenDebounceInterval)
+            {
+                _lastSeenFlushed[dev.DeviceId] = t;
+                shouldFlush = true;
+            }
+            else
+            {
+                _lastSeenFlushed.TryAdd(dev.DeviceId, prev);
+            }
+        }
         dev.LastSeenAt = t;
-        _devices.Upsert(dev);
+        if (shouldFlush)
+            _devices.Upsert(dev);
         return dev;
     }
 
@@ -275,6 +294,7 @@ public sealed class PairingService
         dev.RefreshExpiresAt = refreshExp;
         dev.LastSeenAt = t;
         _devices.Upsert(dev);
+        lock (_gate) _lastSeenFlushed[dev.DeviceId] = t;
 
         return new RefreshResponse(
             newAccess,
@@ -283,10 +303,15 @@ public sealed class PairingService
             refreshExp.UtcDateTime.ToString("O"));
     }
 
-    public bool RevokeDevice(string deviceId) => _devices.Revoke(deviceId, _now());
+    public bool RevokeDevice(string deviceId)
+    {
+        lock (_gate) _lastSeenFlushed.Remove(deviceId);
+        return _devices.Revoke(deviceId, _now());
+    }
 
     public void RevokeAll()
     {
+        lock (_gate) _lastSeenFlushed.Clear();
         _devices.RevokeAll(_now());
         _tokens.RotatePepper();
     }

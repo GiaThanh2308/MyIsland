@@ -111,10 +111,21 @@ public interface IRemoteEventSink
     void DisconnectDevice(string deviceId, string reason);
 }
 
-/// <summary>Phase 3 contract: two-way agent approvals (returns 503 desktop_offline when not attached).</summary>
+/// <summary>Phase 3 contract: two-way agent approvals, agent sessions, and read-only transcripts (returns 503 desktop_offline when not attached).</summary>
 public interface IRemoteAgentBridge
 {
     bool IsDesktopOnline { get; }
+    ApprovalsListResponse GetPendingApprovals();
+    ApprovalRespondResponse RespondApproval(string requestId, ApprovalRespondRequest request, string deviceId);
+    IReadOnlyList<SessionSummaryDto> GetSessions();
+    SessionSummaryDto? GetSession(string sessionId);
+    bool HasTranscript(string sessionId);
+    Task<TranscriptPageResponse> ReadTranscriptAsync(
+        string sessionId,
+        string? cursor = null,
+        int limit = 30,
+        string direction = "backward",
+        CancellationToken ct = default);
 }
 
 /// <summary>Phase 4 contract: read-only paginated transcript source.</summary>

@@ -230,6 +230,19 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
     readonly AgentTranscriptRegistry _transcripts = new();
     readonly CancellationTokenSource _listenCts = new();
     IDisposable? _remoteResponseSub;
+    volatile IReadOnlyList<AgentSessionSnapshot> _sessionSnapshots = [];
+
+    /// <summary>Thread-safe immutable snapshot of an agent session for remote APIs (no OS path leaked).</summary>
+    public sealed record AgentSessionSnapshot(
+        string SessionId,
+        string Provider,
+        string ProjectPath,
+        string ProjectAlias,
+        string Title,
+        string Status,
+        string TrackingSource,
+        DateTimeOffset UpdatedAtUtc,
+        bool HasTranscript);
 
     public AgentsModule()
     {
@@ -242,6 +255,78 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
 
     /// <summary>Thread-safe snapshot of currently pending approvals for remote companions.</summary>
     public IReadOnlyList<AgentApprovalSnapshot> GetPendingApprovals() => _approvals.GetPending();
+
+    /// <summary>Thread-safe snapshot of live and known transcript-backed agent sessions for remote companions.</summary>
+    public IReadOnlyList<AgentSessionSnapshot> GetSessionSnapshots()
+    {
+        var live = _sessionSnapshots;
+        var transcripts = _transcripts.List();
+        if (transcripts.Count == 0) return live;
+
+        var result = new List<AgentSessionSnapshot>(live.Count + transcripts.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var s in live)
+        {
+            seen.Add(s.SessionId);
+            var hasTr = s.HasTranscript || _transcripts.TryGet(s.SessionId, out _);
+            result.Add(hasTr == s.HasTranscript ? s : s with { HasTranscript = hasTr });
+        }
+        foreach (var tr in transcripts)
+        {
+            if (!seen.Add(tr.SessionId)) continue;
+            var provider = tr.Provider is "claude" or "codex" or "antigravity" ? tr.Provider : "claude";
+            result.Add(new AgentSessionSnapshot(
+                tr.SessionId,
+                provider,
+                "",
+                string.IsNullOrWhiteSpace(tr.ProjectAlias) ? provider : tr.ProjectAlias,
+                string.IsNullOrWhiteSpace(tr.Title) ? tr.SessionId : tr.Title,
+                "done",
+                "transcript",
+                tr.UpdatedAtUtc,
+                HasTranscript: true));
+        }
+        return result;
+    }
+
+    public bool HasTranscript(string sessionId) => _transcripts.TryGet(sessionId, out _);
+
+    void UpdateRemoteSessionSnapshot()
+    {
+        if (_st.Sessions.Count == 0)
+        {
+            _sessionSnapshots = [];
+            return;
+        }
+        var arr = new AgentSessionSnapshot[_st.Sessions.Count];
+        for (var i = 0; i < _st.Sessions.Count; i++)
+        {
+            var s = _st.Sessions[i];
+            var provider = s.Agent is "claude" or "codex" or "antigravity" ? s.Agent : "claude";
+            var status = s.Status switch
+            {
+                AgentStatus.Ready => "ready",
+                AgentStatus.Working => "working",
+                AgentStatus.NeedsYou => "needs_you",
+                _ => "done",
+            };
+            var alias = string.IsNullOrWhiteSpace(s.Name) ? provider : s.Name;
+            var title = string.IsNullOrWhiteSpace(s.Title) ? alias : s.Title;
+            var tracking = s.T3Thread is not null ? "t3" : (s.IsFallback ? "fallback" : "hook");
+            var sinceUtc = s.Since.Kind == DateTimeKind.Utc ? s.Since : s.Since.ToUniversalTime();
+            arr[i] = new AgentSessionSnapshot(
+                s.Id,
+                provider,
+                s.Cwd,
+                alias,
+                title,
+                status,
+                tracking,
+                new DateTimeOffset(sinceUtc, TimeSpan.Zero),
+                s.Transcript.Length > 0 || _transcripts.TryGet(s.Id, out _));
+        }
+        _sessionSnapshots = arr;
+    }
 
     /// <summary>
     /// Thread-safe single-winner resolution entrypoint for remote companions.
@@ -382,6 +467,8 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         }
 
         _st.Changed += EndStalePeek;
+        _st.Changed += UpdateRemoteSessionSnapshot;
+        UpdateRemoteSessionSnapshot();
         ApplySounds();
         ctx.Shell.TabChanged += id =>
         {
@@ -391,6 +478,8 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         ctx.Shell.IslandHoverChanged += OnIslandHoverChanged;
         ctx.Bus.Subscribe<SystemToastObserved>(OnSystemToastObserved);
         _remoteResponseSub = ctx.Bus.Subscribe<AgentApprovalRemoteResponse>(OnRemoteApprovalResponse);
+        ctx.Services[typeof(IAgentApprovalBridge)] = this;
+        ctx.Services[typeof(AgentsModule)] = this;
         Task.Run(Listen);
         if (!ctx.Diagnostic) Task.Run(UpgradeHooks);
         _t3Watch = new((sessions, window) => _ctx.Bus.Run(() => ApplyT3(sessions, window)));

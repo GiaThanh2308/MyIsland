@@ -1,6 +1,17 @@
 # Thiết kế kỹ thuật: MyIsland Remote Companion (Phase 0)
 
-> **Phạm vi tài liệu:** Chốt kiến trúc, cấu trúc thư mục, đặc tả REST API + WebSocket v1, mô hình bảo mật, Write Scope cho các phiên triển khai tiếp theo và danh sách rủi ro khảo sát được từ codebase thực tế. Tài liệu này không thay đổi code C#, test hay PWA.
+> **Cập nhật kiến trúc thực tế trên `main` (Integration & Polish):**
+> - **Phương án A (không thêm `.csproj`):** Toàn bộ lõi transport/auth/storage/runner WPF-free nằm trong `src/MyIsland/Modules/Remote/Core/` (được kiểm tra tự động không tham chiếu `System.Windows` / `PresentationFramework` trong `RemoteCompanionChecks.VerifyCoreIsWpfFree()`).
+> - **`src/MyIsland/Modules/Agents/` hiện có trên `main` và đã đấu nối trực tiếp:** `AgentsModule` đăng ký `IAgentApprovalBridge` / `AgentsModule` qua `ModuleContext.Services` (chỉ khi không ở chế độ `ReadOnly`), `RemoteService` gắn `RemoteAgentBridgeAdapter` vào `RemoteHost` và chuyển tiếp `AgentApprovalCreatedEvent` / `AgentApprovalResolvedEvent` từ `EventBus` sang `RemoteEventHub`.
+> - **Route đã nối đầy đủ khớp `src/MyIsland.RemoteWeb/js/api.js`:**
+>   - `GET /api/v1/approvals` (scope `agents:approve`)
+>   - `POST /api/v1/approvals/{request_id}/respond` (`409 Conflict` kèm `resolved_by`/`resolution`, `410 Gone`, `422 Unprocessable`)
+>   - `GET /api/v1/sessions` (scope `sessions:read`, hỗ trợ `cursor`, gộp phiên `Modules/Agents/` + phiên remote đang chạy)
+>   - `GET /api/v1/sessions/{session_id}/transcript` (`AgentTranscriptReader`, phân trang, giới hạn kích thước, redaction)
+> - **PWA `src/MyIsland.RemoteWeb/`:** Đóng gói gzip nhúng vào `MyIsland.exe` qua `EmbedRemoteWebAssets` (hỗ trợ override `MYISLAND_REMOTEWEB_DIR`). Công tắc `pair-e2ee-toggle` hiện tạm khóa (`false`) do kênh đang dùng mã hóa **Tailscale WireGuard** và server-side E2EE envelope chưa bật.
+> - **Ổn định runtime:** `PairingService.Authenticate` debounce ghi `devices.json` (`>= 60s`); WebSocket xử lý control frame `Ping (0x09)` -> `Pong (0x0A)` + keepalive 25s theo kết nối; `SessionRunnerService.SendMessage` bắt/log/trả lỗi khi ghi stdin thất bại; `FileAccessService.CommitUploadAsync` xóa file `.part` khi mismatch `ExpectedSha256`.
+
+> **Phạm vi tài liệu gốc (Phase 0):** Chốt kiến trúc, đặc tả REST API + WebSocket v1, mô hình bảo mật, Write Scope và rủi ro khảo sát ban đầu từ codebase.
 
 - **Nhánh mục tiêu:** Windows 10/11, .NET 10, WPF, x64 (`net10.0-windows10.0.22621.0`).
 - **Quy ước ràng buộc:** Tuân thủ `AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md` (CPU idle `<= 0.1%`, RAM `< 80 MB`, không polling, không `System.Windows.Forms`, `TieredCompilation=false`, secret lưu trong Windows Credential Manager / `PasswordVault` hoặc DPAPI) và `docs/windows/development.md`.

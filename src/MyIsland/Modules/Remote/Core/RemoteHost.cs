@@ -117,6 +117,7 @@ public sealed class RemoteHost : IRemoteHostControl, IDisposable
             webAssets: webAssets ?? new RemoteWebAssets(dataDir: config.DataDir));
 
         Server.LogWarning += msg => LogWarning?.Invoke(msg);
+        Sessions.LogWarning += msg => LogWarning?.Invoke(msg);
         Server.DevicesChanged += () => DevicesChanged?.Invoke();
         History.Recorded += rec => TransferRecorded?.Invoke(rec);
         Sessions.ActiveRunsChanged += count => ActiveRunsChanged?.Invoke(count);

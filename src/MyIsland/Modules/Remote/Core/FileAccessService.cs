@@ -433,7 +433,11 @@ public sealed class FileAccessService : IDisposable
             }
 
             if (session.ExpectedSha256 is not null && !TokenService.FixedTimeEquals(session.ExpectedSha256, shaHex))
+            {
+                lock (_uploadGate) _uploads.Remove(uploadId);
+                TryDelete(session.PartPath);
                 throw new RemoteApiException(RemoteErrorCodes.Unprocessable, "SHA-256 checksum mismatch.");
+            }
 
             var finalPath = UniquePath(session.InboxDir, session.SanitizedName);
             File.Move(session.PartPath, finalPath, overwrite: false);

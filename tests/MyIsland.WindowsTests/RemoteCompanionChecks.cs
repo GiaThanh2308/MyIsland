@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Windows;
 using MyIsland.Core;
 using MyIsland.Modules;
+using MyIsland.Modules.Agents;
 using MyIsland.Modules.Remote;
 using MyIsland.Modules.Remote.Core;
 using MyIsland.Shell;
@@ -47,6 +48,8 @@ internal static class RemoteCompanionChecks
         VerifyRateLimiterAndMemoryCap();
         VerifyRemoteWebAssetsAndSecurity().GetAwaiter().GetResult();
         VerifyEndToEndHttpRangeUploadRevokeAndWebSocket().GetAwaiter().GetResult();
+        VerifyAgentApprovalsTranscriptAndMergedSessions().GetAwaiter().GetResult();
+        VerifyStabilityFixes().GetAwaiter().GetResult();
         VerifyReadOnlyDiagnosticOpensNoPortOrSecrets();
     }
 
@@ -685,6 +688,322 @@ internal static class RemoteCompanionChecks
             await SendMaskedTextAsync(s, RemoteJson.Serialize(new { v = 1, type = "ping", payload = new { client_ts = "t0" } }));
             var pong = await ReadServerTextAsync(s);
             Require(pong.Contains("\"type\":\"pong\""), $"Expected pong, got: {pong}");
+
+            // RFC 6455 control frame Ping (0x09) must receive Pong (0x0A) with identical payload.
+            var pingPayload = Encoding.UTF8.GetBytes("ios-keepalive-42");
+            await SendMaskedFrameAsync(s, 0x89, pingPayload);
+            var (ctrlOpcode, ctrlPayload) = await ReadServerFrameAsync(s);
+            Require(ctrlOpcode == 0x0A, $"Expected WS Pong opcode 0x0A, got 0x{ctrlOpcode:X2}");
+            Require(ctrlPayload.SequenceEqual(pingPayload), "WS Pong payload must echo Ping payload.");
+        }
+    }
+
+    sealed class TestAgentBridge(
+        AgentApprovalCoordinator coordinator,
+        Dictionary<string, (string Provider, string Path)> transcripts,
+        List<SessionSummaryDto> agentSessions,
+        string allowedRoot,
+        Func<bool> isOnline) : IRemoteAgentBridge
+    {
+        public bool IsDesktopOnline => isOnline();
+
+        public ApprovalsListResponse GetPendingApprovals() =>
+            new(RemoteJson.SchemaVersion, IsDesktopOnline, coordinator.GetPending().Select(RemoteAgentBridgeAdapter.ToApprovalDto).ToList());
+
+        public ApprovalRespondResponse RespondApproval(string requestId, ApprovalRespondRequest request, string deviceId)
+        {
+            var bridge = new CoordinatorBridge(coordinator);
+            var adapter = new RemoteAgentBridgeAdapter(bridge, isDesktopOnline: isOnline);
+            return adapter.RespondApproval(requestId, request, deviceId);
+        }
+
+        public IReadOnlyList<SessionSummaryDto> GetSessions() => agentSessions;
+
+        public SessionSummaryDto? GetSession(string sessionId) =>
+            agentSessions.FirstOrDefault(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+
+        public bool HasTranscript(string sessionId) => transcripts.ContainsKey(sessionId);
+
+        public async Task<TranscriptPageResponse> ReadTranscriptAsync(string sessionId, string? cursor = null, int limit = 30, string direction = "backward", CancellationToken ct = default)
+        {
+            if (!transcripts.TryGetValue(sessionId, out var entry))
+                return RemoteAgentBridgeAdapter.ToTranscriptResponse(new TranscriptPage(sessionId, "claude", direction, "missing", [], null, null, false, Error: "No transcript recorded."));
+            var page = await AgentTranscriptReader.ReadPageAsync(sessionId, entry.Provider, entry.Path, cursor, limit, direction, allowedRoots: [allowedRoot], ct: ct);
+            return RemoteAgentBridgeAdapter.ToTranscriptResponse(page);
+        }
+
+        sealed class CoordinatorBridge(AgentApprovalCoordinator c) : IAgentApprovalBridge
+        {
+            public IReadOnlyList<AgentApprovalSnapshot> GetPendingApprovals() => c.GetPending();
+            public AgentApprovalResolveResult TryResolveApproval(AgentApprovalResponseRequest request) => c.TryResolve(request);
+        }
+    }
+
+    sealed class CountingDeviceStore(IRemoteDeviceStore inner) : IRemoteDeviceStore
+    {
+        public int UpsertCount;
+        public IReadOnlyList<RemoteDeviceRecord> GetAll() => inner.GetAll();
+        public RemoteDeviceRecord? FindById(string deviceId) => inner.FindById(deviceId);
+        public RemoteDeviceRecord? FindByAccessTokenHash(string tokenHash) => inner.FindByAccessTokenHash(tokenHash);
+        public void Upsert(RemoteDeviceRecord record) { Interlocked.Increment(ref UpsertCount); inner.Upsert(record); }
+        public bool Revoke(string deviceId, DateTimeOffset now) => inner.Revoke(deviceId, now);
+        public void RevokeAll(DateTimeOffset now) => inner.RevokeAll(now);
+    }
+
+    sealed class FailingStdinProcess : IRemoteSessionProcess
+    {
+        readonly TaskCompletionSource _exitTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int ExitCode => 0;
+        public bool HasExited => false;
+#pragma warning disable CS0067
+        public event Action<string>? OutputReceived;
+        public event Action<string>? ErrorReceived;
+#pragma warning restore CS0067
+        public Task WaitForExitAsync(CancellationToken ct) => _exitTcs.Task.WaitAsync(ct);
+        public Task SendLineAsync(string line, CancellationToken ct) => Task.FromException(new IOException("Broken pipe sk-1234567890abcdef1234"));
+        public void CloseInput() { }
+        public void RequestCancel(TimeSpan gracePeriod) => _exitTcs.TrySetResult();
+        public void Dispose() => _exitTcs.TrySetResult();
+    }
+
+    sealed class FailingStdinFactory : IRemoteSessionProcessFactory
+    {
+        public bool IsProviderAvailable(string provider) => provider == "claude";
+        public IRemoteSessionProcess Start(RemoteSessionLaunchSpec spec) => new FailingStdinProcess();
+    }
+
+    sealed class StaticProjectCatalog(string dataDir, List<RemoteProjectWhitelistEntry> entries) : IRemoteProjectCatalog
+    {
+        public string DataDir { get; } = dataDir;
+        public IReadOnlyList<RemoteProjectWhitelistEntry> GetProjects() => entries;
+    }
+
+    static async Task VerifyAgentApprovalsTranscriptAndMergedSessions()
+    {
+        var temp = CreateTempDir();
+        try
+        {
+            var dataDir = Path.Combine(temp, "MyIslandData");
+            var projectDir = Path.Combine(temp, "Repo");
+            var trDir = Path.Combine(temp, "Transcripts");
+            Directory.CreateDirectory(dataDir);
+            Directory.CreateDirectory(projectDir);
+            Directory.CreateDirectory(trDir);
+
+            // Create a JSONL transcript with 4 messages including a secret that must be redacted.
+            var trPath = Path.Combine(trDir, "ses_agent_1.jsonl");
+            var lines = new[]
+            {
+                """{"type":"user","uuid":"u1","timestamp":"2026-12-25T10:00:00Z","message":{"role":"user","content":"Check token sk-ant-secretvalue1234567890"}}""",
+                """{"type":"assistant","uuid":"a1","timestamp":"2026-12-25T10:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"Checking Authorization: Bearer mySecretTokenValue123"}]}}""",
+                """{"type":"user","uuid":"u2","timestamp":"2026-12-25T10:00:02Z","message":{"role":"user","content":"Run tests please"}}""",
+                """{"type":"assistant","uuid":"a2","timestamp":"2026-12-25T10:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"All green."}]}}""",
+            };
+            await File.WriteAllTextAsync(trPath, string.Join('\n', lines) + "\n", Encoding.UTF8);
+
+            var now = DateTimeOffset.UtcNow;
+            using var coordinator = new AgentApprovalCoordinator(() => now);
+            var online = true;
+            var agentSessions = new List<SessionSummaryDto>
+            {
+                new("ses_agent_1", "claude", SessionRunnerService.ComputeProjectId(projectDir), "Repo", "Fix auth", "needs_you", "hook", now.AddMinutes(-1).UtcDateTime.ToString("O"), true, false, 0, null),
+                new("ses_agent_2", "codex", SessionRunnerService.ComputeProjectId(projectDir), "Repo", "Refactor API", "done", "t3", now.AddMinutes(-3).UtcDateTime.ToString("O"), false, false, 0, null),
+            };
+            var transcripts = new Dictionary<string, (string, string)>(StringComparer.Ordinal)
+            {
+                ["ses_agent_1"] = ("claude", trPath),
+            };
+
+            var agentBridge = new TestAgentBridge(coordinator, transcripts, agentSessions, trDir, () => online);
+            var secrets = new MemorySecretStore();
+            var tokens = new TokenService(secrets);
+            var devices = new JsonDeviceStore(Path.Combine(dataDir, "remote", "devices.json"));
+            var pairing = new PairingService(tokens, devices);
+            var files = new FileAccessService(new TestFileCatalog(dataDir, [], [], Path.Combine(temp, "Inbox")));
+            var events = new RemoteEventHub();
+            var projects = new StaticProjectCatalog(dataDir, [new RemoteProjectWhitelistEntry(SessionRunnerService.ComputeProjectId(projectDir), "Repo", projectDir, ["claude"])]);
+            using var runner = new SessionRunnerService(projects, events, new FailingStdinFactory());
+            using var server = new RemoteBridgeServer(pairing, devices, files, events, () => "TEST-PC", agents: agentBridge, sessions: runner, isDesktopOnline: () => online);
+            server.Start("127.0.0.1", 0);
+
+            using var http = new HttpClient { BaseAddress = new Uri(server.ActiveBaseUrl!) };
+            var pInfo = pairing.OpenPairing(server.ActiveBaseUrl!, RemoteScopes.All);
+            var pp = pInfo.CompactPayload.Split('.');
+            var pairResp = await http.PostAsync("/api/v1/pair/complete", new StringContent(
+                RemoteJson.Serialize(new PairCompleteRequest(pp[1], pp[2], "iPhone QA", null, RemoteScopes.All.ToList())),
+                Encoding.UTF8, "application/json"));
+            Require(pairResp.StatusCode == HttpStatusCode.Created);
+            var paired = JsonSerializer.Deserialize<PairCompleteResponse>(await pairResp.Content.ReadAsStringAsync(), RemoteJson.Relaxed)!;
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", paired.AccessToken);
+
+            // 1. Register a high-risk Bash approval + an AskUserQuestion approval + a non-2-way fallback.
+            var tcs1 = new TaskCompletionSource<AgentDecisionReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tcs2 = new TaskCompletionSource<AgentDecisionReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tcs3 = new TaskCompletionSource<AgentDecisionReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tcs4 = new TaskCompletionSource<AgentDecisionReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tcs5 = new TaskCompletionSource<AgentDecisionReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            coordinator.Register("req_high", "ses_agent_1", "claude", "Repo", "Bash", "Bash: rm -rf tmp", "details", true, tcs1, replaceSameSession: false, armTimer: false);
+            coordinator.Register("req_pc_wins", "ses_agent_1", "claude", "Repo", "edit_file", "edit_file: foo.cs", null, true, tcs2, replaceSameSession: false, armTimer: false);
+            coordinator.Register("req_expired", "ses_agent_1", "claude", "Repo", "edit_file", "edit_file: old.cs", null, true, tcs3, timeout: TimeSpan.FromSeconds(5), replaceSameSession: false, armTimer: false);
+            coordinator.Register("req_fallback", "ses_agent_1", "antigravity", "Repo", "Bash", "Toast fallback", null, false, tcs4, replaceSameSession: false, armTimer: false);
+            coordinator.Register("req_ask", "ses_agent_1", "claude", "Repo", "AskUserQuestion", "Choose mode", null, true, tcs5,
+                questions: [new AgentQuestionItem("q1", "Mode", "Which mode?", false, true, [new AgentQuestionOption("Fast", "Skip checks"), new AgentQuestionOption("Safe", "Full checks")])],
+                replaceSameSession: false, armTimer: false);
+
+            // GET /api/v1/approvals returns structured question.items matching app.js contract
+            var listResp = await http.GetAsync("/api/v1/approvals");
+            Require(listResp.StatusCode == HttpStatusCode.OK);
+            var listJson = await listResp.Content.ReadAsStringAsync();
+            Require(listJson.Contains("\"req_high\"") && listJson.Contains("\"question\"") && listJson.Contains("\"items\""));
+            var listDto = JsonSerializer.Deserialize<ApprovalsListResponse>(listJson, RemoteJson.Relaxed)!;
+            Require(listDto.Approvals.Count == 5 && listDto.DesktopOnline);
+            var askDto = listDto.Approvals.Single(a => a.RequestId == "req_ask");
+            Require(askDto.Question?.Items.Count == 1 && askDto.Question.Items[0].Options.Count == 2);
+
+            // 422 when high-risk allow omits confirm_high_risk
+            var unconfirmed = await http.PostAsync("/api/v1/approvals/req_high/respond", new StringContent(
+                RemoteJson.Serialize(new ApprovalRespondRequest("allow", ExpectedVersion: 1, ConfirmHighRisk: false)),
+                Encoding.UTF8, "application/json"));
+            Require(unconfirmed.StatusCode == HttpStatusCode.UnprocessableEntity);
+
+            // 422 when non-2-way fallback receives allow
+            var non2way = await http.PostAsync("/api/v1/approvals/req_fallback/respond", new StringContent(
+                RemoteJson.Serialize(new ApprovalRespondRequest("allow", ConfirmHighRisk: true)),
+                Encoding.UTF8, "application/json"));
+            Require(non2way.StatusCode == HttpStatusCode.UnprocessableEntity);
+
+            // 2-way sync (PC wins -> Remote gets 409 Conflict with resolved_by & resolution)
+            var pcRes = coordinator.TryResolve(new AgentApprovalResponseRequest("req_pc_wins", "deny", "Denied on PC", Source: "pc_glance"));
+            Require(pcRes.Status == AgentApprovalResolveStatus.Applied);
+            var remoteLose = await http.PostAsync("/api/v1/approvals/req_pc_wins/respond", new StringContent(
+                RemoteJson.Serialize(new ApprovalRespondRequest("allow", ExpectedVersion: 1)),
+                Encoding.UTF8, "application/json"));
+            Require(remoteLose.StatusCode == HttpStatusCode.Conflict);
+            var loseBody = await remoteLose.Content.ReadAsStringAsync();
+            Require(loseBody.Contains("\"resolved_by\":\"pc_glance\"") && loseBody.Contains("\"resolution\":\"deny\""));
+
+            // 2-way sync (Remote wins -> PC loses CAS)
+            var remoteWin = await http.PostAsync("/api/v1/approvals/req_high/respond", new StringContent(
+                RemoteJson.Serialize(new ApprovalRespondRequest("allow", ExpectedVersion: 1, ConfirmHighRisk: true)),
+                Encoding.UTF8, "application/json"));
+            Require(remoteWin.StatusCode == HttpStatusCode.OK);
+            Require((await tcs1.Task).Decision == "allow");
+            var pcLose = coordinator.TryResolve(new AgentApprovalResponseRequest("req_high", "deny", Source: "pc_glance"));
+            Require(pcLose.Status == AgentApprovalResolveStatus.Conflict && pcLose.ResolvedBy == $"remote:{paired.DeviceId}");
+
+            // AskUserQuestion structured answer round-trip
+            var askWin = await http.PostAsync("/api/v1/approvals/req_ask/respond", new StringContent(
+                RemoteJson.Serialize(new ApprovalRespondRequest("allow", Answers: [new ApprovalQuestionAnswerDto("q1", ["Safe"])], ExpectedVersion: 1)),
+                Encoding.UTF8, "application/json"));
+            Require(askWin.StatusCode == HttpStatusCode.OK);
+            var askReply = await tcs5.Task;
+            Require(askReply.Answers is { Count: 1 } && askReply.Answers[0].SelectedLabels.SequenceEqual(["Safe"]));
+
+            // 410 Gone when expired
+            now = now.AddSeconds(10);
+            var goneResp = await http.PostAsync("/api/v1/approvals/req_expired/respond", new StringContent(
+                RemoteJson.Serialize(new ApprovalRespondRequest("allow", ExpectedVersion: 1)),
+                Encoding.UTF8, "application/json"));
+            Require(goneResp.StatusCode == HttpStatusCode.Gone);
+
+            // GET /api/v1/sessions merges Modules/Agents/ and remote runs with cursor pagination
+            var started = runner.StartSession(new StartSessionRequest(projects.GetProjects()[0].ProjectId, "claude", "remote task", null, "ask", "cr_merge"), paired.DeviceId);
+            var page1 = JsonSerializer.Deserialize<SessionsListResponse>(await http.GetStringAsync("/api/v1/sessions?limit=2"), RemoteJson.Relaxed)!;
+            Require(page1.Sessions.Count == 2 && page1.NextCursor is not null);
+            Require(page1.Sessions[0].SessionId == started.SessionId);
+            var page2 = JsonSerializer.Deserialize<SessionsListResponse>(await http.GetStringAsync($"/api/v1/sessions?limit=2&cursor={page1.NextCursor}"), RemoteJson.Relaxed)!;
+            Require(page2.Sessions.Count == 1 && page2.Sessions[0].SessionId == "ses_agent_2" && page2.NextCursor is null);
+
+            // GET /api/v1/sessions/{session_id}/transcript paginates and redacts secrets
+            var trPage1 = JsonSerializer.Deserialize<TranscriptPageResponse>(
+                await http.GetStringAsync("/api/v1/sessions/ses_agent_1/transcript?limit=2&direction=backward"), RemoteJson.Relaxed)!;
+            Require(trPage1.Status == "ok" && trPage1.Items.Count == 2 && trPage1.HasMore && trPage1.PrevCursor is not null);
+            Require(trPage1.Items[1].Text == "All green.");
+
+            var trPage2Raw = await http.GetStringAsync($"/api/v1/sessions/ses_agent_1/transcript?limit=2&direction=backward&cursor={trPage1.PrevCursor}");
+            Require(!trPage2Raw.Contains("sk-ant-secretvalue1234567890", StringComparison.Ordinal));
+            Require(!trPage2Raw.Contains("mySecretTokenValue123", StringComparison.Ordinal));
+            Require(trPage2Raw.Contains("[REDACTED]", StringComparison.Ordinal));
+
+            // 503 desktop_offline when desktop goes offline
+            online = false;
+            var offlineApprovals = await http.GetAsync("/api/v1/approvals");
+            Require(offlineApprovals.StatusCode == HttpStatusCode.ServiceUnavailable);
+            var offlineTr = await http.GetAsync("/api/v1/sessions/ses_agent_1/transcript");
+            Require(offlineTr.StatusCode == HttpStatusCode.ServiceUnavailable);
+        }
+        finally
+        {
+            TryDeleteDir(temp);
+        }
+    }
+
+    static async Task VerifyStabilityFixes()
+    {
+        var temp = CreateTempDir();
+        try
+        {
+            // 1. PairingService.Authenticate debounce (>= 60s between disk writes)
+            var now = DateTimeOffset.UtcNow;
+            var secrets = new MemorySecretStore();
+            var tokens = new TokenService(secrets);
+            var rawStore = new JsonDeviceStore(Path.Combine(temp, "devices.json"));
+            var counting = new CountingDeviceStore(rawStore);
+            var pairing = new PairingService(tokens, counting, now: () => now);
+            var pi = pairing.OpenPairing("http://127.0.0.1:47831");
+            var pp = pi.CompactPayload.Split('.');
+            var paired = pairing.CompletePairing(new PairCompleteRequest(pp[1], pp[2], "iPhone", null, null), "127.0.0.1", "PC");
+            var writesAfterPair = counting.UpsertCount;
+
+            now = now.AddSeconds(10);
+            pairing.Authenticate(paired.AccessToken);
+            now = now.AddSeconds(49); // total 59s since pair
+            pairing.Authenticate(paired.AccessToken);
+            Require(counting.UpsertCount == writesAfterPair, "Authenticate must debounce devices.json writes within 60s.");
+
+            now = now.AddSeconds(2); // total 61s since pair
+            pairing.Authenticate(paired.AccessToken);
+            Require(counting.UpsertCount == writesAfterPair + 1, "Authenticate must persist last_seen_at after >= 60s.");
+
+            // 2. FileAccessService.CommitUploadAsync deletes .part on SHA-256 mismatch
+            var dataDir = Path.Combine(temp, "Data");
+            var inboxDir = Path.Combine(temp, "Inbox");
+            Directory.CreateDirectory(dataDir);
+            Directory.CreateDirectory(inboxDir);
+            using var files = new FileAccessService(new TestFileCatalog(dataDir, [], [], inboxDir));
+            var badSha = new string('0', 64);
+            var up = files.CreateUpload(new CreateUploadRequest("bad.bin", 16, 64 * 1024, badSha, "cu_bad"), paired.DeviceId);
+            var partPath = Path.Combine(inboxDir, ".remote-uploads", up.UploadId + ".part");
+            Require(File.Exists(partPath));
+            using (var ms = new MemoryStream(Encoding.UTF8.GetBytes("0123456789abcdef")))
+                await files.WriteUploadPartAsync(up.UploadId, paired.DeviceId, 0, 0, ms, 16, CancellationToken.None);
+
+            var gotMismatch = false;
+            try { await files.CommitUploadAsync(up.UploadId, paired.DeviceId, "iPhone", CancellationToken.None); }
+            catch (RemoteApiException ex) when (ex.Code == RemoteErrorCodes.Unprocessable) { gotMismatch = true; }
+            Require(gotMismatch, "Expected 422 unprocessable on SHA-256 mismatch.");
+            Require(!File.Exists(partPath), ".part file must be deleted on SHA-256 mismatch.");
+
+            // 3. SessionRunnerService.SendMessage catches, logs, emits chat.error, and returns error instead of fire-and-forget
+            var projDir = Path.Combine(temp, "Proj");
+            Directory.CreateDirectory(projDir);
+            var projId = SessionRunnerService.ComputeProjectId(projDir);
+            var events = new RemoteEventHub();
+            var warnings = new List<string>();
+            using var runner = new SessionRunnerService(
+                new StaticProjectCatalog(dataDir, [new RemoteProjectWhitelistEntry(projId, "Proj", projDir, ["claude"])]),
+                events,
+                new FailingStdinFactory());
+            runner.LogWarning += w => warnings.Add(w);
+            var ses = runner.StartSession(new StartSessionRequest(projId, "claude", "hi", null, "ask", null), paired.DeviceId);
+            ExpectApiError(() => runner.SendMessage(ses.SessionId, new SendMessageRequest("next", "cm_fail"), paired.DeviceId), RemoteErrorCodes.Conflict);
+            Require(warnings.Count == 1 && !warnings[0].Contains("sk-1234567890abcdef1234", StringComparison.Ordinal));
+            Require(events.TryGetEventsSince(0, out var evs) && evs.Any(e => e.Type == "chat.error" && e.Json.Contains("stdin_write_failed")));
+        }
+        finally
+        {
+            TryDeleteDir(temp);
         }
     }
 
@@ -741,11 +1060,13 @@ internal static class RemoteCompanionChecks
         });
     }
 
-    static async Task SendMaskedTextAsync(NetworkStream s, string json)
+    static Task SendMaskedTextAsync(NetworkStream s, string json) =>
+        SendMaskedFrameAsync(s, 0x81, Encoding.UTF8.GetBytes(json));
+
+    static async Task SendMaskedFrameAsync(NetworkStream s, byte firstByte, byte[] payload)
     {
-        var payload = Encoding.UTF8.GetBytes(json);
         var mask = new byte[] { 0x12, 0x34, 0x56, 0x78 };
-        var frame = new List<byte> { 0x81 };
+        var frame = new List<byte> { firstByte };
         if (payload.Length <= 125) frame.Add((byte)(0x80 | payload.Length));
         else { frame.Add(0xFE); frame.Add((byte)(payload.Length >> 8)); frame.Add((byte)(payload.Length & 0xFF)); }
         frame.AddRange(mask);
@@ -754,10 +1075,11 @@ internal static class RemoteCompanionChecks
         await s.FlushAsync();
     }
 
-    static async Task<string> ReadServerTextAsync(NetworkStream s)
+    static async Task<(int Opcode, byte[] Payload)> ReadServerFrameAsync(NetworkStream s)
     {
         var hdr = new byte[2];
         await s.ReadExactlyAsync(hdr);
+        var opcode = hdr[0] & 0x0F;
         var len = hdr[1] & 0x7F;
         if (len == 126)
         {
@@ -766,7 +1088,13 @@ internal static class RemoteCompanionChecks
             len = (ext[0] << 8) | ext[1];
         }
         var payload = new byte[len];
-        await s.ReadExactlyAsync(payload);
+        if (len > 0) await s.ReadExactlyAsync(payload);
+        return (opcode, payload);
+    }
+
+    static async Task<string> ReadServerTextAsync(NetworkStream s)
+    {
+        var (_, payload) = await ReadServerFrameAsync(s);
         return Encoding.UTF8.GetString(payload);
     }
 

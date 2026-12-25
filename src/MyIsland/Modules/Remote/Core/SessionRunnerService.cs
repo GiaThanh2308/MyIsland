@@ -69,6 +69,7 @@ public sealed partial class SessionRunnerService : IRemoteSessionRunner, IDispos
     public bool IsAvailable => !_disposed;
     public int ActiveRunCount { get { lock (_gate) return _activeRuns; } }
     public event Action<int>? ActiveRunsChanged;
+    public event Action<string>? LogWarning;
 
     sealed record IdempotencyEntry(string SessionId, string RunId, string Status, DateTimeOffset ExpiresAt);
 
@@ -416,7 +417,26 @@ public sealed partial class SessionRunnerService : IRemoteSessionRunner, IDispos
 
         if (liveRun is not null)
         {
-            _ = liveRun.Process.SendLineAsync(text, liveRun.Cts.Token);
+            try
+            {
+                liveRun.Process.SendLineAsync(text, liveRun.Cts.Token).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                var safeMsg = RedactSecrets(ex.Message);
+                LogWarning?.Invoke($"Remote session '{sessionId}' stdin write failed: {safeMsg}");
+                lock (_gate)
+                {
+                    if (msgKey is not null) record.MessageIdempotency.Remove(msgKey);
+                    record.LastError = $"Failed to send message: {safeMsg}";
+                    record.UpdatedAt = _now();
+                }
+                _events.PublishSessionEvent(
+                    "chat.error",
+                    new { session_id = record.SessionId, run_id = runId, code = "stdin_write_failed", message = $"Failed to send message: {safeMsg}" },
+                    record.SessionId);
+                throw new RemoteApiException(RemoteErrorCodes.Conflict, "Failed to deliver message to running session.");
+            }
             return new SendMessageResponse(runId, "queued");
         }
 
