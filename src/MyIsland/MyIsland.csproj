@@ -33,6 +33,8 @@
     <UseSystemResourceKeys>false</UseSystemResourceKeys>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;MVVMTK0045</NoWarn>
+    <EmbedRemoteWeb Condition="'$(EmbedRemoteWeb)' == ''">true</EmbedRemoteWeb>
+    <RemoteWebDir>$(MSBuildProjectDirectory)\..\MyIsland.RemoteWeb</RemoteWebDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -73,6 +75,55 @@
       <AssemblyMetadata Include="MyIslandSourceRevision" Value="$(MyIslandRevision)" />
       <AssemblyMetadata Include="MyIslandSourceDirty" Value="true" Condition="'$(MyIslandStatus)' != ''" />
       <AssemblyMetadata Include="MyIslandSourceDirty" Value="false" Condition="'$(MyIslandStatus)' == ''" />
+    </ItemGroup>
+  </Target>
+
+  <UsingTask TaskName="MyIslandGzipRemoteWeb" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SourceDir ParameterType="System.String" Required="true" />
+      <OutputDir ParameterType="System.String" Required="true" />
+      <Resources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.IO.Compression" />
+      <Using Namespace="Microsoft.Build.Utilities" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var list = new List<Microsoft.Build.Framework.ITaskItem>();
+        var srcFull = Path.GetFullPath(SourceDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var outFull = Path.GetFullPath(OutputDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        Directory.CreateDirectory(outFull);
+        foreach (var file in Directory.EnumerateFiles(srcFull, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetFullPath(file).Substring(srcFull.Length + 1).Replace('\\', '/');
+            var outPath = Path.Combine(outFull, rel.Replace('/', Path.DirectorySeparatorChar) + ".gz");
+            var parent = Path.GetDirectoryName(outPath);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            var needsWrite = !File.Exists(outPath) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(outPath);
+            if (needsWrite)
+            {
+                using var input = File.OpenRead(file);
+                using var output = File.Create(outPath);
+                using var gz = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: false);
+                input.CopyTo(gz);
+            }
+            var item = new TaskItem(outPath);
+            item.SetMetadata("LogicalName", "MyIsland.RemoteWeb/" + rel + ".gz");
+            list.Add(item);
+        }
+        Resources = list.ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="EmbedRemoteWebAssets" BeforeTargets="AssignTargetPaths" Condition="'$(EmbedRemoteWeb)' == 'true' And Exists('$(RemoteWebDir)')">
+    <MyIslandGzipRemoteWeb SourceDir="$(RemoteWebDir)" OutputDir="$(IntermediateOutputPath)remoteweb">
+      <Output TaskParameter="Resources" ItemName="_RemoteWebGz" />
+    </MyIslandGzipRemoteWeb>
+    <ItemGroup>
+      <EmbeddedResource Include="@(_RemoteWebGz)" LogicalName="%(_RemoteWebGz.LogicalName)" />
+      <FileWrites Include="@(_RemoteWebGz)" />
     </ItemGroup>
   </Target>
 

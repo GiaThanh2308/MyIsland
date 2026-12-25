@@ -32,6 +32,7 @@ public sealed class RemoteBridgeServer : IDisposable
     readonly Func<string> _pcLabel;
     readonly Func<bool> _requireE2ee;
     readonly IRemoteAgentBridge? _agents;
+    readonly RemoteWebAssets _webAssets;
 
     readonly object _lifecycleGate = new();
     TcpListener? _listener;
@@ -58,7 +59,8 @@ public sealed class RemoteBridgeServer : IDisposable
         Func<string>? pcLabel = null,
         Func<bool>? requireE2ee = null,
         IRemoteAgentBridge? agents = null,
-        RateLimiter? apiLimiter = null)
+        RateLimiter? apiLimiter = null,
+        RemoteWebAssets? webAssets = null)
     {
         _pairing = pairing;
         _devices = devices;
@@ -67,6 +69,7 @@ public sealed class RemoteBridgeServer : IDisposable
         _pcLabel = pcLabel ?? (() => "MYISLAND-PC");
         _requireE2ee = requireE2ee ?? (() => false);
         _agents = agents;
+        _webAssets = webAssets ?? new RemoteWebAssets();
         _apiLimiter = apiLimiter ?? new RateLimiter(
             maxPerKey: 240,
             globalMax: 600,
@@ -296,6 +299,15 @@ public sealed class RemoteBridgeServer : IDisposable
             return;
         }
 
+        // 1b. Public PWA routes (/, /pair, and static assets) — never require Bearer auth.
+        if (!path.StartsWith("/api/", StringComparison.Ordinal)
+            && !path.StartsWith("/ws/", StringComparison.Ordinal)
+            && method is "GET" or "HEAD")
+        {
+            await SendWebAssetAsync(stream, head, headOnly: method == "HEAD", ct);
+            return;
+        }
+
         // 2. POST /api/v1/pair/complete (public, strictly rate-limited)
         if (path == "/api/v1/pair/complete" && method == "POST")
         {
@@ -482,6 +494,33 @@ public sealed class RemoteBridgeServer : IDisposable
         }
 
         throw new RemoteApiException(RemoteErrorCodes.NotFound, "Endpoint not found.");
+    }
+
+    async Task SendWebAssetAsync(Stream stream, RemoteHttpHead head, bool headOnly, CancellationToken ct)
+    {
+        var acceptGzip = RemoteWebAssets.AcceptsGzip(head.Header("Accept-Encoding"));
+        var result = _webAssets.Resolve(head.Path, acceptGzip);
+        if (result.Status == RemoteWebAssetStatus.Forbidden)
+            throw new RemoteApiException(RemoteErrorCodes.Forbidden, result.ErrorMessage);
+        if (result.Status == RemoteWebAssetStatus.NotFound)
+            throw new RemoteApiException(RemoteErrorCodes.NotFound, result.ErrorMessage);
+
+        var extra = new StringBuilder(256);
+        extra.Append("Content-Security-Policy: ").Append(RemoteWebAssets.ContentSecurityPolicy).Append("\r\n");
+        extra.Append("X-Frame-Options: DENY\r\n");
+        if (result.SupportsGzip)
+            extra.Append("Vary: Accept-Encoding\r\n");
+        if (result.IsGzipped)
+            extra.Append("Content-Encoding: gzip\r\n");
+        if (result.IsServiceWorker)
+            extra.Append("Service-Worker-Allowed: /\r\n");
+        if (result.IsDevOverride)
+            extra.Append("X-Remote-Web-Source: dev\r\n");
+
+        await stream.WriteAsync(BuildHeader(200, result.ContentType, result.Bytes.Length, extra.ToString()), ct);
+        if (!headOnly && result.Bytes.Length > 0)
+            await stream.WriteAsync(result.Bytes, ct);
+        await stream.FlushAsync(ct);
     }
 
     async Task SendPullFileAsync(

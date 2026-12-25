@@ -283,7 +283,8 @@ public sealed class RemoteService : IRemoteHostControl, IDisposable
             _files,
             _events,
             pcLabel: () => _settings.ResolvePcLabel(),
-            requireE2ee: () => _settings.RequireE2ee);
+            requireE2ee: () => _settings.RequireE2ee,
+            webAssets: new RemoteWebAssets(dataDir: Paths.DataDir));
         _server.LogWarning += msg => Log.Warn(msg);
         _server.DevicesChanged += () => _ctx.Bus.Run(OnDevicesChanged);
         _history.Recorded += _ => _ctx.Bus.Run(RefreshTransfersView);

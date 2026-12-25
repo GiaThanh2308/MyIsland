@@ -45,6 +45,7 @@ internal static class RemoteCompanionChecks
         VerifyDpapiSecretStoreRoundtrip();
         VerifyPairingTokensRevokeAndReuseDetection();
         VerifyRateLimiterAndMemoryCap();
+        VerifyRemoteWebAssetsAndSecurity().GetAwaiter().GetResult();
         VerifyEndToEndHttpRangeUploadRevokeAndWebSocket().GetAwaiter().GetResult();
         VerifyReadOnlyDiagnosticOpensNoPortOrSecrets();
     }
@@ -288,6 +289,159 @@ internal static class RemoteCompanionChecks
         now = now.AddMinutes(2);
         limiter.ForceSweep();
         Require(limiter.BucketCount == 0);
+    }
+
+    static async Task VerifyRemoteWebAssetsAndSecurity()
+    {
+        var temp = CreateTempDir();
+        try
+        {
+            var dataDir = Path.Combine(temp, "MyIslandData");
+            var devWebDir = Path.Combine(temp, "DevWeb");
+            var outsideDir = Path.Combine(temp, "Outside");
+            Directory.CreateDirectory(dataDir);
+            Directory.CreateDirectory(devWebDir);
+            Directory.CreateDirectory(outsideDir);
+            await File.WriteAllTextAsync(Path.Combine(outsideDir, "secret.txt"), "TOP-SECRET");
+            await File.WriteAllTextAsync(Path.Combine(devWebDir, "index.html"), "<!doctype html><title>DEV-OVERRIDE</title>");
+            await File.WriteAllTextAsync(Path.Combine(devWebDir, "app.js"), "console.log('dev-ok');");
+
+            // 1. Embedded resources are present and contain no unsafe-inline / unsafe-eval.
+            var embeddedAssets = new RemoteWebAssets(devDirProvider: () => null, dataDir: dataDir);
+            Require(embeddedAssets.EmbeddedCount >= 6, $"Expected >= 6 embedded RemoteWeb assets, got {embeddedAssets.EmbeddedCount}");
+            Require(!RemoteWebAssets.ContentSecurityPolicy.Contains("unsafe-inline", StringComparison.OrdinalIgnoreCase));
+            Require(!RemoteWebAssets.ContentSecurityPolicy.Contains("unsafe-eval", StringComparison.OrdinalIgnoreCase));
+            Require(RemoteWebAssets.ContentSecurityPolicy.Contains("default-src 'none'", StringComparison.Ordinal));
+
+            var secrets = new MemorySecretStore();
+            var tokens = new TokenService(secrets);
+            var devices = new JsonDeviceStore(Path.Combine(dataDir, "devices.json"));
+            var pairing = new PairingService(tokens, devices);
+            var catalog = new TestFileCatalog(dataDir, [], [], Path.Combine(temp, "Inbox"));
+            using var files = new FileAccessService(catalog);
+            var events = new RemoteEventHub();
+
+            // 2. Embedded HTTP server serves /pair, /, static assets, gzip, CSP, and blocks path traversal.
+            using (var server = new RemoteBridgeServer(pairing, devices, files, events, webAssets: embeddedAssets))
+            {
+                server.Start("127.0.0.1", 0);
+                using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.BoundPort}") };
+
+                // GET /pair (plain)
+                var pairResp = await http.GetAsync("/pair");
+                Require(pairResp.StatusCode == HttpStatusCode.OK);
+                Require(pairResp.Content.Headers.ContentType?.MediaType == "text/html");
+                var csp = string.Join(" ", pairResp.Headers.GetValues("Content-Security-Policy"));
+                Require(csp.Contains("script-src 'self'") && !csp.Contains("unsafe-inline"));
+                Require(pairResp.Headers.GetValues("X-Frame-Options").Single() == "DENY");
+                Require(pairResp.Headers.GetValues("Vary").Contains("Accept-Encoding"));
+                var pairHtml = await pairResp.Content.ReadAsStringAsync();
+                Require(pairHtml.Contains("MyIsland Remote") && pairHtml.Contains("/app.js") && pairHtml.Contains("/styles.css"));
+                Require(!pairHtml.Contains("<script>", StringComparison.OrdinalIgnoreCase));
+                Require(!pairHtml.Contains("<style>", StringComparison.OrdinalIgnoreCase));
+
+                // HEAD /pair
+                using (var headReq = new HttpRequestMessage(HttpMethod.Head, "/pair"))
+                {
+                    var headResp = await http.SendAsync(headReq);
+                    Require(headResp.StatusCode == HttpStatusCode.OK);
+                    Require(headResp.Content.Headers.ContentLength > 0);
+                    Require((await headResp.Content.ReadAsByteArrayAsync()).Length == 0);
+                }
+
+                // GET /pair with Accept-Encoding: gzip returns valid gzipped payload.
+                using (var gzReq = new HttpRequestMessage(HttpMethod.Get, "/pair"))
+                {
+                    gzReq.Headers.AcceptEncoding.ParseAdd("gzip");
+                    var gzResp = await http.SendAsync(gzReq);
+                    Require(gzResp.StatusCode == HttpStatusCode.OK);
+                    Require(gzResp.Content.Headers.ContentEncoding.Contains("gzip"));
+                    var gzBytes = await gzResp.Content.ReadAsByteArrayAsync();
+                    using var gzStream = new System.IO.Compression.GZipStream(new MemoryStream(gzBytes), System.IO.Compression.CompressionMode.Decompress);
+                    using var sr = new StreamReader(gzStream, Encoding.UTF8);
+                    var inflated = await sr.ReadToEndAsync();
+                    Require(inflated == pairHtml);
+                }
+
+                // Static assets: styles.css, app.js, manifest.json, icon.svg, sw.js
+                var cssResp = await http.GetAsync("/styles.css");
+                Require(cssResp.StatusCode == HttpStatusCode.OK && cssResp.Content.Headers.ContentType?.MediaType == "text/css");
+
+                var jsResp = await http.GetAsync("/app.js");
+                Require(jsResp.StatusCode == HttpStatusCode.OK && jsResp.Content.Headers.ContentType?.MediaType == "application/javascript");
+
+                var manResp = await http.GetAsync("/manifest.json");
+                Require(manResp.StatusCode == HttpStatusCode.OK && manResp.Content.Headers.ContentType?.MediaType == "application/json");
+                Require((await manResp.Content.ReadAsStringAsync()).Contains("\"start_url\": \"/pair\""));
+
+                var iconResp = await http.GetAsync("/icon.svg");
+                Require(iconResp.StatusCode == HttpStatusCode.OK && iconResp.Content.Headers.ContentType?.MediaType == "image/svg+xml");
+
+                var swResp = await http.GetAsync("/sw.js");
+                Require(swResp.StatusCode == HttpStatusCode.OK && swResp.Headers.GetValues("Service-Worker-Allowed").Single() == "/");
+                var swText = await swResp.Content.ReadAsStringAsync();
+                Require(swText.Contains("authorization") && swText.Contains("token") && swText.Contains("transcript"));
+
+                // Path traversal & encoded traversal & ADS must be rejected with 403.
+                foreach (var bad in new[] { "/../Outside/secret.txt", "/%2e%2e/Outside/secret.txt", "/%252e%252e/Outside/secret.txt", "/app.js:ads", "/sub\\app.js" })
+                {
+                    var badStatus = await SendRawGetStatusAsync(server.BoundPort, bad);
+                    Require(badStatus == 403, $"Expected 403 for {bad}, got {badStatus}");
+                }
+
+                // Disallowed extension & missing asset return 404.
+                Require((await http.GetAsync("/secret.txt")).StatusCode == HttpStatusCode.NotFound);
+                Require((await http.GetAsync("/missing.js")).StatusCode == HttpStatusCode.NotFound);
+            }
+
+            // 3. MYISLAND_REMOTEWEB_DIR dev override serves updated files and still blocks traversal.
+            var prevEnv = Environment.GetEnvironmentVariable(RemoteWebAssets.DevDirEnvVar);
+            try
+            {
+                Environment.SetEnvironmentVariable(RemoteWebAssets.DevDirEnvVar, devWebDir);
+                var devAssets = new RemoteWebAssets(dataDir: dataDir);
+                using var devServer = new RemoteBridgeServer(pairing, devices, files, events, webAssets: devAssets);
+                devServer.Start("127.0.0.1", 0);
+                using var devHttp = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{devServer.BoundPort}") };
+
+                var devPair = await devHttp.GetAsync("/pair");
+                Require(devPair.StatusCode == HttpStatusCode.OK);
+                Require(devPair.Headers.GetValues("X-Remote-Web-Source").Single() == "dev");
+                Require((await devPair.Content.ReadAsStringAsync()).Contains("DEV-OVERRIDE"));
+
+                var devJs = await devHttp.GetAsync("/app.js");
+                Require(devJs.StatusCode == HttpStatusCode.OK && (await devJs.Content.ReadAsStringAsync()).Contains("dev-ok"));
+
+                Require(await SendRawGetStatusAsync(devServer.BoundPort, "/../Outside/secret.txt") == 403);
+                Require((await devHttp.GetAsync("/styles.css")).StatusCode == HttpStatusCode.NotFound);
+
+                // Forbidden dev dir (%LocalAppData%\MyIsland) fails closed with 403.
+                Environment.SetEnvironmentVariable(RemoteWebAssets.DevDirEnvVar, PathGuard.DefaultMyIslandDataDir());
+                Require((await devHttp.GetAsync("/pair")).StatusCode == HttpStatusCode.Forbidden);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(RemoteWebAssets.DevDirEnvVar, prevEnv);
+            }
+        }
+        finally
+        {
+            TryDeleteDir(temp);
+        }
+    }
+
+    static async Task<int> SendRawGetStatusAsync(int port, string rawTarget)
+    {
+        using var client = new TcpClient();
+        await client.ConnectAsync("127.0.0.1", port);
+        await using var s = client.GetStream();
+        var req = Encoding.ASCII.GetBytes($"GET {rawTarget} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        await s.WriteAsync(req);
+        var buf = new byte[256];
+        var n = await s.ReadAsync(buf);
+        var line = Encoding.ASCII.GetString(buf, 0, n);
+        var parts = line.Split(' ');
+        return parts.Length >= 2 && int.TryParse(parts[1], out var code) ? code : 0;
     }
 
     static async Task VerifyEndToEndHttpRangeUploadRevokeAndWebSocket()

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="referrer" content="no-referrer">
+  <title>MyIsland Remote</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.svg" alt="" width="24" height="24" class="brand-icon">
+        <span class="brand-name">MyIsland Remote</span>
+      </div>
+      <span id="status-badge" class="badge">Checking</span>
+    </header>
+
+    <section id="pair-view" class="card">
+      <h1>Pair device</h1>
+      <p class="muted" id="pair-hint">Open the pairing link from your PC Settings QR code to connect.</p>
+      <label class="field">
+        <span class="field-label">Device name</span>
+        <input id="device-name" type="text" maxlength="64" autocomplete="off" placeholder="Phone">
+      </label>
+      <button id="pair-btn" type="button" class="btn-primary" disabled>Pair now</button>
+    </section>
+
+    <section id="connected-view" class="card hidden">
+      <div class="row-between">
+        <div>
+          <h1 id="pc-label">Connected</h1>
+          <p class="muted" id="device-meta"></p>
+        </div>
+        <button id="logout-btn" type="button" class="btn-secondary">Sign out</button>
+      </div>
+      <div class="section">
+        <div class="row-between">
+          <h2>File Vault</h2>
+          <button id="refresh-roots-btn" type="button" class="btn-secondary">Refresh</button>
+        </div>
+        <ul id="roots-list" class="list"></ul>
+      </div>
+      <div id="entries-section" class="section hidden">
+        <div class="row-between">
+          <h2 id="entries-title">Files</h2>
+          <button id="entries-back-btn" type="button" class="btn-secondary">Back</button>
+        </div>
+        <ul id="entries-list" class="list"></ul>
+      </div>
+    </section>
+
+    <p id="message" class="message hidden" role="status" aria-live="polite"></p>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>

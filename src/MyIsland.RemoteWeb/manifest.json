@@ -1,0 +1,18 @@
+{
+  "name": "MyIsland Remote",
+  "short_name": "MyIsland",
+  "description": "Tailscale-ready companion for pairing and whitelisted File Vault access.",
+  "start_url": "/pair",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f1115",
+  "theme_color": "#0f1115",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
