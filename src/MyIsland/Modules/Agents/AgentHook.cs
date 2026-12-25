@@ -11,9 +11,6 @@ internal static class AgentWire
     public static string PipeName => "MyIsland.Agents" + (Environment.GetEnvironmentVariable("MYISLAND_INSTANCE") is { Length: > 0 } s ? "." + s : "");
 }
 
-/// <summary>Server-to-hook decision sent back over the duplex <c>MyIsland.Agents</c> pipe when <see cref="AgentEvent.Wait"/> is true.</summary>
-internal sealed record AgentDecisionReply(string Decision, string? Reason = null);
-
 /// <summary>
 /// <c>MyIsland.exe agent [codex|antigravity] [--wait]</c>: the hook Claude Code, Codex, or Antigravity runs on every session event.
 /// Reads the event JSON from stdin, sends one line over the named pipe to the running instance, waits for a 2-way Allow/Deny/Ask
@@ -70,7 +67,7 @@ internal static class AgentHook
             var readTask = reader.ReadLineAsync();
             var replyLine = readTask.Wait(ReplyTimeoutMs) ? readTask.Result : null;
             var reply = string.IsNullOrWhiteSpace(replyLine) ? null : JsonSerializer.Deserialize<AgentDecisionReply>(replyLine, WireJson);
-            WriteStdout(parsedAgent, evt, reply?.Decision ?? "ask", reply?.Reason);
+            WriteStdout(parsedAgent, evt, reply?.Decision ?? "ask", reply?.Reason, reply?.Answers);
         }
         catch
         {
@@ -114,9 +111,13 @@ internal static class AgentHook
         }
 
         var message = Str(e, "message");
-        if (tool == "AskUserQuestion" && toolArgs.ValueKind == JsonValueKind.Object && toolArgs.TryGetProperty("questions", out var qs)
-            && qs.ValueKind == JsonValueKind.Array && qs.GetArrayLength() > 0)
-            message = Str(qs[0], "question");
+        AgentQuestionItem[]? questions = null;
+        if (tool is "AskUserQuestion" or "ask_question" or "ask_user")
+        {
+            questions = ExtractQuestions(toolArgs);
+            if (questions is { Length: > 0 } && string.IsNullOrWhiteSpace(message))
+                message = questions[0].Prompt;
+        }
 
         var type = Str(e, "notification_type") ?? Str(e, "type");
         if (agent == "codex" && evt == "PermissionRequest") type ??= "permission_prompt";
@@ -159,6 +160,11 @@ internal static class AgentHook
             if (title is not null) w.WriteString("title", title);
             if (type is not null) w.WriteString("type", type);
             if (tool is not null) w.WriteString("tool", tool);
+            if (questions is { Length: > 0 })
+            {
+                w.WritePropertyName("questions");
+                JsonSerializer.Serialize(w, questions, WireJson);
+            }
             if (wait) w.WriteBoolean("wait", true);
             if (reqId is not null) w.WriteString("requestId", reqId);
             if (agentPid > 0) w.WriteNumber("pid", agentPid);
@@ -243,8 +249,55 @@ internal static class AgentHook
 
     static string CollapseWhitespace(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
+    static AgentQuestionItem[]? ExtractQuestions(JsonElement toolArgs)
+    {
+        if (toolArgs.ValueKind != JsonValueKind.Object || !toolArgs.TryGetProperty("questions", out var qs) || qs.ValueKind != JsonValueKind.Array)
+            return null;
+
+        string? S(JsonElement o, string name) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        string Cap(string? s, int max) => string.IsNullOrWhiteSpace(s) ? "" : s.Trim() is var t && t.Length > max ? t[..max] + "…" : t;
+
+        var list = new List<AgentQuestionItem>();
+        var idx = 0;
+        foreach (var q in qs.EnumerateArray())
+        {
+            if (q.ValueKind != JsonValueKind.Object) continue;
+            if (list.Count >= 8) break;
+            idx++;
+            var prompt = Cap(S(q, "question") ?? S(q, "prompt"), 400);
+            if (prompt.Length == 0) continue;
+            var id = Cap(S(q, "id"), 48);
+            if (id.Length == 0) id = $"q{idx}";
+            var header = Cap(S(q, "header"), 80);
+            var multi = q.TryGetProperty("multiSelect", out var ms) && ms.ValueKind == JsonValueKind.True
+                || q.TryGetProperty("multi_select", out var ms2) && ms2.ValueKind == JsonValueKind.True;
+            var allowOther = !(q.TryGetProperty("allowOther", out var ao) && ao.ValueKind == JsonValueKind.False
+                || q.TryGetProperty("allow_other", out var ao2) && ao2.ValueKind == JsonValueKind.False);
+
+            var options = new List<AgentQuestionOption>();
+            if (q.TryGetProperty("options", out var opts) && opts.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var opt in opts.EnumerateArray())
+                {
+                    if (options.Count >= 12) break;
+                    if (opt.ValueKind == JsonValueKind.String && Cap(opt.GetString(), 160) is { Length: > 0 } labelOnly)
+                    {
+                        options.Add(new AgentQuestionOption(labelOnly));
+                    }
+                    else if (opt.ValueKind == JsonValueKind.Object && Cap(S(opt, "label"), 160) is { Length: > 0 } label)
+                    {
+                        var desc = Cap(S(opt, "description"), 240);
+                        options.Add(new AgentQuestionOption(label, desc.Length > 0 ? desc : null));
+                    }
+                }
+            }
+            list.Add(new AgentQuestionItem(id, header, prompt, multi, allowOther, options));
+        }
+        return list.Count > 0 ? list.ToArray() : null;
+    }
+
     /// <summary>Formats and writes the agent-expected decision JSON to stdout. Exposed internally for deterministic testing.</summary>
-    internal static string? FormatStdoutDecision(string agent, string evt, string decision, string? reason)
+    internal static string? FormatStdoutDecision(string agent, string evt, string decision, string? reason, IReadOnlyList<AgentQuestionAnswer>? answers = null)
     {
         var norm = decision.ToLowerInvariant();
         if (agent == "antigravity")
@@ -280,14 +333,42 @@ internal static class AgentHook
                 : JsonSerializer.Serialize(new { hookSpecificOutput = new { hookEventName = "PreToolUse", permissionDecision = "deny", permissionDecisionReason = reason ?? "Denied from MyIsland" } });
         }
 
+        if (norm == "allow" && answers is { Count: > 0 })
+        {
+            var answerMap = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var a in answers)
+            {
+                if (string.IsNullOrWhiteSpace(a.QuestionId)) continue;
+                var value = !string.IsNullOrWhiteSpace(a.OtherText)
+                    ? a.OtherText!.Trim()
+                    : string.Join(", ", (a.SelectedLabels ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()));
+                if (value.Length > 0) answerMap[a.QuestionId] = value;
+            }
+            if (answerMap.Count > 0)
+            {
+                return JsonSerializer.Serialize(new
+                {
+                    hookSpecificOutput = new
+                    {
+                        hookEventName = "PermissionRequest",
+                        decision = new
+                        {
+                            behavior = "allow",
+                            updatedInput = new { answers = answerMap },
+                        },
+                    },
+                });
+            }
+        }
+
         return norm == "allow"
             ? """{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"""
             : JsonSerializer.Serialize(new { hookSpecificOutput = new { hookEventName = "PermissionRequest", decision = new { behavior = "deny", message = reason ?? "Denied from MyIsland" } } });
     }
 
-    static void WriteStdout(string agent, string evt, string decision, string? reason)
+    static void WriteStdout(string agent, string evt, string decision, string? reason, IReadOnlyList<AgentQuestionAnswer>? answers = null)
     {
-        var json = FormatStdoutDecision(agent, evt, decision, reason);
+        var json = FormatStdoutDecision(agent, evt, decision, reason, answers);
         if (json is null) return;
         using var stdout = Console.OpenStandardOutput();
         var bytes = Encoding.UTF8.GetBytes(json + "\n");

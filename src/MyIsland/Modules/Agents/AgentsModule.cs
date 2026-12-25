@@ -31,6 +31,8 @@ internal sealed class AgentApprovalRequest
     public required string Agent { get; init; }
     public required string Project { get; init; }
     public required string Summary { get; init; }
+    public string? Tool { get; init; }
+    public IReadOnlyList<AgentQuestionItem>? Questions { get; init; }
     public nint Window { get; init; }
     public string Link { get; init; } = "";
     public bool CanRespond2Way { get; init; }
@@ -200,14 +202,15 @@ internal sealed record AgentEvent(
     string? Summary = null,
     bool Wait = false,
     string? RequestId = null,
-    string? Title = null);
+    string? Title = null,
+    AgentQuestionItem[]? Questions = null);
 
 /// <summary>
 /// Live Claude Code, Codex, and Google Antigravity sessions: working, needs you (with 2-way Glance approval), and done.
 /// Primary flow uses <c>MyIsland.exe agent</c> over the duplex <c>MyIsland.Agents</c> named pipe; Antigravity also uses a hybrid
 /// fallback through Windows toast notifications and <see cref="AntigravityWatch"/>. T3 Code sessions come from its SQLite DB.
 /// </summary>
-public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposable
+public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposable, IAgentApprovalBridge
 {
     internal const string TabId = "agents", Icon = "";
     static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
@@ -223,6 +226,103 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
     readonly List<AgentApprovalRequest> _approvalQueue = [];
     readonly Dictionary<string, PendingHookRequest> _pendingHooks = new(StringComparer.Ordinal);
     readonly object _pendingLock = new();
+    readonly AgentApprovalCoordinator _approvals = new();
+    readonly AgentTranscriptRegistry _transcripts = new();
+    readonly CancellationTokenSource _listenCts = new();
+    IDisposable? _remoteResponseSub;
+
+    public AgentsModule()
+    {
+        _approvals.ApprovalCreated += OnCoordinatorApprovalCreated;
+        _approvals.ApprovalResolved += OnCoordinatorApprovalResolved;
+    }
+
+    internal AgentApprovalCoordinator Approvals => _approvals;
+    internal AgentTranscriptRegistry Transcripts => _transcripts;
+
+    /// <summary>Thread-safe snapshot of currently pending approvals for remote companions.</summary>
+    public IReadOnlyList<AgentApprovalSnapshot> GetPendingApprovals() => _approvals.GetPending();
+
+    /// <summary>
+    /// Thread-safe single-winner resolution entrypoint for remote companions.
+    /// Wakes the exact waiting <c>MyIsland.Agents</c> pipe request immediately and syncs the PC Glance card on the UI thread.
+    /// </summary>
+    public AgentApprovalResolveResult TryResolveApproval(AgentApprovalResponseRequest request) =>
+        _approvals.TryResolve(request);
+
+    /// <summary>Reads one bounded, redacted page from a collected session transcript on a background thread.</summary>
+    public Task<TranscriptPage> ReadTranscriptAsync(
+        string sessionId,
+        string? cursor = null,
+        int limit = AgentTranscriptReader.DefaultLimit,
+        string direction = "backward",
+        CancellationToken ct = default)
+    {
+        if (!_transcripts.TryGet(sessionId, out var info))
+            return Task.FromResult(new TranscriptPage(sessionId, "claude", direction == "forward" ? "forward" : "backward", "missing", [], null, null, false, Error: "No transcript recorded for this session."));
+        return AgentTranscriptReader.ReadPageAsync(info.SessionId, info.Provider, info.TranscriptPath, cursor, limit, direction, ct: ct);
+    }
+
+    void OnCoordinatorApprovalCreated(AgentApprovalSnapshot snapshot)
+    {
+        if (_ctx is null || _ctx.Settings.ReadOnly) return;
+        _ctx.Bus.Post(new AgentApprovalCreatedEvent(snapshot));
+    }
+
+    void OnCoordinatorApprovalResolved(AgentApprovalResolvedEvent ev)
+    {
+        if (_ctx is null)
+        {
+            ApplyApprovalResolutionUi(ev);
+            return;
+        }
+        if (!_ctx.Settings.ReadOnly)
+            _ctx.Bus.Post(ev);
+        _ctx.Bus.Run(() => ApplyApprovalResolutionUi(ev));
+    }
+
+    void OnRemoteApprovalResponse(AgentApprovalRemoteResponse msg)
+    {
+        var result = TryResolveApproval(msg.Request);
+        msg.Callback?.Invoke(result);
+    }
+
+    void ApplyApprovalResolutionUi(AgentApprovalResolvedEvent ev)
+    {
+        var req = _approvalQueue.FirstOrDefault(r => string.Equals(r.RequestId, ev.RequestId, StringComparison.Ordinal));
+        if (req is null) return;
+
+        if (!req.IsTest)
+        {
+            if (ev.Resolution == "ask")
+            {
+                if (_ctx is not null && ev.ResolvedBy.StartsWith("remote", StringComparison.OrdinalIgnoreCase))
+                    Show(req.Session);
+                if (req.Session.IsFallback && req.Session.Status == AgentStatus.NeedsYou)
+                    req.Session.Status = AgentStatus.Working;
+                else if (ev.ResolvedBy is "timeout" or "hook_disconnected" or "session_ended" or "session_progressed" && req.Session.Status == AgentStatus.NeedsYou)
+                {
+                    req.Session.Status = AgentStatus.Working;
+                    req.Session.Message = "";
+                    req.Session.Summary = "";
+                    req.Session.WaitingTool = null;
+                    req.Session.Since = DateTime.UtcNow;
+                }
+            }
+            else
+            {
+                req.Session.Status = AgentStatus.Working;
+                req.Session.Message = "";
+                req.Session.Summary = "";
+                req.Session.WaitingTool = null;
+                req.Session.Since = DateTime.UtcNow;
+            }
+        }
+
+        RemoveApproval(req);
+        EndPeek();
+        _st.Raise();
+    }
 
     ModuleContext _ctx = null!;
     AgentsConfig _cfg = null!;
@@ -290,6 +390,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         };
         ctx.Shell.IslandHoverChanged += OnIslandHoverChanged;
         ctx.Bus.Subscribe<SystemToastObserved>(OnSystemToastObserved);
+        _remoteResponseSub = ctx.Bus.Subscribe<AgentApprovalRemoteResponse>(OnRemoteApprovalResponse);
         Task.Run(Listen);
         if (!ctx.Diagnostic) Task.Run(UpgradeHooks);
         _t3Watch = new((sessions, window) => _ctx.Bus.Run(() => ApplyT3(sessions, window)));
@@ -395,7 +496,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
             _t3Dismissed[thread] = run;
             if (_t3Dismissed.Count > 100) _t3Dismissed.Remove(_t3Dismissed.Keys.First());
         }
-        CancelSessionApprovals(s.Id, "ask");
+        CancelSessionApprovals(s.Id, "ask", "session_ended");
         if (_st.ActiveDone?.Session == s) DismissDoneNotice();
         _st.Sessions.Remove(s);
         _ctx.Tabs.Invalidate();
@@ -417,20 +518,29 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         if (decision is "allow" or "deny" && req.SafetyLock.IsLocked(Environment.TickCount64)) return;
         if (!req.IsTest)
         {
-            req.ReplyTcs?.TrySetResult(new AgentDecisionReply(decision, decision == "deny" ? "Denied from MyIsland" : null));
-            if (decision == "ask")
+            var result = _approvals.TryResolve(new AgentApprovalResponseRequest(
+                req.RequestId,
+                decision,
+                decision == "deny" ? "Denied from MyIsland" : null,
+                ConfirmHighRisk: true,
+                Source: "pc_glance"));
+
+            if (result.Status == AgentApprovalResolveStatus.Applied)
             {
-                Show(req.Session);
-                if (req.Session.IsFallback && req.Session.Status == AgentStatus.NeedsYou)
+                if (decision == "ask")
+                {
+                    Show(req.Session);
+                    if (req.Session.IsFallback && req.Session.Status == AgentStatus.NeedsYou)
+                        req.Session.Status = AgentStatus.Working;
+                }
+                else
+                {
                     req.Session.Status = AgentStatus.Working;
-            }
-            else
-            {
-                req.Session.Status = AgentStatus.Working;
-                req.Session.Message = "";
-                req.Session.Summary = "";
-                req.Session.WaitingTool = null;
-                req.Session.Since = DateTime.UtcNow;
+                    req.Session.Message = "";
+                    req.Session.Summary = "";
+                    req.Session.WaitingTool = null;
+                    req.Session.Since = DateTime.UtcNow;
+                }
             }
         }
         else if (decision == "ask")
@@ -526,8 +636,26 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         // Replace any prior request for the same session with the newer prompt.
         foreach (var stale in _approvalQueue.Where(r => r.Session.Id == req.Session.Id).ToList())
         {
-            stale.ReplyTcs?.TrySetResult(new AgentDecisionReply("ask"));
+            if (!stale.IsTest)
+                _approvals.TryResolve(new AgentApprovalResponseRequest(stale.RequestId, "ask", Source: "superseded"));
+            else
+                stale.ReplyTcs?.TrySetResult(new AgentDecisionReply("ask"));
             _approvalQueue.Remove(stale);
+        }
+        if (!req.IsTest)
+        {
+            _approvals.Register(
+                req.RequestId,
+                req.Session.Id,
+                req.Agent,
+                req.Project,
+                req.Tool ?? req.Session.WaitingTool,
+                req.Summary,
+                req.Session.Message != req.Summary && req.Session.Message.Length > 0 ? req.Session.Message : null,
+                req.CanRespond2Way,
+                req.ReplyTcs,
+                req.Questions,
+                TimeSpan.FromSeconds(AgentApprovalCoordinator.MaxTimeoutSeconds));
         }
         _approvalQueue.Add(req);
         if (_st.ActiveApproval is null || _st.ActiveApproval.Session.Id == req.Session.Id || _st.ActiveApproval.IsTest)
@@ -594,8 +722,9 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         UpdateForegroundHook();
     }
 
-    void CancelSessionApprovals(string sessionId, string decision)
+    void CancelSessionApprovals(string sessionId, string decision, string resolvedBy = "session_updated")
     {
+        _approvals.ResolveBySession(sessionId, decision, resolvedBy);
         var matches = _approvalQueue.Where(r => r.Session.Id == sessionId).ToList();
         foreach (var r in matches)
         {
@@ -604,8 +733,9 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         }
     }
 
-    void CancelApprovalByRequestId(string requestId)
+    void CancelApprovalByRequestId(string requestId, string resolvedBy = "hook_disconnected")
     {
+        _approvals.TryResolve(new AgentApprovalResponseRequest(requestId, "ask", Source: resolvedBy));
         if (_approvalQueue.FirstOrDefault(r => r.RequestId == requestId) is not { } req) return;
         RemoveApproval(req);
         if (req.Session.Status == AgentStatus.NeedsYou)
@@ -731,6 +861,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
             var targetWin = req.Window != 0 ? req.Window : req.Session.Window;
             if (AgentNative.MatchesWindowOrAgent(hwnd, targetWin, req.Session.Pid, req.Agent))
             {
+                _approvals.TryResolve(new AgentApprovalResponseRequest(req.RequestId, "ask", Source: "ide_foreground"));
                 req.ReplyTcs?.TrySetResult(new AgentDecisionReply("ask"));
                 if (req.Session.IsFallback && req.Session.Status == AgentStatus.NeedsYou)
                     req.Session.Status = AgentStatus.Working;
@@ -791,7 +922,8 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
 
     async Task Listen()
     {
-        for (var failures = 0; failures < 5 && !_disposed;)
+        var ct = _listenCts.Token;
+        for (var failures = 0; failures < 5 && !_disposed && !ct.IsCancellationRequested;)
         {
             NamedPipeServerStream? s = null;
             try
@@ -799,11 +931,16 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
                 s = new NamedPipeServerStream(AgentWire.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 Volatile.Write(ref _hookHealth, "listening");
-                await s.WaitForConnectionAsync();
+                await s.WaitForConnectionAsync(ct);
                 var client = s;
                 s = null;
                 failures = 0;
                 _ = Task.Run(() => Serve(client));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested || _disposed)
+            {
+                s?.Dispose();
+                break;
             }
             catch (Exception ex)
             {
@@ -811,7 +948,8 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
                 s?.Dispose();
                 failures++;
                 Log.Warn("Agents pipe failed", ex);
-                await Task.Delay(1000);
+                try { await Task.Delay(1000, ct); }
+                catch (OperationCanceledException) { break; }
             }
         }
         if (!_disposed) Log.Warn("Agents pipe gave up after repeated failures");
@@ -848,7 +986,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
                 try
                 {
                     _ctx.Bus.Run(() => Apply(e with { RequestId = reqId }, pending));
-                    using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(300));
+                    using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(AgentApprovalCoordinator.MaxTimeoutSeconds + 5));
                     var disconnectTask = WaitPipeDisconnectAsync(s, waitCts.Token);
                     var first = await Task.WhenAny(pending.Tcs.Task, disconnectTask);
                     waitCts.Cancel();
@@ -859,8 +997,9 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
                     }
                     else
                     {
+                        _approvals.TryResolve(new AgentApprovalResponseRequest(reqId, "ask", "Hook disconnected", Source: "hook_disconnected"));
                         pending.Tcs.TrySetResult(new AgentDecisionReply("ask"));
-                        _ctx.Bus.Run(() => CancelApprovalByRequestId(reqId));
+                        _ctx.Bus.Run(() => CancelApprovalByRequestId(reqId, "hook_disconnected"));
                     }
                 }
                 finally
@@ -922,13 +1061,26 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         Apply(e, null);
     }
 
+    internal TaskCompletionSource<AgentDecisionReply> ApplyPendingForTest(AgentEvent e)
+    {
+        _twoWayApproval = true;
+        var reqId = string.IsNullOrWhiteSpace(e.RequestId) ? Guid.NewGuid().ToString("N") : e.RequestId;
+        var pending = new PendingHookRequest(reqId, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        Apply(e with { Wait = true, RequestId = reqId }, pending);
+        return pending.Tcs;
+    }
+
     void Apply(AgentEvent e, PendingHookRequest? pending)
     {
         if (e.Agent is "claude" or "codex" or "antigravity") EventReceived(e.Agent);
         var s = _st.Sessions.Find(x => x.Id == e.Session || x.T3Session == e.Session);
         if (s?.T3Thread is not null)
         {
-            if (e.Transcript is { Length: > 0 } transcript) s.Transcript = transcript;
+            if (e.Transcript is { Length: > 0 } transcript)
+            {
+                s.Transcript = transcript;
+                _transcripts.Record(s.Id, s.Agent, s.Cwd, s.Title, transcript, DateTimeOffset.UtcNow);
+            }
             if (e.Pid > 0 && s.Pid != e.Pid) { s.Pid = e.Pid; Watch(e.Pid); }
             TrackTool(e);
             ReadUsage(s);
@@ -963,7 +1115,11 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         if (e.Cwd.Length > 0) s.Cwd = e.Cwd;
         if (e.Agent is "claude" or "codex" or "antigravity") s.Agent = e.Agent;
         if (e.Title is { Length: > 0 } ttl && s.Title.Length == 0) s.Title = ttl;
-        if (e.Transcript is { Length: > 0 } tp) s.Transcript = tp;
+        if (e.Transcript is { Length: > 0 } tp)
+        {
+            s.Transcript = tp;
+            _transcripts.Record(s.Id, s.Agent, s.Cwd, s.Title, tp, DateTimeOffset.UtcNow);
+        }
         if (e.Hwnd != 0) s.Window = (nint)e.Hwnd;
         else if (s.Window == 0 && s.Agent == "antigravity") s.Window = AgentNative.FindAppWindow("antigravity", s.Cwd);
         if (e.Link is { } link && (link.StartsWith("claude://code/continue?session=local_", StringComparison.Ordinal)
@@ -1014,7 +1170,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
                 _ctx?.Tabs.Invalidate();
             }
             // Cancel any pending approval if the turn progressed or completed.
-            CancelSessionApprovals(s.Id, "ask");
+            CancelSessionApprovals(s.Id, "ask", "session_progressed");
         }
 
         ReadUsage(s);
@@ -1029,6 +1185,8 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
                 Agent = s.Agent,
                 Project = s.Name,
                 Summary = s.Summary.Length > 0 ? s.Summary : s.Message,
+                Tool = e.Tool,
+                Questions = e.Questions,
                 Window = s.Window,
                 Link = s.Link,
                 CanRespond2Way = pending is not null,
@@ -1105,7 +1263,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
             }
             if (kind.Title.Length > 0) session.Title = kind.Title;
             session.Window = session.Window != 0 ? session.Window : AgentNative.FindAppWindow("antigravity", session.Cwd);
-            CancelSessionApprovals(session.Id, "ask");
+            CancelSessionApprovals(session.Id, "ask", "session_progressed");
             session.Status = AgentStatus.Done;
             session.Message = "";
             session.Summary = "";
@@ -1165,7 +1323,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
                 {
                     s.Message = "";
                     s.Summary = "";
-                    CancelSessionApprovals(s.Id, "ask");
+                    CancelSessionApprovals(s.Id, "ask", "session_progressed");
                     if (was == AgentStatus.Working && sum.Status == AgentStatus.Done)
                     {
                         s.HasUnseenDone = true;
@@ -1316,7 +1474,7 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
     {
         _watched.Remove(pid);
         foreach (var s in _st.Sessions.Where(x => x.Pid == pid && x.T3Thread is null).ToList())
-            CancelSessionApprovals(s.Id, "ask");
+            CancelSessionApprovals(s.Id, "ask", "session_ended");
         if (_st.Sessions.RemoveAll(s => s.Pid == pid && s.T3Thread is null) > 0)
         {
             _ctx.Tabs.Invalidate();
@@ -1395,6 +1553,9 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
     {
         if (_disposed) return;
         _disposed = true;
+        try { _listenCts.Cancel(); } catch { }
+        _remoteResponseSub?.Dispose();
+        _remoteResponseSub = null;
         ReleaseForegroundHook();
         _micWatch?.Dispose();
         _micWatch = null;
@@ -1405,11 +1566,13 @@ public sealed partial class AgentsModule : INotchModule, ICadenceAware, IDisposa
         _clock?.Stop();
         _lockTimer?.Stop();
         _doneTimer?.Stop();
+        _approvals.Dispose();
         lock (_pendingLock)
         {
             foreach (var p in _pendingHooks.Values)
                 p.Tcs.TrySetResult(new AgentDecisionReply("ask"));
             _pendingHooks.Clear();
         }
+        _listenCts.Dispose();
     }
 }

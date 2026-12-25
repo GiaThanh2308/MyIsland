@@ -15,6 +15,7 @@ var tests = new List<(string Name, Action Run)>
     ("Consumer CLI contracts, synthetic quota/transcripts, bounded pipes and WPF-free clients", ConsumerChecks.Run),
     ("Agent hooks: Claude Code exec form, Codex Write-Output, Antigravity hooks.json, .bak backups, and waiting or receiving text", AgentChecks.Run),
     ("Agent 2-way pipe round-trip, 700ms safety lock, AgentPriority over ChatPopup, and Antigravity hybrid fallback", AgentTwoWayChecks.Run),
+    ("Agent remote sync: requestId pairing, timeout, single-winner CAS, AskUserQuestion, and transcript parser", AgentRemoteSyncChecks.Run),
     ("AntigravityQuotaProvider: process/daemon parsing, GetUserStatus proto3 fallback, and local cache roundtrip", AntigravityQuotaChecks.Run),
     ("Drop screen targets: File tray tiles, and the reasons a tile is off", DropChecks.Run),
     ("Small and Medium bodies fit live, empty, loading and error states", CardRenderingChecks.Run),
