@@ -44,7 +44,7 @@ internal static class StatsSegments
             if (e.PropertyName == nameof(StatsState.FpsBrushKey)) ApplyColor();
         };
         ApplyColor();
-        UiKit.BindVisible(t, st, nameof(StatsState.FpsAvailable));
+        // Visibility controls the sampler itself. Keep the segment visible while no reading is available.
         t.IsVisibleChanged += (_, e) => wanted((bool)e.NewValue);
         return t;
     }

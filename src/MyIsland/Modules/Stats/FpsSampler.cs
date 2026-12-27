@@ -1,431 +1,384 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using MyIsland.Core;
 
 namespace MyIsland.Modules.Stats;
 
-/// <summary>Source used by <see cref="FpsSampler"/> for the latest reading.</summary>
-public enum FpsSource { None, Etw, Dwm }
-
-/// <summary>One immutable FPS sample posted from the thread pool.</summary>
+public enum FpsSource { None, EtwGame, EtwVideo, DdaVideo }
 public readonly record struct FpsSample(int? Fps, bool Available, FpsSource Source);
 
-/// <summary>
-/// Real-time FPS sampler for Game mode. Zero overhead when stopped (never runs outside Game mode or when the FPS segment is hidden).
-/// Uses a dual-tier, anti-cheat-safe native approach (no DLL injection, no PROCESS_VM_READ):
-/// 1. Primary (exact per-process Present FPS): real-time ETW trace on Microsoft-Windows-DXGI (Present/MPO) and Microsoft-Windows-D3D9
-///    when permitted (elevated or member of Performance Log Users). Filters to the foreground process ID in O(1) with Interlocked.Increment.
-/// 2. Automatic fallback (standard non-admin users): DWM compositor frame count via DwmGetCompositionTimingInfo (1 cheap call per second).
-/// </summary>
-internal sealed unsafe partial class FpsSampler : IDisposable
+/// <summary>Samples foreground presentation events. Compositor ticks cannot identify application frames.</summary>
+internal sealed partial class FpsSampler : IDisposable
 {
-    const string SessionName = "MyIslandFpsTrace";
-    const ulong InvalidTraceHandle = ulong.MaxValue;
-    const uint WnodeFlagTracedGuid = 0x00020000;
-    const uint EventTraceRealTimeMode = 0x00000100;
-    const uint EventTraceControlStop = 1;
-    const uint ProcessTraceModeRealTime = 0x00000100;
-    const uint ProcessTraceModeEventRecord = 0x10000000;
-    const uint EventControlCodeEnableProvider = 1;
-    const byte TraceLevelInformation = 4;
-    const uint ErrorAccessDenied = 5;
-    const uint ErrorAlreadyExists = 183;
-
-    // Verified x64 offsets & sizes for Windows 10/11 SDK headers.
-    const int PropsStructSize = 120;      // sizeof(EVENT_TRACE_PROPERTIES)
-    const int LoggerNameBufChars = 64;    // UTF-16 chars reserved immediately after EVENT_TRACE_PROPERTIES
-    const int PropsTotalSize = PropsStructSize + LoggerNameBufChars * 2;
-    const int LogfileStructSize = 448;    // sizeof(EVENT_TRACE_LOGFILEW) on x64
-    const int LogfileLoggerNameOffset = 8;
-    const int LogfileProcessTraceModeOffset = 28;
-    const int LogfileEventRecordCallbackOffset = 424;
-    const int EventRecordProcessIdOffset = 12;
-    const int EventRecordProviderIdOffset = 24;
-    const int EventRecordIdOffset = 40;
-    const int EventRecordOpcodeOffset = 45;
-
-    static readonly Guid DxgiProvider = new("ca11c036-0102-4a2d-a6ad-f03cfed5d3c9");
-    static readonly Guid D3d9Provider = new("783aca0a-790e-4d7f-8451-aa850511c6b9");
-    const ulong DxgiEventsKeyword = 0x2; // "Events" keyword from wevtutil gp Microsoft-Windows-DXGI
-    const ushort DxgiPresentEventId = 42;
-    const ushort DxgiMpoPresentEventId = 55;
-    const ushort D3d9PresentEventId = 1;
-    const byte OpcodeStart = 1;
-
-    static readonly uint SelfPid = (uint)Environment.ProcessId;
-    static volatile uint _targetPid;
-    static int _etwFrameCount;
-
-    [StructLayout(LayoutKind.Sequential, Pack = 1)]
-    struct UnsignedRatio { public uint Numerator; public uint Denominator; }
-
-    [StructLayout(LayoutKind.Sequential, Pack = 1)]
-    struct DwmTimingInfo
-    {
-        public uint cbSize;
-        public UnsignedRatio rateRefresh;
-        public ulong qpcRefreshPeriod;
-        public UnsignedRatio rateCompose;
-        public ulong qpcVBlank;
-        public ulong cRefresh;
-        public uint cDXRefresh;
-        public ulong qpcCompose;
-        public ulong cFrame;
-        public uint cDXPresent;
-        public ulong cRefreshFrame;
-        public ulong cFrameSubmitted;
-        public uint cDXPresentSubmitted;
-        public ulong cFrameConfirmed;
-        public uint cDXPresentConfirmed;
-        public ulong cRefreshConfirmed;
-        public uint cDXRefreshConfirmed;
-        public ulong cFramesLate;
-        public uint cFramesOutstanding;
-        public ulong cFrameDisplayed;
-        public ulong qpcFrameDisplayed;
-        public ulong cRefreshFrameDisplayed;
-        public ulong cFrameComplete;
-        public ulong qpcFrameComplete;
-        public ulong cFramePending;
-        public ulong qpcFramePending;
-        public ulong cFramesDisplayed;
-        public ulong cFramesComplete;
-        public ulong cFramesPending;
-        public ulong cFramesAvailable;
-        public ulong cFramesDropped;
-        public ulong cFramesMissed;
-        public ulong cRefreshNextDisplayed;
-        public ulong cRefreshNextPresented;
-        public ulong cRefreshesDisplayed;
-        public ulong cRefreshesPresented;
-        public ulong cRefreshStarted;
-        public ulong cPixelsReceived;
-        public ulong cPixelsDrawn;
-        public ulong cBuffersEmpty;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct EnableTraceParameters
-    {
-        public uint Version;
-        public uint EnableProperty;
-        public uint ControlFlags;
-        public Guid SourceId;
-        public nint EnableFilterDesc;
-        public uint FilterDescCount;
-    }
-
-    [LibraryImport("dwmapi.dll")]
-    private static partial int DwmGetCompositionTimingInfo(nint hwnd, ref DwmTimingInfo timingInfo);
-
-    [LibraryImport("user32.dll")]
-    private static partial nint GetForegroundWindow();
-
-    [LibraryImport("user32.dll")]
-    private static partial uint GetWindowThreadProcessId(nint hwnd, out uint processId);
-
-    [LibraryImport("advapi32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial uint StartTraceW(out ulong sessionHandle, string instanceName, byte* properties);
-
-    [LibraryImport("advapi32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial uint ControlTraceW(ulong sessionHandle, string? instanceName, byte* properties, uint controlCode);
-
-    [LibraryImport("advapi32.dll")]
-    private static partial uint EnableTraceEx2(ulong traceHandle, ref Guid providerId, uint controlCode, byte level,
-        ulong matchAnyKeyword, ulong matchAllKeyword, uint timeout, EnableTraceParameters* enableParameters);
-
-    [LibraryImport("advapi32.dll")]
-    private static partial ulong OpenTraceW(byte* logfile);
-
-    [LibraryImport("advapi32.dll")]
-    private static partial uint ProcessTrace(ulong* handleArray, uint handleCount, nint startTime, nint endTime);
-
-    [LibraryImport("advapi32.dll")]
-    private static partial uint CloseTrace(ulong traceHandle);
-
-    readonly object _gate = new();
-    bool _running, _etwDenied, _etwActive, _etwSawFrameForPid, _dwmPrimed;
-    int _etwEmptyTicks;
-    ulong _sessionHandle, _traceHandle = InvalidTraceHandle;
-    Thread? _etwThread;
-    ulong _lastDwmFrame;
+    readonly string _sessionName = $"MyIslandFpsTrace-{Environment.ProcessId}";
+    const ulong InvalidTrace = ulong.MaxValue;
+    const uint RealTime = 0x100, EventRecord = 0x10000000, StopTrace = 1;
+    const int PropertiesSize = 248, LogfileSize = 448;
+    static readonly Guid Dxgi = new("ca11c036-0102-4a2d-a6ad-f03cfed5d3c9");
+    static readonly Guid D3d9 = new("783aca0a-790e-4d7f-8451-aa850511c6b9");
+    static readonly Guid DxgKrnl = new("802ec45a-1e99-4b83-9920-87c98277ba9d");
+    static FpsSampler? _consumer;
+    readonly object _gate = new(), _events = new();
+    volatile bool _running, _active;
+    volatile uint _renderPid;
+    volatile bool _trackVideo;
+    int _presentCount, _kernelCount;
+    readonly Dictionary<nint, int> _chains = new();
+    readonly Dictionary<nint, int> _priorChains = new();
+    int _mpoCount;
+    FpsTarget _target;
+    nint _foreground;
+    uint _foregroundPid;
     long _lastStamp;
-    uint _lastPid;
+    int _previousCount;
+    double _previousSeconds;
+    int _emptyGameTicks;
+    FpsTargetMode _lastMode;
+    volatile bool _playing;
+    int _generation, _checking;
+    string _browserName = "";
+    ulong _session, _trace = InvalidTrace;
+    uint? _startTraceStatus;
+    bool _diagnosticTargetChanged;
+    FpsTargetMode? _loggedMode;
+    FpsSource? _loggedSource;
+    string _loggedChains = "";
+    long _lastChainLog, _lastDiagnosticLog;
+    Thread? _thread;
+    VideoDesktopSampler? _desktop;
 
     public bool IsRunning => _running;
 
-    /// <summary>Starts sampling (attempts ETW first when permitted; always keeps DWM baseline ready as fallback).</summary>
     public void Start()
     {
         lock (_gate)
         {
             if (_running) return;
             _running = true;
-            ResetCounters();
-            PrimeDwm();
-            UpdateTargetPid();
-            if (!_etwDenied) TryStartEtw();
+            _lastStamp = Stopwatch.GetTimestamp();
+            _previousCount = 0;
+            _previousSeconds = 0;
+            _emptyGameTicks = 0;
+            _lastMode = FpsTargetMode.Idle;
+            _target = default;
+            _renderPid = 0;
+            _startTraceStatus = null;
+            _loggedMode = null;
+            _loggedSource = null;
+            _loggedChains = "";
+            _lastChainLog = _lastDiagnosticLog = 0;
+            ClearEvents();
+            _foreground = 0;
+            _foregroundPid = 0;
+            UpdateTarget();
+            TryStartEtw();
         }
     }
 
-    /// <summary>Stops ETW trace thread immediately and clears baselines so re-entry produces no bogus spike.</summary>
     public void Stop()
     {
-        Thread? thread;
-        ulong session, trace;
         lock (_gate)
         {
             if (!_running) return;
             _running = false;
-            _etwActive = false;
-            thread = _etwThread; _etwThread = null;
-            session = _sessionHandle; _sessionHandle = 0;
-            trace = _traceHandle; _traceHandle = InvalidTraceHandle;
-            ResetCounters();
+            _active = false;
+            Interlocked.Increment(ref _generation);
+            _renderPid = 0;
+            _desktop?.Dispose();
+            _desktop = null;
+            if (_session != 0 || _trace != InvalidTrace) StopNative(_session, _trace, _thread);
+            _session = 0; _trace = InvalidTrace; _thread = null;
+            if (ReferenceEquals(_consumer, this)) _consumer = null;
+            ClearEvents();
         }
-
-        if (session != 0 || trace != InvalidTraceHandle)
-            StopEtwNative(session, trace, thread);
     }
 
-    /// <summary>Computes FPS over the elapsed interval since the previous call (thread pool).</summary>
     public FpsSample Sample()
     {
         lock (_gate)
         {
-            if (!_running) return new FpsSample(null, true, FpsSource.None);
-
+            if (!_running) return new(null, true, FpsSource.None);
             var now = Stopwatch.GetTimestamp();
-            var dt = _lastStamp > 0 ? (now - _lastStamp) / (double)Stopwatch.Frequency : 0;
+            var seconds = (now - _lastStamp) / (double)Stopwatch.Frequency;
             _lastStamp = now;
-
-            var pidChanged = UpdateTargetPid();
-            var etwFrames = Interlocked.Exchange(ref _etwFrameCount, 0);
-            var dwmFps = ReadDwmFps(dt);
-
-            if (pidChanged)
+            UpdateTarget();
+            int present, kernel, mpo, chain;
+            KeyValuePair<nint, int>[] chains;
+            lock (_events)
             {
-                _etwSawFrameForPid = false;
-                _etwEmptyTicks = 0;
+                present = _presentCount; kernel = _kernelCount; mpo = _mpoCount;
+                chain = SelectVideoChain(_chains, _priorChains);
+                chains = _trackVideo && _chains.Count > 0 ? _chains.ToArray() : [];
+                _priorChains.Clear();
+                foreach (var pair in _chains) _priorChains.Add(pair.Key, pair.Value);
+                _presentCount = _kernelCount = _mpoCount = 0;
+                _chains.Clear();
+            }
+            var mode = FpsTargetResolver.Classify(_target.Mode, _target.Browser, _playing, mpo > 0, present > 0 || kernel > 0);
+            if (_target.Mode == FpsTargetMode.Game && mode == FpsTargetMode.Idle && _lastMode == FpsTargetMode.Game
+                && ++_emptyGameTicks == 1)
+                mode = FpsTargetMode.Game;
+            else if (mode != FpsTargetMode.Idle) _emptyGameTicks = 0;
+            _lastMode = mode;
+            if (mode != FpsTargetMode.Video && _desktop is not null)
+            {
+                _desktop.Dispose(); _desktop = null;
+            }
+            if (mode == FpsTargetMode.Idle)
+            {
+                _previousCount = 0; _previousSeconds = 0;
+                return FinishSample(mode, new(null, true, FpsSource.None), chains);
             }
 
-            if (_etwActive && dt >= 0.1)
+            int frames;
+            FpsSource source;
+            if (mode == FpsTargetMode.Video)
             {
-                if (etwFrames > 0)
+                // MPO is the most specific event. Without it, keep swap chains separate.
+                frames = mpo > 0 ? mpo : chain;
+                source = FpsSource.EtwVideo;
+                if (frames == 0 && present == 0 && kernel == 0)
                 {
-                    _etwSawFrameForPid = true;
-                    _etwEmptyTicks = 0;
-                    return new FpsSample(ClampFps(etwFrames / dt), true, FpsSource.Etw);
+                    _desktop ??= new VideoDesktopSampler(_target.Window);
+                    frames = _desktop.TakeFrames();
+                    source = FpsSource.DdaVideo;
                 }
-
-                // Wait up to 2 ticks for a non-DXGI/non-D3D9 app before displaying DWM rate as fallback.
-                if (_etwSawFrameForPid)
-                    return new FpsSample(0, true, FpsSource.Etw);
-                if (++_etwEmptyTicks < 2)
-                    return new FpsSample(dwmFps, dwmFps is not null, dwmFps is not null ? FpsSource.Dwm : FpsSource.Etw);
+                else if (_desktop is not null)
+                {
+                    _desktop.Dispose(); _desktop = null;
+                    _previousCount = 0; _previousSeconds = 0;
+                }
             }
-
-            if (dwmFps is { } d)
-                return new FpsSample(d, true, FpsSource.Dwm);
-
-            return new FpsSample(null, _dwmPrimed || _etwActive, FpsSource.None);
+            else
+            {
+                // DXGI and D3D9 presentations take precedence over kernel events.
+                frames = present > 0 ? present : kernel;
+                source = FpsSource.EtwGame;
+            }
+            // Two intervals absorb a delayed ETW flush without reporting a one-frame compositor rate.
+            var totalSeconds = seconds + _previousSeconds;
+            var totalFrames = frames + _previousCount;
+            _previousCount = frames;
+            _previousSeconds = seconds;
+            if (seconds < 0.1 || totalFrames == 0)
+                return FinishSample(mode, new(null, _active || source == FpsSource.DdaVideo, FpsSource.None), chains);
+            return FinishSample(mode, new((int)Math.Clamp(Math.Round(totalFrames / totalSeconds), 0, 999), true, source), chains);
         }
     }
 
-    /// <summary>Maps an FPS value to the semantic brush resource key.</summary>
-    public static string BrushKeyFor(int? fps) => fps switch
+    void LogDiagnostics(FpsTargetMode mode, FpsSource source, KeyValuePair<nint, int>[] chains)
     {
-        null => "TextTertiaryBrush",
-        >= 55 => "SuccessBrush",
-        >= 30 => "WarningBrush",
-        _ => "DangerBrush",
-    };
+        // Log transitions immediately. Limit changes to the set of video chains so busy UI surfaces cannot flood the log.
+        var ordered = mode == FpsTargetMode.Video ? chains.OrderBy(p => (long)p.Key).ToArray() : [];
+        var signature = string.Join(",", ordered.Select(p => $"0x{p.Key:X}"));
+        var now = Stopwatch.GetTimestamp();
+        var transition = _diagnosticTargetChanged || _loggedMode != mode
+            || (_loggedSource != source && (_lastDiagnosticLog == 0
+                || Stopwatch.GetElapsedTime(_lastDiagnosticLog, now) >= TimeSpan.FromSeconds(5)));
+        var chainsChanged = mode == FpsTargetMode.Video && signature != _loggedChains
+            && (_lastChainLog == 0 || Stopwatch.GetElapsedTime(_lastChainLog, now) >= TimeSpan.FromSeconds(5));
+        if (!transition && !chainsChanged) return;
 
-    /// <summary>Pure helper for formatting the numeric part of the FPS readout.</summary>
-    public static string FormatValue(int? fps, bool available) =>
-        fps is { } v ? v.ToString() : (available ? "--" : "n/a");
-
-    void ResetCounters()
-    {
-        Interlocked.Exchange(ref _etwFrameCount, 0);
-        _dwmPrimed = false;
-        _lastDwmFrame = 0;
-        _lastStamp = 0;
-        _lastPid = 0;
-        _targetPid = 0;
-        _etwSawFrameForPid = false;
-        _etwEmptyTicks = 0;
+        var counts = mode == FpsTargetMode.Video
+            ? string.Join(", ", ordered.Select(p => $"0x{p.Key:X}={p.Value}")) : "";
+        Log.Info($"FPS targetPid={_renderPid} mode={mode} source={source} StartTraceW={_startTraceStatus?.ToString() ?? "not available"} swapChains=[{counts}]");
+        _diagnosticTargetChanged = false;
+        _loggedMode = mode;
+        _loggedSource = source;
+        _loggedChains = signature;
+        _lastDiagnosticLog = now;
+        if (mode != FpsTargetMode.Video) _lastChainLog = 0;
+        else if (ordered.Length > 0) _lastChainLog = now;
     }
 
-    bool UpdateTargetPid()
+    FpsSample FinishSample(FpsTargetMode mode, FpsSample sample, KeyValuePair<nint, int>[] chains)
     {
-        var fg = GetForegroundWindow();
-        if (fg == 0) return false;
-        GetWindowThreadProcessId(fg, out var pid);
-        if (pid == 0 || pid == SelfPid || pid == _lastPid) return false;
-        _lastPid = pid;
-        _targetPid = pid;
-        Interlocked.Exchange(ref _etwFrameCount, 0);
-        return true;
+        LogDiagnostics(mode, sample.Source, chains);
+        return sample;
     }
 
-    void PrimeDwm()
+    void UpdateTarget()
     {
-        var ti = new DwmTimingInfo { cbSize = (uint)Marshal.SizeOf<DwmTimingInfo>() };
-        if (DwmGetCompositionTimingInfo(0, ref ti) == 0)
+        var (window, pid) = FpsTargetResolver.Foreground();
+        if (window == _foreground && pid == _foregroundPid)
         {
-            _lastDwmFrame = ti.cFrame;
-            _lastStamp = Stopwatch.GetTimestamp();
-            _dwmPrimed = true;
+            if (_target.Browser && Interlocked.CompareExchange(ref _checking, 1, 0) == 0)
+                CheckBrowser(_generation, _browserName);
+            return;
         }
+        _foreground = window; _foregroundPid = pid;
+        _diagnosticTargetChanged = true;
+        _lastChainLog = 0;
+        var generation = Interlocked.Increment(ref _generation);
+        _playing = false;
+        _target = FpsTargetResolver.Resolve(window, pid);
+        _renderPid = _target.RenderPid;
+        _trackVideo = _target.Browser || _target.Mode == FpsTargetMode.Video;
+        _browserName = _target.Browser ? FpsTargetResolver.NameFor(pid) : "";
+        _previousCount = 0; _previousSeconds = 0;
+        _emptyGameTicks = 0; _lastMode = FpsTargetMode.Idle;
+        ClearEvents();
+        if (_desktop is not null) { _desktop.Dispose(); _desktop = null; }
+        if (_target.Browser && Interlocked.CompareExchange(ref _checking, 1, 0) == 0)
+            CheckBrowser(generation, _browserName);
     }
 
-    int? ReadDwmFps(double dt)
-    {
-        var ti = new DwmTimingInfo { cbSize = (uint)Marshal.SizeOf<DwmTimingInfo>() };
-        if (DwmGetCompositionTimingInfo(0, ref ti) != 0)
-        {
-            _dwmPrimed = false;
-            return null;
-        }
-
-        if (!_dwmPrimed || dt < 0.1 || ti.cFrame < _lastDwmFrame)
-        {
-            _lastDwmFrame = ti.cFrame;
-            _dwmPrimed = true;
-            return null;
-        }
-
-        var delta = ti.cFrame - _lastDwmFrame;
-        _lastDwmFrame = ti.cFrame;
-        return ClampFps(delta / dt);
-    }
-
-    static int ClampFps(double value) => (int)Math.Clamp(Math.Round(value), 0, 999);
-
-    void TryStartEtw()
+    async void CheckBrowser(int generation, string name)
     {
         try
         {
-            var props = stackalloc byte[PropsTotalSize];
-            InitProperties(props);
-
-            var status = StartTraceW(out var session, SessionName, props);
-            if (status == ErrorAlreadyExists)
-            {
-                // Clean up a stale session from a previous crash and retry once.
-                var stopBuf = stackalloc byte[PropsTotalSize];
-                InitProperties(stopBuf);
-                ControlTraceW(0, SessionName, stopBuf, EventTraceControlStop);
-                InitProperties(props);
-                status = StartTraceW(out session, SessionName, props);
-            }
-
-            if (status == ErrorAccessDenied)
-            {
-                _etwDenied = true;
-                return;
-            }
-            if (status != 0) return;
-
-            var dxgi = DxgiProvider;
-            var d3d9 = D3d9Provider;
-            var s1 = EnableTraceEx2(session, ref dxgi, EventControlCodeEnableProvider, TraceLevelInformation, DxgiEventsKeyword, 0, 0, null);
-            var s2 = EnableTraceEx2(session, ref d3d9, EventControlCodeEnableProvider, TraceLevelInformation, ulong.MaxValue, 0, 0, null);
-            if (s1 != 0 && s2 != 0)
-            {
-                StopEtwNative(session, InvalidTraceHandle, null);
-                return;
-            }
-
-            var logfile = stackalloc byte[LogfileStructSize];
-            new Span<byte>(logfile, LogfileStructSize).Clear();
-            fixed (char* namePtr = SessionName)
-            {
-                *(nint*)(logfile + LogfileLoggerNameOffset) = (nint)namePtr;
-                *(uint*)(logfile + LogfileProcessTraceModeOffset) = ProcessTraceModeRealTime | ProcessTraceModeEventRecord;
-                delegate* unmanaged[Stdcall]<byte*, void> cb = &OnEventRecord;
-                *(nint*)(logfile + LogfileEventRecordCallbackOffset) = (nint)cb;
-
-                var trace = OpenTraceW(logfile);
-                if (trace == InvalidTraceHandle)
-                {
-                    StopEtwNative(session, InvalidTraceHandle, null);
-                    return;
-                }
-
-                _sessionHandle = session;
-                _traceHandle = trace;
-                _etwActive = true;
-                _etwThread = new Thread(() =>
-                {
-                    var h = trace;
-                    try { ProcessTrace(&h, 1, 0, 0); }
-                    catch { /* trace closed */ }
-                })
-                {
-                    IsBackground = true,
-                    Name = "MyIsland.FpsEtw",
-                    Priority = ThreadPriority.BelowNormal,
-                };
-                _etwThread.Start();
-            }
+            var playing = await FpsTargetResolver.BrowserPlaying(name).ConfigureAwait(false);
+            if (generation == Volatile.Read(ref _generation)) _playing = playing;
         }
-        catch
-        {
-            _etwDenied = true;
-            _etwActive = false;
-        }
+        finally { Interlocked.Exchange(ref _checking, 0); }
     }
 
-    static void InitProperties(byte* props)
+    void ClearEvents()
     {
-        new Span<byte>(props, PropsTotalSize).Clear();
-        *(uint*)(props + 0) = PropsTotalSize;          // Wnode.BufferSize
-        *(uint*)(props + 40) = 1;                      // Wnode.ClientContext = QPC
-        *(uint*)(props + 44) = WnodeFlagTracedGuid;    // Wnode.Flags
-        *(uint*)(props + 48) = 64;                     // BufferSize (KB)
-        *(uint*)(props + 52) = 2;                      // MinimumBuffers
-        *(uint*)(props + 56) = 16;                     // MaximumBuffers
-        *(uint*)(props + 64) = EventTraceRealTimeMode; // LogFileMode
-        *(uint*)(props + 68) = 1;                      // FlushTimer (1s)
-        *(uint*)(props + 116) = PropsStructSize;       // LoggerNameOffset
+        lock (_events) { _presentCount = _kernelCount = _mpoCount = 0; _chains.Clear(); _priorChains.Clear(); }
     }
 
-    static void StopEtwNative(ulong session, ulong trace, Thread? thread)
+    // A stable, slower chain is a video candidate when no MPO event identifies it.
+    // Reject transient UI chains and avoid adding together independent surfaces.
+    internal static int SelectVideoChain(IReadOnlyDictionary<nint, int> current, IReadOnlyDictionary<nint, int> prior)
+    {
+        var best = 0;
+        foreach (var (id, count) in current)
+        {
+            if (count < 10 || count > 120 || !prior.TryGetValue(id, out var last) || last < 10) continue;
+            if (Math.Abs(count - last) > Math.Max(count, last) * 0.25) continue;
+            if (best == 0 || count < best) best = count;
+        }
+        return best;
+    }
+
+    public static string BrushKeyFor(int? fps) => fps switch
+    {
+        null => "TextTertiaryBrush", >= 55 => "SuccessBrush", >= 30 => "WarningBrush", _ => "DangerBrush"
+    };
+
+    public static string FormatValue(int? fps, bool available) => fps is { } v ? v.ToString() : available ? "--" : "n/a";
+    public void Dispose() => Stop();
+
+    unsafe void TryStartEtw()
+    {
+        ulong session = 0;
+        try
+        {
+            byte* props = stackalloc byte[PropertiesSize];
+            InitProperties(props);
+            var status = StartTraceW(out session, _sessionName, props);
+            _startTraceStatus = status;
+            Log.Info($"FPS StartTraceW status={status}");
+            if (status != 0) { Log.Warn($"FPS StartTraceW failed: {status}"); return; }
+            var dxgi = Dxgi; var d3d9 = D3d9; var kernel = DxgKrnl;
+            var a = EnableTraceEx2(session, ref dxgi, 1, 4, ulong.MaxValue, 0, 0, 0);
+            var b = EnableTraceEx2(session, ref d3d9, 1, 4, ulong.MaxValue, 0, 0, 0);
+            var c = EnableTraceEx2(session, ref kernel, 1, 4, 0x40, 0, 0, 0);
+            if (a != 0) Log.Warn($"FPS DXGI EnableTraceEx2 failed: {a}");
+            if (b != 0) Log.Warn($"FPS D3D9 EnableTraceEx2 failed: {b}");
+            if (c != 0) Log.Warn($"FPS DxgKrnl EnableTraceEx2 failed: {c}");
+            if (a != 0 && b != 0 && c != 0) { StopNative(session, InvalidTrace, null); return; }
+            byte* logfile = stackalloc byte[LogfileSize];
+            new Span<byte>(logfile, LogfileSize).Clear();
+            fixed (char* name = _sessionName)
+            {
+                *(nint*)(logfile + 8) = (nint)name;
+                *(uint*)(logfile + 28) = RealTime | EventRecord;
+                delegate* unmanaged[Stdcall]<byte*, void> callback = &OnEventRecord;
+                *(nint*)(logfile + 424) = (nint)callback;
+                var trace = OpenTraceW(logfile);
+                if (trace == InvalidTrace)
+                {
+                    Log.Warn($"FPS OpenTraceW failed: {Marshal.GetLastWin32Error()}");
+                    StopNative(session, InvalidTrace, null); return;
+                }
+                _session = session; _trace = trace;
+                _consumer = this; _active = true;
+                _thread = new Thread(() =>
+                {
+                    try
+                    {
+                        var h = trace;
+                        var result = ProcessTrace(&h, 1, 0, 0);
+                        if (_active && result != 0) Log.Warn($"FPS ProcessTrace failed: {result}");
+                    }
+                    catch (Exception ex) { Log.Warn("FPS trace consumer stopped", ex); }
+                    finally { _active = false; }
+                }) { IsBackground = true, Name = "MyIsland.FpsEtw", Priority = ThreadPriority.BelowNormal };
+                _thread.Start();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("FPS ETW startup failed", ex);
+            if (session != 0) StopNative(session, _trace, _thread);
+            _session = 0; _trace = InvalidTrace; _active = false;
+        }
+    }
+
+    unsafe void InitProperties(byte* p)
+    {
+        new Span<byte>(p, PropertiesSize).Clear();
+        *(uint*)(p + 0) = PropertiesSize;
+        *(uint*)(p + 40) = 1;
+        *(uint*)(p + 44) = 0x20000;
+        *(uint*)(p + 48) = 64;
+        *(uint*)(p + 52) = 2;
+        *(uint*)(p + 56) = 16;
+        *(uint*)(p + 64) = RealTime;
+        *(uint*)(p + 68) = 1;
+        *(uint*)(p + 116) = 120;
+    }
+
+    unsafe void StopNative(ulong session, ulong trace, Thread? thread)
     {
         try
         {
             if (session != 0)
             {
-                var props = stackalloc byte[PropsTotalSize];
+                byte* props = stackalloc byte[PropertiesSize];
                 InitProperties(props);
-                ControlTraceW(session, SessionName, props, EventTraceControlStop);
+                ControlTraceW(session, _sessionName, props, StopTrace);
             }
         }
-        catch { }
-        try { if (trace != InvalidTraceHandle) CloseTrace(trace); } catch { }
-        try { thread?.Join(500); } catch { }
+        catch (Exception ex) { Log.Warn("FPS trace stop failed", ex); }
+        try { if (trace != InvalidTrace) CloseTrace(trace); } catch (Exception) { }
+        try { thread?.Join(500); } catch (Exception) { }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
-    static void OnEventRecord(byte* record)
+    static unsafe void OnEventRecord(byte* record)
     {
-        var pid = *(uint*)(record + EventRecordProcessIdOffset);
-        var target = _targetPid;
-        if (target == 0 || pid != target) return;
-
-        var opcode = *(record + EventRecordOpcodeOffset);
-        if (opcode != OpcodeStart) return;
-
-        var id = *(ushort*)(record + EventRecordIdOffset);
-        var provider = *(Guid*)(record + EventRecordProviderIdOffset);
-        if ((provider == DxgiProvider && (id == DxgiPresentEventId || id == DxgiMpoPresentEventId)) ||
-            (provider == D3d9Provider && id == D3d9PresentEventId))
+        var self = _consumer;
+        if (self is null || !self._active || *(uint*)(record + 12) != self._renderPid || self._renderPid == 0) return;
+        var id = *(ushort*)(record + 40);
+        var opcode = *(record + 45);
+        var provider = *(Guid*)(record + 24);
+        var dxgi = provider == Dxgi && opcode == 1 && (id == 42 || id == 55);
+        var d3d = provider == D3d9 && opcode == 1 && id == 1;
+        var kernel = provider == DxgKrnl && opcode == 0 && id == 184;
+        if (!dxgi && !d3d && !kernel) return;
+        lock (self._events)
         {
-            Interlocked.Increment(ref _etwFrameCount);
+            if (dxgi || d3d) self._presentCount++;
+            else self._kernelCount++;
+            if (!self._trackVideo || !dxgi) return;
+            if (id == 55) self._mpoCount++;
+            if (*(ushort*)(record + 86) < 8) return;
+            var data = *(byte**)(record + 96);
+            if (data == null) return;
+            var chain = *(nint*)data;
+            if (chain != 0 && (self._chains.Count < 32 || self._chains.ContainsKey(chain)))
+                self._chains[chain] = self._chains.GetValueOrDefault(chain) + 1;
         }
     }
 
-    public void Dispose() => Stop();
+    [LibraryImport("advapi32.dll", StringMarshalling = StringMarshalling.Utf16)] private static unsafe partial uint StartTraceW(out ulong handle, string name, byte* properties);
+    [LibraryImport("advapi32.dll", StringMarshalling = StringMarshalling.Utf16)] private static unsafe partial uint ControlTraceW(ulong handle, string name, byte* properties, uint code);
+    [LibraryImport("advapi32.dll")] private static partial uint EnableTraceEx2(ulong handle, ref Guid provider, uint code, byte level, ulong any, ulong all, uint timeout, nint parameters);
+    [LibraryImport("advapi32.dll", SetLastError = true)] private static unsafe partial ulong OpenTraceW(byte* logfile);
+    [LibraryImport("advapi32.dll")] private static unsafe partial uint ProcessTrace(ulong* handles, uint count, nint start, nint end);
+    [LibraryImport("advapi32.dll")] private static partial uint CloseTrace(ulong handle);
 }

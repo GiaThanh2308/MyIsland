@@ -59,6 +59,24 @@ internal static class GameModeLyricsAndFpsChecks
         Require(FpsSampler.FormatValue(null, true) == "--");
         Require(FpsSampler.FormatValue(null, false) == "n/a");
 
+        Require(FpsTargetResolver.Classify(FpsTargetMode.Idle, false, false, false, true) == FpsTargetMode.Idle);
+        Require(FpsTargetResolver.Classify(FpsTargetMode.Game, false, false, false, true) == FpsTargetMode.Game);
+        Require(FpsTargetResolver.Classify(FpsTargetMode.Game, false, false, false, false) == FpsTargetMode.Idle);
+        Require(FpsTargetResolver.Classify(FpsTargetMode.Video, false, false, false, false) == FpsTargetMode.Video);
+        Require(FpsTargetResolver.Classify(FpsTargetMode.Idle, true, true, false, false) == FpsTargetMode.Video);
+        Require(FpsTargetResolver.Classify(FpsTargetMode.Idle, true, false, true, false) == FpsTargetMode.Video);
+        Require(FpsTargetResolver.Classify(FpsTargetMode.Idle, true, false, false, true) == FpsTargetMode.Idle);
+
+        var window = new VideoDesktopSampler.Rect { Left = 100, Top = 100, Right = 1100, Bottom = 1100 };
+        var center = VideoDesktopSampler.Center(window);
+        Require(center.Left == 200 && center.Top == 250 && center.Right == 1000 && center.Bottom == 880);
+        Require(!VideoDesktopSampler.Intersects(center, new() { Left = 200, Top = 900, Right = 1000, Bottom = 1000 }));
+        Require(VideoDesktopSampler.Intersects(center, new() { Left = 300, Top = 400, Right = 500, Bottom = 600 }));
+        Require(!VideoDesktopSampler.Intersects(center, new() { Left = 1000, Top = 300, Right = 1100, Bottom = 500 }));
+        var chains = new Dictionary<nint, int> { [1] = 30, [2] = 144, [3] = 1 };
+        Require(FpsSampler.SelectVideoChain(chains, new Dictionary<nint, int>()) == 0);
+        Require(FpsSampler.SelectVideoChain(chains, new Dictionary<nint, int> { [1] = 30, [2] = 144, [3] = 1 }) == 30);
+
         using var sampler = new FpsSampler();
         Require(!sampler.IsRunning);
         sampler.Start();
@@ -68,6 +86,11 @@ internal static class GameModeLyricsAndFpsChecks
         Require(sample.Available);
         sampler.Stop();
         Require(!sampler.IsRunning);
+        Require(sampler.Sample().Fps is null);
+        sampler.Stop();
+        sampler.Start();
+        Require(sampler.IsRunning);
+        sampler.Stop();
     }
 
     static void GameModeLyricsAndFpsUi()
